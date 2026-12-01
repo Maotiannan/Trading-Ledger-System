@@ -1,118 +1,25 @@
-# 收汇管理系统
+# MuLedger 收汇管理系统
 
-一个面向外贸收款流程的业务系统，用来把客户、发票、收据、付款明细和 SWIFT 水单串成一条可追踪的收款链路。
+在同一套账里追踪客户、发票、收据、付款明细和 SWIFT 水单。**Orders** 记录 PI 与业务进度；要查应收、付款和余额，请看 **Invoice Management** 或 **Dashboard**。
 
-## 当前版本
+源码版本见 [package.json 的 version](package.json)。要确认自己正在使用的版本，打开本站 **Settings → Current Version（设置 → 当前版本）**；[本机默认设置页](https://localhost/settings)。发布分支或 Git 版本不能证明站点已经更新。
 
-- 代码版本：`1.0.244`。审批收据或付款明细时，如果原单已变更，系统保留当前值，并列出差异供管理员处理。
-- `main` 是唯一长期维护的分支。见[页面操作说明](docs/page-action-contract.md)与[本版说明](docs/releases/1.0.244.md)。
-- 版本号唯一来源：`package.json`；实际部署版本以运行中的界面为准。
+## 按任务查找
 
-## 界面预览
+| 我想做什么 | 从这里开始 |
+| --- | --- |
+| 开票、核对来源金额、查定金抵扣和多付余额 | [账单、预付款与刷新操作](docs/page-action-contract.md#开票与同步) |
+| 开签名收据、断网后找回原票、确认是否已入账 | [签名收据](docs/page-action-contract.md#签名收据) |
+| 处理修改冲突，或了解付款明细、水单及客户资料能否修改 | [审批与其他页面](docs/page-action-contract.md#审批冲突) |
+| 查客户欠款、在途日期、下载最新提单 | [日期与提单](docs/page-action-contract.md#日期与提单) |
+| 查两套系统的客户编码、唛头和 PI 同步 | [客户身份读取](docs/integrations/mucont-customers-v1.md) · [数据与接口](docs/data-and-integrations.md) |
+| 管理通知、审核发送、检查投递 | [邮件](docs/email-notification-operations.md) · [WhatsApp](docs/whatsapp-notification-operations.md) |
+| 开发、隔离测试、查看待办 | [工程入口](AGENTS.md) · [变更清单](CHANGE_CHECKLIST.md) · [API 测试](docs/API_TESTING.md) · [维护清单](docs/maintenance.md) |
+| 发布、回退或验证备份能否恢复 | [固定镜像发布](docs/pinned-site-release.md) · [备份与隔离恢复](docs/backup/muledger-local-backup.md) |
 
-<img width="1920" height="919" alt="image" src="https://github.com/user-attachments/assets/5408577a-9709-40e8-8398-812934a6cedf" />
+## 日常收款顺序
 
-<img width="1920" height="919" alt="image" src="https://github.com/user-attachments/assets/089de920-4857-44c2-bc40-40daac98a87d" />
-
-<img width="1920" height="919" alt="image" src="https://github.com/user-attachments/assets/9ffb773e-8b7e-4671-b588-19b2277d9f24" />
-
-<img width="1920" height="919" alt="image" src="https://github.com/user-attachments/assets/10cc0ec7-245b-4837-95a1-df15319540b6" />
-
-<img width="1920" height="919" alt="image" src="https://github.com/user-attachments/assets/8e8e06fd-04e7-49fa-8598-5bb748f98faf" />
-
-<img width="1920" height="919" alt="image" src="https://github.com/user-attachments/assets/3dd0716a-57dc-4cc7-b053-bebd31afc02b" />
-
-<img width="1905" height="919" alt="image" src="https://github.com/user-attachments/assets/5d2e4355-aaee-4dc9-9567-ada6b889b159" />
-
-<img width="1905" height="919" alt="image" src="https://github.com/user-attachments/assets/bd7faddd-e47d-4bad-ac42-4f625ae5a0c9" />
-
-## 主要模块
-
-| 模块 | 用途 |
-|---|---|
-| Dashboard | 查看业务概览、待处理事项、欠款排行和客户分析；可按 MARK、ORDER_NAME、NAME 或具体 ORDER NO 查询客户历史订单和付款；运输中欠款弹窗及其英、法文导出图片按 INV NO 显示协作单证的 ETA 与离港日（弹窗 MM/DD，图片 DD/MM/YYYY，缺失显示 -）；支持按账号隐藏和排序卡片 |
-| Invoice Management | 创建发票、维护订单金额、查看 Outstanding |
-| Orders | 维护不参与财务余额的业务订单跟踪，记录确认日期，并显示 MU Contract 正式 PI 的创建日期与金额 |
-| Receipt Management | 上传收据、直接创建收据、生成签名收据 |
-| Payment Detail Management | 上传或创建付款明细，导出付款明细图片；默认聚焦未完成明细 |
-| SWIFT Management | 同一付款明细可分多次上传图片或 PDF 水单，独立签收并自动累计转账金额 |
-| Email Management | 仅管理员可见；审核、预览、发送、重试和追踪客户邮件通知 |
-| Approval | 审批删除申请和修改申请 |
-| Customer Management | 维护客户、ORDER_NAME、CONSIGNEE、绑定关系和客户公司文件 |
-| Settings | 管理账号、系统配置、Dashboard 卡片、图片压缩、Excel Token、邮件模板、审计和 MU Contract Orders 同步 |
-
-## 推荐使用流程
-
-1. 先维护客户资料。
-2. 创建发票和订单。
-3. 上传或创建收据。
-4. 上传或创建付款明细。
-5. 上传 SWIFT 图片或 PDF。
-6. 管理员最终确认收款完成。
-
-如果出现异常，优先检查：
-
-- 客户信息不完整：到 `Customer Management` 修复。
-- 订单或发票匹配错误：在对应记录的修改入口重新绑定。
-- 金额不一致：检查 Invoice、Receipt、Payment Detail、SWIFT 是否挂到同一个 ORDER。
-- 需要删除：走 `Approval` 审批，不直接删数据。
-
-## 权限说明
-
-| 角色 | 权限说明 |
-|---|---|
-| ADMIN | 可查看全局数据、审批、管理账号、修改系统配置 |
-| SALES | 可维护自己权限范围内的客户和业务数据及客户通知邮箱；部分修改需要上级审批，不能发送客户邮件 |
-| USER | 只能查看和处理自己可见范围内的数据，不能做系统管理 |
-
-## 数据安全
-
-系统业务数据主要分两类：
-
-- MySQL `trading_ledger`：客户、发票、订单、收据、付款明细、SWIFT、审批、配置、审计和外部订单同步状态。
-- NAS 上传目录：收据图片、付款明细图片、SWIFT 图片/PDF、签名收据图片、付款代理附件、客户公司文件。
-
-不要随意执行会删除数据的 Docker 命令，例如：
-
-```bash
-docker compose down -v
-```
-
-完整数据文件、上传目录、清理规则和外部接口说明见：[data-and-integrations.md](docs/data-and-integrations.md)。
-
-NAS 本地备份与恢复手册见：[muledger-local-backup.md](docs/backup/muledger-local-backup.md)。
-
-每日后台备份通过专用 Docker 任务访问 NAS，不给系统 Bash 开放全盘权限；失败会重试并写入可供巡检读取的本地状态。
-
-
-
-## 启动与更新
-
-本地日常更新和重建：
-
-```bash
-scripts/rebuild-local-app.sh
-```
-
-这个脚本只重建 app、刷新内部维护/同步触发服务，并检查服务是否可访问；不会删除数据库、Docker volume 或上传目录。
-
-首次启动或需要整体拉起服务时：
-
-```bash
-docker compose up -d --build
-```
-
-如果涉及数据库迁移、Caddy/证书、生产环境变量、备份路径或上传目录变更，不能只靠一键脚本，需要先按工程清单确认风险。
-
-启动后访问：
-
-- 本地 HTTPS：[https://localhost](https://localhost)
-
-## 更多文档
-
-- [维护与待办](docs/maintenance.md) · [备份与恢复](docs/backup/muledger-local-backup.md)
-
-- [CHANGE_CHECKLIST.md](CHANGE_CHECKLIST.md)：每类改动必须同步检查的事项。
-- [API_TESTING.md](docs/API_TESTING.md)：API 自动化测试说明。
-- [data-and-integrations.md](docs/data-and-integrations.md)：数据文件、外部接口、上传目录和清理规则。
-- [email-notification-operations.md](docs/email-notification-operations.md)：Resend 域名、密钥、测试模式、发送和回滚运维说明。
+1. 在 **Customer Management** 核对客户、ORDER NAME 和联系方式。
+2. 在 **Invoice Management** 核对应收；在 **Receipt Management** 上传、直接创建或生成签名收据。
+3. 在 **Payment Detail Management** 归集收据，在 **SWIFT Management** 关联水单并跟进签收。对不上时先查收据对应的客户、ORDER NO 和 INV NO，不要为了让余额一致再开一张收据。
+4. 在 **Dashboard** 查看欠款或查询客户订单与付款历史。各页按账号权限展示；客户联系方式维护权限不等于发送通知权限。

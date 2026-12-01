@@ -45,13 +45,7 @@ Rules:
 - the delivery trigger receives the existing maintenance token, not the Resend credentials;
 - use different Resend keys and webhook endpoints for production and isolated test environments.
 
-The production webhook URL is:
-
-```text
-https://muledger.dainty.vip/api/webhooks/resend
-```
-
-Subscribe it to the events processed by MULEDGER:
+Register the site’s public HTTPS origin plus `/api/webhooks/resend` as the production webhook. Subscribe it to the events processed by MULEDGER:
 
 - `email.sent`
 - `email.delivered`
@@ -71,7 +65,7 @@ Official references:
 
 ## MULEDGER Settings
 
-In `Settings -> Email Notification Settings`, ADMIN configures:
+In `Notifications → Email → Email Settings & Templates`, ADMIN configures:
 
 - sender name and verified sender address;
 - reply-to address;
@@ -99,19 +93,7 @@ All six templates use this one footer in HTML and plain text. Save settings
 before previewing. Approval freezes the rendered footer with the rest of the
 delivery snapshot; subsequent edits never rewrite approved or sent mail.
 
-The September 2026 rollout uses Leo Mao, phone `+86 13819858718`, WhatsApp
-`https://wa.me/+8613819858718`, and contact/reply-to `maotiannan@gmail.com`.
-The address is stored with these display line breaks:
-
-```text
-MU Group
-No. 2506, Yongjiang Avenue, Yinzhou District,
-Ningbo City, Zhejiang Province
-```
-
-The intended sender is `Leo Mao <notifications@notice.dainty.vip>`. These
-operational sender, reply-to and test-destination values must be explicitly saved
-after domain verification; deployment does not turn outbound delivery on.
+Use the site-approved contact block, address line breaks, sender, monitored reply-to and internal test destination. Save these in settings after domain verification. Deployment alone does not enable delivery.
 The default logo reuses the existing full MU Group PNG at
 `/detail-export/payment-detail-logo.png`, preserving its aspect ratio. The shared
 600px shell uses Arial, 16px body text, a single-column contact section, and an
@@ -128,7 +110,7 @@ production webhook processing. Keep outbound disabled until explicitly activated
 Rollout progress and remaining gates are tracked in
 [the outstanding contact-rollout checks](#outstanding-verification-from-the-contact-rollout).
 
-Customer notification addresses and language preference are maintained in Customer Management within the existing account visibility tree. They are optional. SALES may maintain visible customer contact data but cannot view Email Management, preview a task, approve sending, retry, cancel, or create a correction.
+Customer notification addresses and language preference are maintained in Customer Management within the existing account visibility tree. They are optional. SALES may maintain visible customer contact data but cannot view Notifications → Email, preview a task, approve sending, retry, cancel, or create a correction.
 
 Before enabling outbound delivery:
 
@@ -139,13 +121,13 @@ Before enabling outbound delivery:
 5. Preview all six templates on desktop and mobile.
 6. Create isolated payment, first-shipment, and first-release events.
 7. Approve only those test tasks and confirm the test mailbox receives them.
-8. Confirm Email Management records the attempt and the webhook advances delivery state.
+8. Confirm Notifications → Email records the attempt and the webhook advances delivery state.
 9. Disable test mode only after the content, recipients, domain authentication, and delivery history are verified.
 
 ## Daily Operation
 
 - Business writes create or refresh durable tasks; they do not send email.
-- ADMIN reviews current source values and recipients in Email Management.
+- ADMIN reviews current source values and recipients in Notifications → Email.
 - Approval freezes recipients and rendered content so later customer edits cannot rewrite what was approved.
 - `email-delivery-trigger` calls the internal dispatch endpoint every configured interval and atomically claims queued deliveries.
 - Provider acceptance, retry, uncertainty, bounce, complaint, suppression, and webhook events remain in MySQL for audit.
@@ -160,11 +142,11 @@ docker compose ps app email-delivery-trigger
 docker compose logs --tail=100 email-delivery-trigger app
 ```
 
-Do not print environment variables while collecting logs. Search the Email Management delivery history for the task rather than querying provider secrets.
+Do not print environment variables while collecting logs. Search the Notifications → Email delivery history for the task rather than querying provider secrets.
 
 ## Quota And Cost
 
-As checked against Resend's official pricing on 2026-09-02, the Free transactional plan includes 3,000 sent/received emails per month and 100 per day. Each To/CC/BCC recipient counts separately. Paid plans remove the daily cap and use plan-specific monthly quotas and overage pricing. Recheck [Resend pricing](https://resend.com/pricing) before enabling production because limits and prices can change.
+Check the current account quota, daily limit and [Resend pricing](https://resend.com/pricing) before activation. Count To, CC and BCC recipients, not only notification tasks. Previous rollout prices are not an estimate for this site.
 
 Use the separate-recipient mode only when its privacy benefit justifies the higher message count. The system-level mode applies consistently to all customers.
 
@@ -188,7 +170,7 @@ Recovery and migration evidence is recorded in [historical drill index](backup/a
 
 ## Rollback
 
-1. Disable outbound delivery in Settings.
+1. Disable outbound delivery in Email Settings & Templates.
 2. Stop only `email-delivery-trigger`.
 3. Preserve all email tables and delivery history.
 4. Roll back the application to the prior verified image.

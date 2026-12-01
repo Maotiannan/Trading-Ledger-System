@@ -85,6 +85,18 @@ Content-Type: application/json
 
 同一 `ORDER NO` 同一 `CONSIGNEE` 重复写入必须幂等成功。兼容路径：`/customers/order-consignee/write`。
 
+## 财务发票与物流单证
+
+财务发票同步与下节的 PI → Orders 跟踪是两条独立链。操作步骤见[开票与同步](page-action-contract.md#开票与同步)。
+
+| 数据 | 读取或交付方向 | 边界与查错 |
+| --- | --- | --- |
+| 开票应收 | MuCont 成功生成 → Ledger 的 `/api/integrations/mucont/v1/invoice-generations` 或含预付款计划的 v2 | 来源身份是批次 invoiceBatchId、组 billingGroupId 和绑定的 Ledger Customer.id；不是姓名或易变的 INV NO。用 generationId 和发布序号区分重复/旧版。先查来源生成与交付，再查 Ledger 接收冲突。见[生成样本](integrations/invoice-generation-v1/fixtures.json)。 |
+| 手动重新同步 | Ledger 管理员 → 单票 resync → MuCont 的 latest-generated | 用原票 revision 检查并发变化。非来源票不能从该接口取数据。账务与来源版本一致时无需刷新。 |
+| 来源账单日期 | Ledger 按 invoiceBatchId 请求 MuCont 的 metadata-query | departureDate、releaseDate、estimatedArrivalDate 来自[物流契约](integrations/invoice-generation-v1/metadata.schema.json)。较旧版本不回滚新缓存；available 响应的 null 可清空日期，不可用响应保留已有值。刷新元数据不重开票或发通知。 |
+| 在途明细日期 | Ledger 先筛本账号可见的非池、未取消账单，再按完整 INV NO 请求 MuCont 的 transit-dates | 只查预计到港和离港日，不用订单号或模糊前缀补值。无可用日期显示缺值，不能据此判定已放单。 |
+| 最新提单 | 已登录用户 → Ledger 单票 bill-of-lading → MuCont 的 /integrations/muledger/invoices/{invoiceBatchId}/bill-of-lading/current/content | 必须能看全票；Ledger 校验来源的文件版本头及内容 SHA-256，流式返回，不把服务凭证交给浏览器。404 先查来源有无当前文件；503 或下载不完整先核对来源服务/文件完整性，不回退到旧 PDF。 |
+
 ## MU Contract PI -> Orders 同步
 
 该集成只把 MU Contract 中已经绑定 `ORDER NO` 的 PI 元数据同步到 MULEDGER 的独立 `Orders` 页面。它不会写入财务订单、发票、收据、付款明细、SWIFT、余额或媒体文件。
@@ -148,7 +160,7 @@ Orders 的 `resolve-source-customer` 动作仅允许 ADMIN 处理 `UNMATCHED / C
 
 ADMIN 可在设置页持久化启用状态、轮询间隔 `10..3600` 秒和批量大小 `1..500`。Docker `mucontract-sync-trigger` 每 5 秒唤醒一次内部接口；后端根据持久化的下一次可运行时间决定是否真正拉取，避免把业务调度逻辑放进容器脚本。
 
-生产环境已于 2026-07-19 完成首次 Full Reconcile 并启用 30 秒增量同步。上线时 53 条来源 PI 全部匹配，0 未匹配、0 冲突，提交游标为 106；完整备份、隔离恢复、迁移、对账和业务表不变证据见 [备份历史索引](backup/archive/README.md)。
+当前同步开关、游标及冲突数看「设置 → 订单同步」，不从历史上线数字推断。恢复范围见[备份历史索引](backup/archive/README.md)。
 
 ### 持久化与冲突
 
@@ -183,7 +195,7 @@ ADMIN 可在设置页持久化启用状态、轮询间隔 `10..3600` 秒和批�
 | 业务结构化数据 | MySQL `trading_ledger` | 必须备份完整业务库 |
 | 上传或生成文件 | NAS 挂载目录 `${UPLOAD_HOST_DIR}` | 必须备份完整上传目录 |
 
-NAS 完整快照、校验、保留和隔离恢复流程见 `docs/backup/muledger-local-backup.md`。当前快照根目录为 `/Volumes/团队文件-DAINTY_SHIPMENT/docker/backups/muledger`，数据库与上传文件每次都创建完整快照并保留 30 天。
+数据库与上传文件必须作为同一恢复点校验。见[备份与恢复手册](backup/muledger-local-backup.md)；实际挂载和保留策略以站点私有设置为准。
 
 ## MySQL 业务数据库
 
@@ -215,13 +227,7 @@ Docker 将宿主机 NAS 目录挂载到容器内：
 ${UPLOAD_HOST_DIR}:/app/upload
 ```
 
-默认宿主机目录：
-
-```bash
-/Volumes/团队文件-DAINTY_SHIPMENT/docker/trading-ledger-system/upload
-```
-
-应用默认写入容器内：
+宿主机的实际挂载由站点配置指定，不把通用示例当作有效挂载。应用默认写入容器内：
 
 ```bash
 /app/upload/images
@@ -354,7 +360,7 @@ Docker `email-delivery-trigger` 只持有内部维护令牌，按固定间隔调
 
 ## 临时下载与测试数据
 
-请求时临时生成并直接下载给浏览器的文件不会长期落盘，例如 Dashboard 报表、批量导入模板、审计 CSV、Payment Detail Export Pic 下载图。
+Dashboard 报表、批量导入模板和审计 CSV 可按请求生成并直接下载。Payment Detail 的 Export Pic 是例外：会重新生成预览图片并作为媒体保存，不是临时下载目录里的文件。
 
 自动化测试不使用正式业务库：
 

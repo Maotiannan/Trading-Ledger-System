@@ -16,9 +16,9 @@ mucont 后端保存稳定 ID 和当次资料快照。PI、采购、配货等中�
 
 部署环境 `MUCONT_CUSTOMERS_READ_TOKEN` 配置至少 32 字符的随机凭证。mucont 后端通过 `Authorization: Bearer <credential>` 访问，凭证不进入浏览器、源码、样本或日志。为空或配置不完整时，只有本组接口返回 503；原业务不受影响。
 
-该凭证只允许以下两个 GET 读取固定资料字段，覆盖全部客户，无 owner 或员工账号依赖。它与 Excel Token、MU Contract 反向订单同步 Token 不通用。轮换时同步更新两端配置；旧候选分页游标会失效，重新加载首批即可，已保存的客户 ID 不受影响。
+该凭证只允许本组两个 GET 和一个只读批量 POST 读取固定资料字段，覆盖全部客户，无 owner 或员工账号依赖。它与 Excel Token、MU Contract 反向订单同步 Token 不通用。轮换时同步更新两端配置；旧候选分页游标会失效，重新加载首批即可，已保存的客户 ID 不受影响。
 
-读取复用现有限流基础设施和 `EXCEL_LOOKUP_RATE_LIMIT_WINDOW_MS/MAX` 配置，使用独立服务身份限流键。审计采用 `mucont.customer.read` 结构化日志，记录端点类型、HTTP 状态和耗时，不记录搜索文本、完整资料或凭证。GET 不修改业务表或客户更新时间。
+读取复用现有限流基础设施和 `EXCEL_LOOKUP_RATE_LIMIT_WINDOW_MS/MAX` 配置，使用独立服务身份限流键。审计采用 `mucont.customer.read` 结构化日志，记录端点类型、HTTP 状态和耗时，不记录搜索文本、完整资料或凭证。这些读取不修改业务表或客户更新时间。
 
 ## 候选接口
 
@@ -55,6 +55,12 @@ Authorization: Bearer <server-only credential>
 - ORDER NAME 合并主字段和别名，复用现有忽略空格、大小写去重规则。
 - CONSIGNEE 优先主收货人，兼容旧主字段和多个选项；过滤 `-` 等空白占位，不写回或修正主表。
 
+## 批量读取客户唛头
+
+MuCont 用已绑定的 Ledger Customer.id（不是 ORDER NO 或 MARK）向 Ledger 发 `POST /api/integrations/mucont/v1/customers/marks`，正文如 `{"customerIds":["fixture-a","fixture-b"]}`。先逐个校验 ID，再按首次出现顺序去重，最后限制最多 200 个不同 ID。空数组成功；缺少字段、非法 ID 或 201 个不同 ID 返回 400。
+
+已找到的客户在 items 中返回 customerId、mark 和 sourceVersion（客户更新时间）。客户存在但 MARK 为空返回 null；查无此 ID 列在 missingCustomerIds，整体仍为 200。MuCont 用当前主档唛头投影到单证，空唛头不沿用旧值；缺少绑定、查无客户与读取失败不能解释成已确认的空唛头。先查 MuCont 保存的绑定 ID，再查 Ledger 对应主档，服务不可用时核对两端凭证配置。两仓固定同版[批量唛头合成样本](mucont-customer-marks-v1.fixtures.json)，CI 不依赖对方在线。
+
 ## 错误
 
 所有错误为 `{"error":{"code":"...","message":"..."}}`。英文 message 面向集成服务，客户端应按 code 判断。
@@ -90,4 +96,3 @@ npm run test:api:isolated -- --case 92-mucont-customers-v1
 隔离 API 测试使用临时 MariaDB、专用数据库和本机合成凭证，覆盖跨 owner 同名客户、53 条分页、别名去重、非法游标、最新资料、归属转移、删除、凭证隔离及旧订单完整匹配。429/503 和日志脱敏由单测验证；CI 继续执行完整既有 API/E2E 流程。
 
 本轮无数据库迁移、持久化表或媒体文件新增。Customer/CustomerOrderName/CustomerConsignee 仍由完整 MySQL 快照覆盖，见[备份与恢复手册](../backup/muledger-local-backup.md)。服务凭证为独立受保护部署配置，恢复时从安全来源配置或重新签发；不写进业务备份文档。
-The provider and consumer pin the same offline [marks-v1.0.0 wire examples](mucont-customer-marks-v1.fixtures.json). The provider CI sends the literal requests through the route with an isolated database. Validate each ID, then deduplicate in first-seen order, then apply the 200-distinct-ID limit. Missing field is HTTP 400; a missing customer is HTTP 200 in `missingCustomerIds`, not an error. Coordinate any fixture change with the consumer; never fetch the other repository's floating main in tests.

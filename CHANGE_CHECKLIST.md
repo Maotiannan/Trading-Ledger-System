@@ -243,9 +243,8 @@ If the change affects code, behavior, tests, runtime, or operations:
 - keep frontend version display consistent with that single source
 - run the required automated checks
 - commit to git
-- push to `origin/main`
-- check GitHub Actions status
-- rebuild local running service if the local app should reflect the new version immediately
+- push the short branch, open a PR against main and wait for CI
+- merge and update a running site only within the authorized delivery scope
 
 Recommended verification ladder:
 1. `npx tsc --noEmit`
@@ -253,7 +252,7 @@ Recommended verification ladder:
 3. targeted tests for changed area
 4. `npm run test:ci`
 5. `npm run build`
-6. `docker compose up -d --build` when local service must be updated
+6. For an authorized release, run the maintained main checkout’s `bash scripts/rebuild-local-app.sh --check-only`, then follow the [fixed-image guide](docs/pinned-site-release.md) and active private deployment record. Stop on refusal.
 
 ## 11. Docker And Data Safety
 
@@ -267,7 +266,7 @@ Hard rules:
 - do not test a new risky deployment by replacing the active data service
 
 Safe defaults:
-- prefer app-only rebuilds: `docker compose up -d --build app`
+- limit an authorized release to the required services; never bypass the preflight with raw Compose
 - run typecheck, lint, unit tests, and isolated API tests before rebuilding the active app
 - if a new version needs risky runtime validation, start a separate test deployment instead of touching existing data services
 - before database schema changes, document the migration path, rollback path, and data-risk assessment
@@ -288,4 +287,4 @@ When unsure, use this default bundle:
 - version bump
 - git commit + push
 - CI check
-- local service rebuild if the user is actively using the local app
+- release only with explicit authorization and a passing preflight; a documentation-only PR stops at its agreed boundary

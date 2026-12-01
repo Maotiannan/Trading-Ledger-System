@@ -1,3 +1,5 @@
+import { formatAppDate } from '@/lib/app-time';
+import type { TransitDates } from '@/lib/dashboard-transit-dates';
 import type { DashboardCustomerOutstanding } from '@/lib/dashboard-customer-outstanding';
 
 export type CustomerOutstandingStatementLabels = {
@@ -19,6 +21,7 @@ export type CustomerOutstandingStatementInput = {
   statementDate: string;
   outstanding: DashboardCustomerOutstanding;
   labels: CustomerOutstandingStatementLabels;
+  transitDates?: ReadonlyMap<string, TransitDates>;
   logoUrl?: string;
 };
 
@@ -70,14 +73,21 @@ function sectionMarkup(
   labels: CustomerOutstandingStatementLabels,
   y: number,
   showDays: boolean,
+  transitDates?: ReadonlyMap<string, TransitDates>,
 ) {
+  const rightX = WIDTH - SIDE_PADDING - 8;
+  const etaX = rightX - 110;
+  const balanceX = transitDates ? etaX - 100 : rightX;
   const sectionHeight = 45 + (orders.length + 1) * 42 + 32;
   const rows = orders.map((order, index) => {
     const rowY = y + 86 + index * 42;
+    const dates = transitDates?.get(order.invNo);
     return `<line x1="${SIDE_PADDING}" y1="${rowY + 25}" x2="${WIDTH - SIDE_PADDING}" y2="${rowY + 25}" stroke="${BORDER}" />
       <text x="${SIDE_PADDING + 8}" y="${rowY}" class="body">${text(order.orderNo)}</text>
       ${showDays ? `<text x="${WIDTH - SIDE_PADDING - 92}" y="${rowY}" text-anchor="end" class="body">${order.daysSinceRelease ?? '-'}</text>` : ''}
-      <text x="${WIDTH - SIDE_PADDING - 8}" y="${rowY}" text-anchor="end" class="body">${amount(order.outstanding)}</text>`;
+      <text x="${balanceX}" y="${rowY}" text-anchor="end" class="body">${amount(order.outstanding)}</text>
+      ${transitDates ? `<text x="${etaX}" y="${rowY}" text-anchor="end" class="body">${text(formatAppDate(dates?.estimatedArrivalDate))}</text>
+      <text x="${rightX}" y="${rowY}" text-anchor="end" class="body">${text(formatAppDate(dates?.departureDate))}</text>` : ''}`;
   }).join('');
   const subtotalY = y + 86 + orders.length * 42;
   return {
@@ -86,10 +96,12 @@ function sectionMarkup(
       <line x1="${SIDE_PADDING}" y1="${y + 30}" x2="${WIDTH - SIDE_PADDING}" y2="${y + 30}" stroke="#cfe0f4" stroke-width="2" />
       <text x="${SIDE_PADDING + 8}" y="${y + 65}" class="tableHead">${text(labels.orderNo)}</text>
       ${showDays ? `<text x="${WIDTH - SIDE_PADDING - 92}" y="${y + 65}" text-anchor="end" class="tableHead">${text(labels.days)}</text>` : ''}
-      <text x="${WIDTH - SIDE_PADDING - 8}" y="${y + 65}" text-anchor="end" class="tableHead">${text(labels.balance)}</text>
+      <text x="${balanceX}" y="${y + 65}" text-anchor="end" class="tableHead">${text(labels.balance)}</text>
+      ${transitDates ? `<text x="${etaX}" y="${y + 65}" text-anchor="end" class="tableHead">ETA</text>
+      <text x="${rightX}" y="${y + 65}" text-anchor="end" class="tableHead">DEPARTURE</text>` : ''}
       ${rows}
       <text x="${SIDE_PADDING + 8}" y="${subtotalY}" class="subtotal">${text(labels.subtotal)}</text>
-      <text x="${WIDTH - SIDE_PADDING - 8}" y="${subtotalY}" text-anchor="end" class="subtotal">${amount(subtotal)}</text>`
+      <text x="${balanceX}" y="${subtotalY}" text-anchor="end" class="subtotal">${amount(subtotal)}</text>`
   };
 }
 
@@ -103,7 +115,7 @@ export function renderCustomerOutstandingStatementSvg(input: CustomerOutstanding
   const released = input.outstanding.orders.filter((order) => order.statusGroup === 'RELEASED');
   const inTransit = input.outstanding.orders.filter((order) => order.statusGroup === 'IN_TRANSIT');
   const releasedSection = sectionMarkup(input.labels.released, released, input.outstanding.statusSubtotals.released, input.labels, 315, true);
-  const inTransitSection = sectionMarkup(input.labels.inTransit, inTransit, input.outstanding.statusSubtotals.inTransit, input.labels, 315 + releasedSection.height + 18, false);
+  const inTransitSection = sectionMarkup(input.labels.inTransit, inTransit, input.outstanding.statusSubtotals.inTransit, input.labels, 315 + releasedSection.height + 18, false, input.transitDates);
   const grandTotalY = 315 + releasedSection.height + 18 + inTransitSection.height + 32;
   const height = grandTotalY + 105;
   const safeMark = text(input.customerMark);

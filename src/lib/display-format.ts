@@ -36,3 +36,7 @@ export function formatOrderNameDisplay(value: unknown, fallback = '-'): string {
   const raw = value === null || value === undefined ? '' : String(value).trim();
   return raw ? raw.toUpperCase() : fallback;
 }
+
+export function formatTransitDate(date?: string | null): string {
+  return date ? date.slice(5).replace('-', '/') : '-';
+}

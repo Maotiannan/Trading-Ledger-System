@@ -352,9 +352,6 @@ export function SigningView({ sessionId, tx }: SigningViewProps) {
       if (result.data?.receiptId !== session.receiptId || result.data?.sessionId !== sessionId || !result.data?.imageUrl) throw new Error('Result identity mismatch.');
       v.assertOwner(); v.remove(draftKey(session));
       setUncertain(false); setSession({ ...session, status: 'FINALIZED', canFinalize: false, finalImageUrl: result.data.imageUrl });
-      const link = document.createElement('a'); link.href = '/api/upload-image?' + new URLSearchParams({path:result.data.imageUrl,download:'1'});
-      link.download = session.receiptNo + '.png'; link.click();
-
       if (typeof BroadcastChannel !== 'undefined') {
         const channel = new BroadcastChannel('receipt-generator-events');
         channel.postMessage({
@@ -371,6 +368,22 @@ export function SigningView({ sessionId, tx }: SigningViewProps) {
           receiptId: session.receiptId,
           sessionId,
         }, window.location.origin);
+      }
+
+      // Wait for the official file before closing the popup. In particular, a
+      // slow NAS download must not be aborted or look like an unconfirmed payment.
+      try {
+        const file = await fetch('/api/upload-image?' + new URLSearchParams({path:result.data.imageUrl}), {cache:'no-store'});
+        if (!file.ok || !file.headers.get('Content-Type')?.startsWith('image/')) throw new Error('Receipt file unavailable');
+        const contents = await file.blob();
+        v.assertOwner();
+        const href = URL.createObjectURL(contents);
+        const link = document.createElement('a');
+        link.href = href; link.download = session.receiptNo + '.png'; link.click();
+        window.setTimeout(() => URL.revokeObjectURL(href), 30000);
+      } catch {
+        setError(tx('已入账，图片下载未完成。请点击下载已入账收据。', 'Payment recorded. Use Download recorded receipt to retry the download.'));
+        return;
       }
 
       if (window.opener) {

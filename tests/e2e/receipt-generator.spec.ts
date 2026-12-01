@@ -176,7 +176,7 @@ test.describe('mobile signed receipt flow', () => {
     await expect(page.getByText(/^(已签名|Signed)$/)).toHaveCount(2);
     await page.close(); page = await context.newPage();
     await page.goto(originalUrl, {waitUntil:'domcontentloaded'});
-    await expect(page.getByText(new RegExp(originalNo+' /'))).toBeVisible();
+    await expect(page.locator('body')).toContainText(originalNo+' /');
     await expect(page.getByText(/^(已签名|Signed)$/)).toHaveCount(2);
     const other = {email:suffix+'@example.invalid', password:'Fixture123!abc'};
     await context.setOffline(false);

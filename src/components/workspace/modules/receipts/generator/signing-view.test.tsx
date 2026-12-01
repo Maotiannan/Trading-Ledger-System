@@ -192,7 +192,7 @@ describe('SigningView mobile signature flow', () => {
     expect(within(mobileMode).getByTestId('signature-pad-value')).toHaveTextContent('data:image/png;base64,c2lnbmVk');
   });
 
-  it('finalizes with a multipart post and does not fetch data urls', async () => {
+  it('keeps a confirmed payment final when its official image cannot be downloaded', async () => {
     render(<SigningView sessionId="session-1" tx={tx} />);
 
     await screen.findByText('签名收据|Signed Receipt');
@@ -217,6 +217,9 @@ describe('SigningView mobile signature flow', () => {
       idleTimeoutMs: 15_000,
       hardTimeoutMs: 120_000,
     }));
+    expect(await screen.findByText(/Payment recorded\. Use Download recorded receipt/)).toBeInTheDocument();
+    expect(screen.getByRole('link', {name:/Download recorded receipt/})).toHaveAttribute('href', expect.stringContaining('test.png'));
+    expect(screen.getByRole('button', {name:/Confirm and generate receipt/})).toBeDisabled();
   });
 
   it('keeps the desktop signing column constrained instead of stretching with the preview column', async () => {

@@ -20,6 +20,8 @@ self.addEventListener('fetch', event => {
   if (assets.includes(url.pathname) && !url.search) {
     event.respondWith(caches.open(cacheName).then(c => c.match(url.pathname)).then(r => r || fetch(req)));
   } else if (req.mode === 'navigate' && /^\/receipt-generator\/[\w-]+\/?$/.test(url.pathname)) {
-    event.respondWith(fetch(req).catch(() => caches.open(cacheName).then(c => c.match(stem + '.html'))));
+    // The generic shell works online too: it fetches current permissions and the
+    // ticket itself. Never depend on a navigation network timeout to boot it.
+    event.respondWith(caches.open(cacheName).then(c => c.match(stem + '.html')).then(r => r || fetch(req)));
   }
 });

@@ -156,6 +156,13 @@ export const apiCatalog: ApiModule[] = [
     ],
   },
   {
+    endpoint: '/api/dashboard/transit-dates',
+    description: 'Read shipping dates for visible invoices in the customer outstanding dialog',
+    actions: [
+      { action: 'lookup', method: 'POST', description: 'Match up to 100 exact invoice numbers to published collaboration documents', bodyExample: { invoiceNos: ['INV-1'] } },
+    ],
+  },
+  {
     endpoint: '/api/dashboard/customer-analytics',
     description: 'Account-scoped live customer analytics rankings and calculation evidence',
     actions: [

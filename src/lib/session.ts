@@ -66,6 +66,16 @@ export function verifySessionToken(token: string): SessionPayload | null {
   }
 }
 
+// A per-account draft encryption key, not a session token. It grants no API access.
+export function setSigningVaultCookie(response: NextResponse, token: string) {
+  const identity = verifySessionToken(token);
+  if (!identity) return;
+  const key = createHmac('sha256', getSessionSecret()).update(JSON.stringify(['signing-v1', identity.userId, identity.version ?? 0])).digest('hex');
+  response.cookies.set('ledger_signing', identity.userId + '.' + key, {
+    sameSite: 'strict', secure: process.env.NODE_ENV === 'production', path: '/', expires: new Date(identity.exp * 1000),
+  });
+}
+
 export function setSessionCookie(response: NextResponse, token: string): void {
   response.cookies.set(SESSION_COOKIE_NAME, token, {
     httpOnly: true,
@@ -74,9 +84,11 @@ export function setSessionCookie(response: NextResponse, token: string): void {
     path: '/',
     maxAge: SESSION_MAX_AGE_SECONDS,
   });
+  setSigningVaultCookie(response, token);
 }
 
 export function clearSessionCookie(response: NextResponse): void {
+  response.cookies.set('ledger_signing', '', { path: '/', maxAge: 0 });
   response.cookies.set(SESSION_COOKIE_NAME, '', {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',

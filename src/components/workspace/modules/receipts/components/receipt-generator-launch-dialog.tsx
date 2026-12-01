@@ -40,6 +40,8 @@ type OrderContext = {
 };
 
 export type ReceiptGeneratorLaunchDialogProps = {
+  previousOpening?: {orderNo: string; usdAmount: number} | null;
+  onNewOpening?: () => void;
   open: boolean;
   orderNo: string;
   usdAmount: string;
@@ -69,7 +71,7 @@ function money(value: number | null) {
 }
 
 export function ReceiptGeneratorLaunchDialog({
-  open,
+  open, previousOpening, onNewOpening,
   orderNo,
   usdAmount,
   receiptNo,
@@ -112,7 +114,12 @@ export function ReceiptGeneratorLaunchDialog({
           </DialogHeader>
 
         <div data-testid="receipt-generator-scroll-body" className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-6">
-          <div className="grid gap-2">
+          {previousOpening && <div className="space-y-2 rounded border p-3">
+            <p>{tx('上一次开单', 'Previous opening')}: {previousOpening.orderNo} · {formatUsdAmount(previousOpening.usdAmount)}</p>
+            <Button disabled={creatingSession} onClick={onSubmit}>{tx('继续上次开单', 'Continue previous opening')}</Button>
+            <Button disabled={creatingSession} variant="outline" onClick={onNewOpening}>{tx('另开一笔', 'Start a different payment')}</Button>
+          </div>}
+          <fieldset disabled={!!previousOpening || creatingSession} className="space-y-4"><div className="grid gap-2">
             <Label htmlFor="receipt-generator-receipt-no">{tx('收据号', 'Receipt No.')}</Label>
             <Input
               id="receipt-generator-receipt-no"
@@ -241,12 +248,12 @@ export function ReceiptGeneratorLaunchDialog({
 
           {error && (
             <p className="text-sm text-red-600">{error}</p>
-          )}
+          )}</fieldset>
         </div>
 
         <DialogFooter data-testid="receipt-generator-footer" className="shrink-0 border-t px-4 py-4 flex-col-reverse gap-2 sm:flex-row sm:gap-0 sm:px-6">
           <Button variant="outline" onClick={() => onOpenChange(false)}>{tx('取消', 'Cancel')}</Button>
-          <Button onClick={onSubmit} disabled={creatingSession}>
+          <Button onClick={onSubmit} disabled={!!previousOpening || creatingSession}>
             {creatingSession ? tx('创建中...', 'Creating...') : tx('进入签名', 'Continue to signing')}
           </Button>
         </DialogFooter>

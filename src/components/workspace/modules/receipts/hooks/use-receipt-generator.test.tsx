@@ -7,6 +7,9 @@ jest.mock('@/components/workspace/shared', () => ({
   getErrorMessage: jest.fn((error: unknown, fallback: string) => error instanceof Error ? error.message : fallback),
 }));
 
+jest.mock('../generator/signing-vault', () => ({ openVault: async () => ({
+  owner:'actor', get: async () => null, put: async () => {}, assertOwner: () => {},
+}) }));
 const mockApiCall = apiCall as jest.Mock;
 const mockGetErrorMessage = getErrorMessage as jest.Mock;
 const globalWithBroadcastChannel = global as typeof globalThis & {
@@ -29,6 +32,7 @@ describe('useReceiptGenerator', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.spyOn(crypto,'randomUUID').mockReturnValue('00000000-1111-4111-8111-000000000000');
     mockApiCall.mockReset();
     mockGetErrorMessage.mockClear();
     loadReceipts.mockClear();
@@ -86,7 +90,7 @@ describe('useReceiptGenerator', () => {
     expect(mockApiCall).toHaveBeenCalledWith('receipt-generator', expect.objectContaining({
       method: 'POST',
       body: JSON.stringify({
-        action: 'create-session',
+        operatorId:'actor', operationId:'00000000-1111-4111-8111-000000000000', action: 'create-session',
         orderNo: 'MOBILE-01',
         usdAmount: 1234,
         paymentMode: 'Virement',
@@ -141,7 +145,7 @@ describe('useReceiptGenerator', () => {
     expect(mockApiCall).toHaveBeenCalledWith('receipt-generator', expect.objectContaining({
       method: 'POST',
       body: JSON.stringify({
-        action: 'create-session',
+        operatorId:'actor', operationId:'00000000-1111-4111-8111-000000000000', action: 'create-session',
         orderNo: 'PIKIN-20',
         usdAmount: 2500,
         paymentMode: 'Espèces',
@@ -177,7 +181,7 @@ describe('useReceiptGenerator', () => {
     expect(mockApiCall).toHaveBeenCalledWith('receipt-generator', expect.objectContaining({
       method: 'POST',
       body: JSON.stringify({
-        action: 'create-session',
+        operatorId:'actor', operationId:'00000000-1111-4111-8111-000000000000', action: 'create-session',
         orderNo: 'SDT-02',
         usdAmount: 500,
         paymentMode: 'Espèces',

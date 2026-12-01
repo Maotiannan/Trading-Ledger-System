@@ -130,7 +130,7 @@ describe('receipt-generator route', () => {
       },
       async json() {
         return {
-          action: 'create-session',
+          action: 'create-session', operationId: 'opening-1',
           orderNo: 'PIKIN-20',
           usdAmount: 2500,
           paymentMode: 'Espèces',
@@ -145,7 +145,7 @@ describe('receipt-generator route', () => {
 
     expect(response.status).toBe(200);
     expect(mockCreateReceiptGeneratorSession).toHaveBeenCalledWith(expect.objectContaining({ id: 'admin-1' }), {
-      orderNo: 'PIKIN-20',
+      operationId: 'opening-1', orderNo: 'PIKIN-20',
       usdAmount: 2500,
       paymentMode: 'Espèces',
       fraisStatus: 'Non payé',

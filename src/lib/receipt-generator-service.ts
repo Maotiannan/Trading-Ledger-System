@@ -8,12 +8,13 @@ import {
   UserRole,
 } from '@prisma/client';
 import { rm } from 'fs/promises';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { db } from '@/lib/db';
 import { promoteUnassociatedDepositOrder } from '@/lib/deposit-order-routing';
 import { customerOrderName } from '@/lib/customer-business-label';
 import { createApiError } from '@/lib/api-error';
-import { recordAuditEvent } from '@/lib/audit';
+import { mapSessionForClient } from "./receipt-generator-ticket";
+import { recordAuditEventInTransaction } from '@/lib/audit';
 import { auditActions, auditTargetTypes } from '@/lib/audit-catalog';
 import { allocateNextReceiptNo } from '@/lib/receipt-number';
 import {
@@ -196,6 +197,7 @@ async function buildCreationContext(currentUser: CurrentUser, rawOrderNo: string
 }
 
 export async function createReceiptGeneratorSession(currentUser: CurrentUser, input: {
+  operationId: string;
   orderNo: string;
   usdAmount: number;
   paymentMode?: string | null;
@@ -214,6 +216,26 @@ export async function createReceiptGeneratorSession(currentUser: CurrentUser, in
   const paymentType = normalizeReceiptGeneratorPaymentType(input.paymentType);
   const receivedBy = normalizeReceiptGeneratorReceivedBy(input.receivedBy);
   const isDeposit = paymentType === 'Deposit';
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(input.operationId || '')) throw badRequest('Missing opening ID; reload and retry.');
+  const receiptKey = createHash('sha256').update(JSON.stringify([currentUser.id, input.operationId])).digest('hex');
+  const requestHash = createHash('sha256').update(JSON.stringify([orderNo, usdAmount, paymentMode, fraisStatus, paymentType, receivedBy])).digest('hex');
+  // The creation audit outlives archival/deletion. A retry must never resurrect an old opening.
+  async function replay(client: Pick<Prisma.TransactionClient, 'auditLog' | 'receiptGeneratorSession'>) {
+    const entry = await client.auditLog.findFirst({ where: { targetType: auditTargetTypes.RECEIPT, targetId: receiptKey, actorId: currentUser.id, action: auditActions.RECEIPT_CREATE }, select: { metadata: true } });
+    if (!entry) return null;
+    if ((entry.metadata as { requestHash?: string } | null)?.requestHash !== requestHash) throw conflict('OPENING_CHANGED', 'Opening ID already used for different contents.');
+    const session = await client.receiptGeneratorSession.findUnique({ where: { receiptId: receiptKey }, include: { receipt: true } });
+    if (!session?.receipt) throw conflict('ORIGINAL_UNAVAILABLE', 'Original receipt unavailable. Check signing recovery.');
+    if (session.createdBy !== currentUser.id || !await canAccessOwnedResourceAsync(session.receipt.managedById || session.receipt.createdBy, currentUser)) throw forbidden('无权访问该签名收据会话');
+    return { session, receipt: session.receipt, layout: mapSessionForClient(session).layout };
+  }
+  const previous = await replay(db);
+  const format = (result: { session: {id: string; status: string}; receipt: {id: string; receiptNo: string | null; status: string}; layout: ReturnType<typeof buildReceiptGeneratorLayout> }) => ({
+    data: { sessionId: result.session.id, receiptId: result.receipt.id, receiptNo: result.receipt.receiptNo,
+      status: result.receipt.status, sessionStatus: result.session.status, layout: result.layout, signingPath: '/receipt-generator/' + result.session.id },
+    message: '签名收据会话已创建',
+  });
+  if (previous) return format(previous);
   const creationContext = await buildCreationContext(currentUser, orderNo, usdAmount, {
     allowDepositPoolOrder: isDeposit,
   });
@@ -222,6 +244,8 @@ export async function createReceiptGeneratorSession(currentUser: CurrentUser, in
   let result;
   try {
     result = await runInTransaction(async (tx) => {
+      const existing = await replay(tx);
+      if (existing) return existing;
       const receiptNo = await allocateNextReceiptNo(tx);
       const orderId = creationContext.orderId || (isDeposit
         ? await createDepositOrderForGenerator(tx, {
@@ -256,6 +280,7 @@ export async function createReceiptGeneratorSession(currentUser: CurrentUser, in
 
       const receipt = await tx.receipt.create({
         data: {
+          id: receiptKey,
           receiptNo,
           date: new Date(),
           tel: creationContext.customerPhone,
@@ -309,37 +334,26 @@ export async function createReceiptGeneratorSession(currentUser: CurrentUser, in
         },
       });
 
+      await recordAuditEventInTransaction(tx, { action: auditActions.RECEIPT_CREATE, actorId: currentUser.id, targetType: auditTargetTypes.RECEIPT,
+        targetId: receipt.id, metadata: { mode: 'generator-session', requestHash, receiptNo, sessionId: session.id } });
       return { receipt, session, layout: finalizedLayout };
     });
   } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      const winner = await replay(db);
+      if (winner) return format(winner);
+    }
     if (isReceiptNoUniqueError(error)) {
       throw receiptNoConflict(null);
     }
     throw error;
   }
 
-  await recordAuditEvent({
-    action: auditActions.RECEIPT_CREATE,
-    actorId: currentUser.id,
-    targetType: auditTargetTypes.RECEIPT,
-    targetId: result.receipt.id,
-    metadata: {
-      mode: 'generator-session',
-      receiptNo: result.receipt.receiptNo,
-    },
-  });
+  return format(result);
+}
 
-  return {
-    data: {
-      sessionId: result.session.id,
-      receiptId: result.receipt.id,
-      receiptNo: result.receipt.receiptNo,
-      status: result.receipt.status,
-      layout: result.layout,
-      signingPath: `/receipt-generator/${result.session.id}`,
-    },
-    message: '签名收据会话已创建',
-  };
+function conflict(reason: string, message: string) {
+  return createApiError({ code: 'CONFLICT', status: 409, message, detail: { reason } });
 }
 
 export async function finalizeReceiptGeneratorSession(currentUser: CurrentUser, input: {
@@ -347,7 +361,9 @@ export async function finalizeReceiptGeneratorSession(currentUser: CurrentUser, 
   receiptImage: File;
   receiverSignature: File;
   payerSignature: File;
-  layoutSnapshot?: unknown;
+  receiptId: string;
+  receiverDigest: string;
+  payerDigest: string;
 }) {
   requireGeneratorRole(currentUser);
   const sessionId = trimString(input.sessionId);
@@ -358,44 +374,27 @@ export async function finalizeReceiptGeneratorSession(currentUser: CurrentUser, 
     throw badRequest('签名或收据图片缺失');
   }
 
-  const session = await db.receiptGeneratorSession.findUnique({
-    where: { id: sessionId },
-    include: {
-      receipt: {
-        select: {
-          id: true,
-          orderId: true,
-          updatedAt: true,
-          createdBy: true, managedById: true,
-          status: true,
-          receiptNo: true,
-        },
-      },
-    },
+  async function inspect(client: Pick<Prisma.TransactionClient, 'receiptGeneratorSession'>) {
+    const session = await client.receiptGeneratorSession.findUnique({ where: { id: sessionId }, include: { receipt: true } });
+    if (!session?.receipt) throw conflict('ORIGINAL_UNAVAILABLE', 'Check the signing recovery area and restore the original receipt before retrying.');
+    if (!(await canAccessOwnedResourceAsync(session.receipt.managedById || session.receipt.createdBy, currentUser))) throw forbidden('无权完成该签名收据');
+    const ticket = mapSessionForClient(session,currentUser.id);
+    const finalized = session.status === 'FINALIZED';
+    if (finalized && (session.layoutSnapshot as {signedBy?:string} | null)?.signedBy !== currentUser.id) throw forbidden('无权重试其他操作员的签名提交');
+    const digest = finalized ? (session.layoutSnapshot as { signedDigest?: string } | null)?.signedDigest : ticket.ticketDigest;
+    if (!digest || session.receipt.id !== input.receiptId || digest !== input.receiverDigest || digest !== input.payerDigest) {
+      throw conflict('TICKET_CHANGED', 'Receipt changed. Both parties must sign the updated receipt.');
+    }
+    if (!finalized && (session.status !== 'PENDING' || session.receipt.status !== 'SIGNING_PENDING')) throw conflict('ORIGINAL_UNAVAILABLE', 'Restore the original signing receipt before retrying.');
+    return { session, receipt: session.receipt, ticket, finalized };
+  }
+  const response = (item: { finalImageUrl: string | null; finalImageName: string | null; receipt: {id: string; status: string; receiptNo: string | null} | null }) => ({
+    data: { sessionId, receiptId: item.receipt!.id, receiptNo: item.receipt!.receiptNo, receiptStatus: item.receipt!.status,
+      imageUrl: item.finalImageUrl, imageName: item.finalImageName }, message: '签名收据已生成',
   });
-
-  if (!session || !session.receipt) {
-    throw createApiError({
-      code: 'RESOURCE_NOT_FOUND',
-      status: 404,
-      message: '签名收据会话不存在',
-      detail: { sessionId },
-    });
-  }
-  if (!(await canAccessOwnedResourceAsync(session.receipt.managedById || session.receipt.createdBy, currentUser))) {
-    throw forbidden('无权完成该签名收据', {
-      sessionId,
-      receiptId: session.receipt.id,
-    });
-  }
-  if (session.status !== ReceiptGeneratorSessionStatus.PENDING || session.receipt.status !== ReceiptStatus.SIGNING_PENDING) {
-    throw badRequest('签名收据会话已结束或收据状态无效', {
-      sessionId,
-      sessionStatus: session.status,
-      receiptStatus: session.receipt.status,
-    });
-  }
-  const receipt = session.receipt;
+  const initial = await inspect(db);
+  if (initial.finalized) return response(initial.session);
+  const { receipt, session } = initial;
 
   const [receiptBuffer, receiverSignatureBuffer, payerSignatureBuffer] = await Promise.all([
     fileToBuffer(input.receiptImage),
@@ -405,6 +404,8 @@ export async function finalizeReceiptGeneratorSession(currentUser: CurrentUser, 
 
   const savedArtifacts: Array<{ path: string }> = [];
   const attemptId = randomUUID();
+  let reused = false;
+  let transactionStarted = false;
   let updated;
 
   try {
@@ -435,11 +436,14 @@ export async function finalizeReceiptGeneratorSession(currentUser: CurrentUser, 
     });
     savedArtifacts.push(payerSignature);
 
+    transactionStarted = true;
     updated = await runInTransaction(async (tx) => {
       await lockReceiptBalances(tx, [receipt.id]);
+      const current = await inspect(tx);
+      if (current.finalized) { reused = true; return current.session; }
       const claim = await tx.receiptGeneratorSession.updateMany({ where: {
-        id: sessionId, status: 'PENDING', updatedAt: session.updatedAt,
-        receipt: { is: { id: receipt.id, status: 'SIGNING_PENDING', updatedAt: receipt.updatedAt } },
+        id: sessionId, status: 'PENDING', updatedAt: current.session.updatedAt,
+        receipt: { is: { id: receipt.id, status: 'SIGNING_PENDING', updatedAt: current.receipt.updatedAt } },
       }, data: { status: 'FINALIZED' } });
       if (claim.count !== 1) throw createApiError({ code: 'CONFLICT', status: 409, message: '签名会话已结束或进入恢复区，请刷新后查看' });
       const sessionUpdateData: Prisma.ReceiptGeneratorSessionUpdateInput = {
@@ -450,7 +454,7 @@ export async function finalizeReceiptGeneratorSession(currentUser: CurrentUser, 
         payerSignatureName: payerSignature.name,
         finalImageUrl: receiptImage.path,
         finalImageName: receiptImage.name,
-        ...(typeof input.layoutSnapshot === 'undefined' ? {} : { layoutSnapshot: input.layoutSnapshot as Prisma.InputJsonValue }),
+        layoutSnapshot: { ...current.ticket.layout, signedDigest: current.ticket.ticketDigest, signedBy: currentUser.id },
       };
 
       await tx.receipt.update({
@@ -463,8 +467,8 @@ export async function finalizeReceiptGeneratorSession(currentUser: CurrentUser, 
         },
       });
 
-      if (receipt.orderId) {
-        await updateOrderBalance(receipt.orderId, tx);
+      if (current.receipt.orderId) {
+        await updateOrderBalance(current.receipt.orderId, tx);
       }
       await projectPaymentReceiptInTransaction(tx, {
         receiptId: receipt.id,
@@ -509,6 +513,8 @@ export async function finalizeReceiptGeneratorSession(currentUser: CurrentUser, 
         ],
       });
 
+      await recordAuditEventInTransaction(tx, { action: auditActions.RECEIPT_UPDATE, actorId: currentUser.id, targetType: auditTargetTypes.RECEIPT,
+        targetId: receipt.id, metadata: { mode: 'generator-finalize', sessionId, receiptNo: current.ticket.receiptNo, digest: current.ticket.ticketDigest } });
       return tx.receiptGeneratorSession.update({
         where: { id: sessionId },
         data: sessionUpdateData,
@@ -526,6 +532,14 @@ export async function finalizeReceiptGeneratorSession(currentUser: CurrentUser, 
       });
     });
   } catch (error) {
+    // An acknowledgement can be lost even after COMMIT. Never unlink a committed receipt.
+    if (transactionStarted) {
+      const stored = await db.receiptGeneratorSession.findUnique({ where: {id:sessionId}, select: {finalImageUrl:true} });
+      if (stored?.finalImageUrl && savedArtifacts.some(file => file.path === stored.finalImageUrl)) {
+        const recorded = await inspect(db);
+        if (recorded.finalized) return response(recorded.session);
+      }
+    }
     await Promise.all(
       savedArtifacts.map((artifact) =>
         rm(resolveUploadedAssetAbsolutePath(artifact.path), { force: true }).catch(() => undefined),
@@ -534,27 +548,6 @@ export async function finalizeReceiptGeneratorSession(currentUser: CurrentUser, 
     throw error;
   }
 
-  await recordAuditEvent({
-    action: auditActions.RECEIPT_UPDATE,
-    actorId: currentUser.id,
-    targetType: auditTargetTypes.RECEIPT,
-    targetId: receipt.id,
-    metadata: {
-      mode: 'generator-finalize',
-      sessionId,
-      receiptNo: session.receiptNo,
-    },
-  });
-
-  return {
-    data: {
-      sessionId,
-      receiptId: updated.receipt?.id || session.receiptId,
-      receiptNo: session.receiptNo,
-      imageUrl: updated.finalImageUrl,
-      imageName: updated.finalImageName,
-      receiptStatus: updated.receipt?.status || ReceiptStatus.SR_Received,
-    },
-    message: '签名收据已生成',
-  };
+  if (reused) await Promise.all(savedArtifacts.map(file => rm(resolveUploadedAssetAbsolutePath(file.path), { force: true })));
+  return response(updated);
 }

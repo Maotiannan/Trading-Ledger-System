@@ -86,7 +86,7 @@ async function createDirectReceipt(t, input) {
 async function finalizeSignedReceipt(t, input) {
   const session = await t.request('POST', '/api/receipt-generator', {
     json: {
-      action: 'create-session',
+      action: 'create-session', operationId: crypto.randomUUID(),
       orderNo: input.orderNo,
       usdAmount: input.amount,
     },
@@ -110,18 +110,20 @@ async function finalizeSignedReceipt(t, input) {
     tinyPngPath,
     Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9WnKXuQAAAAASUVORK5CYII=', 'base64'),
   );
-  await t.request('POST', '/api/receipt-generator', {
+  const submit = () => t.request('POST', '/api/receipt-generator', {
     form: {
       action: 'finalize',
       sessionId,
-      layoutSnapshot: JSON.stringify(resumed.data?.data?.layout || {}),
+      receiptId, receiverDigest: resumed.data.data.ticketDigest, payerDigest: resumed.data.data.ticketDigest,
       receiptImage: { filePath: tinyPngPath, filename: `${receiptNo}.png`, contentType: 'image/png' },
       receiverSignature: { filePath: tinyPngPath, filename: `${receiptNo}-receiver.png`, contentType: 'image/png' },
       payerSignature: { filePath: tinyPngPath, filename: `${receiptNo}-payer.png`, contentType: 'image/png' },
     },
     expectedStatus: 200,
   });
+  await Promise.all([submit(),submit()]);
   const afterFinalize = await listNotifications(t, receiptNo);
+  t.assertEqual(rows(afterFinalize).filter(row=>row.receiptNo === receiptNo).length,1,'retries project a single notification');
   const task = rows(afterFinalize).find((row) => row.receiptNo === receiptNo);
   t.assertEqual(task?.status, 'PENDING', 'signed receipt creates its task only after finalization');
   return { receiptId, receiptNo, task };

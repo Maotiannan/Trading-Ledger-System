@@ -2,6 +2,10 @@ name: ARM64 image profile
 on:
   workflow_dispatch:
     inputs:
+      release_only:
+        description: Validate and archive only the exact release candidate
+        type: boolean
+        default: false
       baseline:
         description: Previous application commit/tag for comparison (on main, defaults to HEAD^)
         required: false
@@ -43,11 +47,13 @@ jobs:
             echo 'candidate=true' >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/cache/restore@v4
+        if: inputs.release_only != true
         id: baseline
         with:
           path: ${{ runner.temp }}/ledger-baseline.tar.zst
           key: ledger-profile-v1-arm64-${{ steps.inputs.outputs.base }}
       - name: Prepare comparable baseline
+        if: inputs.release_only != true
         run: |
           if [[ -f "$RUNNER_TEMP/ledger-baseline.tar.zst" ]]; then
             zstd -dc "$RUNNER_TEMP/ledger-baseline.tar.zst" | docker load
@@ -58,7 +64,7 @@ jobs:
           fi
           echo "BASELINE_ARCHIVE bytes=$(stat -c %s "$RUNNER_TEMP/ledger-baseline.tar.zst")"
       - uses: actions/cache/save@v4
-        if: steps.baseline.outputs.cache-hit != 'true'
+        if: inputs.release_only != true && steps.baseline.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/ledger-baseline.tar.zst
           key: ledger-profile-v1-arm64-${{ steps.inputs.outputs.base }}
@@ -72,7 +78,7 @@ jobs:
           BUILD_MEMORY_BYTES=3221225472 bash scripts/profile/build-arm64.sh
           docker tag ledger-profile:run ledger-profile:candidate
       - name: Measure baseline
-        if: ${{ !cancelled() && (steps.build.outcome == 'success' || steps.build.outcome == 'skipped' || steps.build.outcome == 'failure') }}
+        if: ${{ inputs.release_only != true && !cancelled() && (steps.build.outcome == 'success' || steps.build.outcome == 'skipped' || steps.build.outcome == 'failure') }}
         run: PROFILE_BUSINESS=${{ steps.inputs.outputs.candidate == 'true' && '1' || '0' }} PROFILE_IMAGE=ledger-profile:baseline bash scripts/profile/runtime.sh
       - name: Measure candidate
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

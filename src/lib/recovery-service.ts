@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { stat, rm } from 'fs/promises';
+import { formatAppDate } from '@/lib/app-time';
 import { db } from '@/lib/db';
 import { createApiError } from '@/lib/api-error';
 import { recordAuditEventInTransaction } from '@/lib/audit';
@@ -78,7 +79,7 @@ export async function restoreRecoveryEntry(user: CurrentUser, id: string, now = 
       if (histories.length) await tx.receiptHistory.createMany({ data: histories });
       if (editRequests.length) await tx.receiptEditRequest.createMany({ data: editRequests });
       await tx.receiptGeneratorSession.create({ data: { ...session,
-        layoutSnapshot: session.layoutSnapshot === null ? Prisma.JsonNull : session.layoutSnapshot,
+        layoutSnapshot: { dateText: formatAppDate(new Date(receipt.date || session.createdAt!)), ...(session.layoutSnapshot as Prisma.InputJsonObject || {}) },
         createdAt: now, updatedAt: now } });
     } else throw new Error('Unknown recovery kind');
     await tx.recoveryEntry.update({ where: { id }, data: { status: 'RESTORED', restoredAt: now } });

@@ -13,6 +13,9 @@ import {
   type ReceiptGeneratorReceivedBy,
 } from '@/lib/receipt-generator-layout';
 
+import { openVault } from '../generator/signing-vault';
+type Opening = { operatorId: string; operationId: string; action: 'create-session'; orderNo: string; usdAmount: number;
+  paymentMode: ReceiptGeneratorPaymentMode; fraisStatus: ReceiptGeneratorFraisStatus; paymentType: ReceiptGeneratorPaymentType; receivedBy: ReceiptGeneratorReceivedBy };
 type ReceiptGeneratorContext = {
   orderNo: string;
   invNo: string | null;
@@ -73,6 +76,21 @@ export function useReceiptGenerator(params: {
   const [generatorContextLoading, setGeneratorContextLoading] = useState(false);
   const [generatorCreating, setGeneratorCreating] = useState(false);
   const [generatorError, setGeneratorError] = useState<string | null>(null);
+  const [previousOpening, setPreviousOpening] = useState<Opening | null>(null);
+  const openingBusy = useRef(false);
+  useEffect(() => {
+    let active = true;
+    if (showGeneratorLaunch) void openVault().then(v => v.get<Opening>('opening')).then(o => {
+      if (active) setPreviousOpening(o);
+    }).catch(e => { if (active) setGeneratorError(getErrorMessage(e, 'Local draft unavailable')); });
+    return () => { active = false; };
+  }, [showGeneratorLaunch]);
+
+  const newOpening = async () => {
+    if (openingBusy.current) return;
+    try { const v = await openVault(); v.remove('opening'); setPreviousOpening(null); setGeneratorError(null); }
+    catch (e) { setGeneratorError(getErrorMessage(e, 'Local draft unavailable')); }
+  };
   const lastLookupToken = useRef(0);
   const generatorPaymentTypeTouched = useRef(false);
 
@@ -204,30 +222,35 @@ export function useReceiptGenerator(params: {
   }, []);
 
   const createGeneratorSession = useCallback(async () => {
-    if (!generatorOrderNo.trim()) {
+    if (openingBusy.current) return;
+    if (!previousOpening && !generatorOrderNo.trim()) {
       setGeneratorError(tx('ORDER NO 不能为空', 'ORDER NO is required.'));
       return;
     }
-    if (!generatorUsdAmount.trim()) {
+    if (!previousOpening && !generatorUsdAmount.trim()) {
       setGeneratorError(tx('收款金额不能为空', 'USD amount is required.'));
       return;
     }
+    openingBusy.current = true;
     setGeneratorCreating(true);
     setGeneratorError(null);
     setError(null);
     try {
-      const result = await apiCall('receipt-generator', {
-        method: 'POST',
-        body: JSON.stringify({
-          action: 'create-session',
-          orderNo: generatorContext?.orderNo?.trim() || generatorOrderNo.trim(),
-          usdAmount: Number(generatorUsdAmount),
-          paymentMode: generatorPaymentMode,
-          fraisStatus: generatorFraisStatus,
-          paymentType: generatorPaymentType,
-          receivedBy: generatorReceivedBy,
-        }),
-      });
+      const vault = await openVault();
+      const prepare = async () => {
+        const saved = await vault.get<Opening>('opening');
+        if (saved) return saved;
+        const opening: Opening = { operatorId:vault.owner, operationId: crypto.randomUUID(), action: 'create-session',
+          orderNo: generatorContext?.orderNo?.trim() || generatorOrderNo.trim(), usdAmount: Number(generatorUsdAmount),
+          paymentMode: generatorPaymentMode, fraisStatus: generatorFraisStatus, paymentType: generatorPaymentType, receivedBy: generatorReceivedBy };
+        await vault.put('opening', opening);
+        return opening;
+      };
+      const opening = navigator.locks ? await navigator.locks.request('ledger-opening:' + vault.owner, prepare) : await prepare();
+      setPreviousOpening(opening);
+      vault.assertOwner();
+      const result = await apiCall('receipt-generator', { method: 'POST', body: JSON.stringify(opening) });
+      vault.assertOwner();
       const signingPath = result.data?.signingPath;
       if (!signingPath || typeof signingPath !== 'string') {
         throw new Error(tx('签名页面路径缺失', 'Signing path missing.'));
@@ -245,9 +268,10 @@ export function useReceiptGenerator(params: {
     } catch (error) {
       setGeneratorError(getErrorMessage(error, tx('创建签名收据失败，请重试', 'Failed to create signed receipt. Please retry.')));
     } finally {
+      openingBusy.current = false;
       setGeneratorCreating(false);
     }
-  }, [generatorContext, generatorFraisStatus, generatorOrderNo, generatorPaymentMode, generatorPaymentType, generatorReceivedBy, generatorUsdAmount, loadReceipts, openSigningTargetImpl, resetGeneratorState, setError, tx]);
+  }, [previousOpening, generatorContext, generatorFraisStatus, generatorOrderNo, generatorPaymentMode, generatorPaymentType, generatorReceivedBy, generatorUsdAmount, loadReceipts, openSigningTargetImpl, resetGeneratorState, setError, tx]);
 
   const resumeGeneratorSession = useCallback(async (receiptId: string) => {
     try {
@@ -270,6 +294,7 @@ export function useReceiptGenerator(params: {
   }, [openSigningTargetImpl, setError, tx]);
 
   return {
+    previousOpening, newOpening,
     showGeneratorLaunch,
     setShowGeneratorLaunch,
     generatorOrderNo,

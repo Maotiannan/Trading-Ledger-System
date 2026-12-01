@@ -9,7 +9,7 @@ import {
   type CustomerOrderHistoryContentProps,
 } from '@/components/workspace/modules/customers/components/customer-order-history-content';
 import { OrderPaymentHistoryDialog } from '@/components/workspace/modules/invoices/components/order-payment-history-dialog';
-import { formatOrderNameDisplay, formatUsdAmount } from '@/lib/display-format';
+import { formatOrderNameDisplay, formatTransitDate, formatUsdAmount } from '@/lib/display-format';
 import { formatAppDate } from '@/lib/app-time';
 import type {
   DashboardCustomerOutstanding,
@@ -20,10 +20,6 @@ import { Download, Loader2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { apiCall } from '@/components/workspace/api/client';
 import { transitDatesBatchSize, type TransitDates } from '@/lib/dashboard-transit-dates';
-
-function shortTransitDate(date?: string | null) {
-  return date ? date.slice(5).replace('-', '/') : '-';
-}
 
 type StatementLanguage = 'en' | 'fr';
 
@@ -104,8 +100,8 @@ function OutstandingSection({
                 {released ? <TableCell>{order.daysSinceRelease ?? '-'}</TableCell> : null}
                 <TableCell className="font-medium text-red-600">{formatUsdAmount(order.outstanding)}</TableCell>
                 {!released && <>
-                  <TableCell>{shortTransitDate(dates?.get(order.invNo)?.estimatedArrivalDate)}</TableCell>
-                  <TableCell>{shortTransitDate(dates?.get(order.invNo)?.departureDate)}</TableCell>
+                  <TableCell>{formatTransitDate(dates?.get(order.invNo)?.estimatedArrivalDate)}</TableCell>
+                  <TableCell>{formatTransitDate(dates?.get(order.invNo)?.departureDate)}</TableCell>
                 </>}
               </TableRow>
             ))}
@@ -125,10 +121,8 @@ function OutstandingSection({
   );
 }
 
-function InTransitSection({ invoiceNumbersKey, ...props }: {
-  invoiceNumbersKey: string;
-} & OutstandingSectionProps) {
-  const [lookup, setLookup] = useState<{ dates: Map<string, TransitDates>; failed: boolean }>();
+function useTransitDates(invoiceNumbersKey: string) {
+  const [lookup, setLookup] = useState<{ key: string; dates: Map<string, TransitDates>; failed: boolean }>();
 
   useEffect(() => {
     const numbers: string[] = JSON.parse(invoiceNumbersKey);
@@ -148,13 +142,13 @@ function InTransitSection({ invoiceNumbersKey, ...props }: {
         }
         if (controller.signal.aborted) return;
       }
-      if (result.size || failed) setLookup({ dates: result, failed });
+      setLookup({ key: invoiceNumbersKey, dates: result, failed });
     }
     void load();
     return () => controller.abort();
   }, [invoiceNumbersKey]);
 
-  return <OutstandingSection {...props} kind="in-transit" dates={lookup?.dates} datesUnavailable={lookup?.failed} />;
+  return lookup?.key === invoiceNumbersKey ? lookup : undefined;
 }
 
 export function DashboardCustomerDetailDialog({
@@ -174,10 +168,12 @@ export function DashboardCustomerDetailDialog({
   const releasedOrders = outstanding?.orders.filter((order) => order.statusGroup === 'RELEASED') ?? [];
   const inTransitOrders = outstanding?.orders.filter((order) => order.statusGroup === 'IN_TRANSIT') ?? [];
 
-  const invoiceNumbersKey = JSON.stringify([...new Set(inTransitOrders.map(order => order.invNo))].sort());
+  const invoiceNumbersKey = JSON.stringify(open ? [...new Set(inTransitOrders.map(order => order.invNo))].sort() : []);
+  const transit = useTransitDates(invoiceNumbersKey);
+  const datesLoading = inTransitOrders.length > 0 && !transit;
 
   const exportStatement = async (language: StatementLanguage) => {
-    if (!outstanding) return;
+    if (!outstanding || datesLoading) return;
     setLanguageDialogOpen(false);
     setExporting(true);
     try {
@@ -185,6 +181,7 @@ export function DashboardCustomerDetailDialog({
         customerMark: customerMark || title,
         statementDate: formatAppDate(new Date()),
         outstanding,
+        transitDates: transit?.dates ?? new Map(),
         labels: customerOutstandingStatementLabels(language),
       });
     } catch {
@@ -234,9 +231,10 @@ export function DashboardCustomerDetailDialog({
             tx={tx}
             onOpenOrder={setPaymentOrder}
           />
-          <InTransitSection
-            key={invoiceNumbersKey}
-            invoiceNumbersKey={invoiceNumbersKey}
+          <OutstandingSection
+            kind="in-transit"
+            dates={transit?.dates}
+            datesUnavailable={transit?.failed}
             orders={inTransitOrders}
             subtotal={outstanding?.statusSubtotals.inTransit ?? 0}
             tx={tx}
@@ -259,12 +257,15 @@ export function DashboardCustomerDetailDialog({
             <DialogTitle>{tx('选择图片语言', 'Choose statement language')}</DialogTitle>
             <DialogDescription>{tx('请选择要生成的客户欠款图片语言。', 'Choose the language for the customer outstanding statement.')}</DialogDescription>
           </DialogHeader>
+          {datesLoading && <p role="status" className="text-sm text-muted-foreground">
+            {tx('正在读取船期…', 'Loading shipping dates…')}
+          </p>}
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <button
               type="button"
               className="rounded-md border px-4 py-3 text-sm font-semibold hover:bg-muted"
               onClick={() => void exportStatement('en')}
-              disabled={exporting}
+              disabled={exporting || datesLoading}
             >
               English
             </button>
@@ -272,7 +273,7 @@ export function DashboardCustomerDetailDialog({
               type="button"
               className="rounded-md border px-4 py-3 text-sm font-semibold hover:bg-muted"
               onClick={() => void exportStatement('fr')}
-              disabled={exporting}
+              disabled={exporting || datesLoading}
             >
               Français
             </button>

@@ -1,8 +1,10 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { DashboardCustomerDetailDialog } from './dashboard-customer-detail-dialog';
 
+import { downloadCustomerOutstandingStatement } from '@/lib/customer-outstanding-export-image';
 import { apiCall } from '@/components/workspace/api/client';
 
+jest.mock('@/lib/customer-outstanding-export-image', () => ({ downloadCustomerOutstandingStatement: jest.fn() }));
 jest.mock('@/components/workspace/api/client', () => ({
   ...jest.requireActual('@/components/workspace/api/client'), apiCall: jest.fn(),
 }));
@@ -90,8 +92,8 @@ describe('DashboardCustomerDetailDialog', () => {
     expect(within(section).getAllByRole('cell').slice(-2).map(cell => cell.textContent)).toEqual(['-', '-']);
   });
 
-  it('stacks outstanding status sections above order and receipt history', () => {
-    render(
+  it('stacks outstanding status sections above order and receipt history', async () => {
+    await act(async () => render(
       <DashboardCustomerDetailDialog
         open
         customerId="customer-1"
@@ -102,7 +104,7 @@ describe('DashboardCustomerDetailDialog', () => {
         tx={tx}
         onOpenChange={noop}
       />,
-    );
+    ));
 
     const dialog = screen.getByTestId('dashboard-customer-detail-dialog');
     expect(within(dialog).getByText('Total Unpaid: $1,250')).toBeInTheDocument();
@@ -117,8 +119,8 @@ describe('DashboardCustomerDetailDialog', () => {
     expect(sectionTitles).toEqual(['released', 'in-transit', 'history']);
   });
 
-  it('keeps outstanding visible and refuses to guess history for an unbound row', () => {
-    render(
+  it('keeps outstanding visible and refuses to guess history for an unbound row', async () => {
+    await act(async () => render(
       <DashboardCustomerDetailDialog
         open
         customerId={null}
@@ -129,11 +131,31 @@ describe('DashboardCustomerDetailDialog', () => {
         tx={tx}
         onOpenChange={noop}
       />,
-    );
+    ));
 
     expect(screen.getByText('Total Unpaid: $1,250')).toBeInTheDocument();
     expect(screen.getByText('Customer history is unavailable because this order is not linked to a customer.')).toBeInTheDocument();
     expect(screen.queryByText('Historical Orders')).not.toBeInTheDocument();
+  });
+
+  it('exports the dates already shown for the current customer, even if the language picker opens first', async () => {
+    let complete!: (value: unknown) => void;
+    jest.mocked(apiCall).mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+    const dates = { invoiceNo: 'INV-2', estimatedArrivalDate: '2027-01-11', departureDate: null };
+    render(<DashboardCustomerDetailDialog open customerId="customer-1" title="AB" outstanding={outstanding}
+      historyProps={historyProps} unboundMessage="" tx={tx} onOpenChange={noop} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Download outstanding statement' }));
+    const french = screen.getByRole('button', { name: 'Français' });
+    expect(french).toBeDisabled();
+    await act(async () => complete({ success: true, data: [dates] }));
+    expect(french).toBeEnabled();
+    fireEvent.click(french);
+    expect(await within(screen.getByText('In Transit').closest('section')!).findByText('01/11')).toBeVisible();
+    expect(downloadCustomerOutstandingStatement).toHaveBeenCalledWith(expect.objectContaining({
+      outstanding, transitDates: new Map([['INV-2', dates]]), labels: expect.objectContaining({ days: 'JOURS' }),
+    }));
+    expect(apiCall).toHaveBeenCalledTimes(1);
   });
 
   it('asks for the statement language before exporting', async () => {

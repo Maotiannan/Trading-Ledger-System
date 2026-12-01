@@ -15,8 +15,8 @@ export function canAccessOwnedResource(ownerId: string, user: CurrentUser): bool
   return ownerId === user.id;
 }
 
-export async function canAccessOwnedResourceAsync(ownerId: string, user: CurrentUser): Promise<boolean> {
-  const scope = await getHierarchyScope(user);
+export async function canAccessOwnedResourceAsync(ownerId: string, user: CurrentUser, client?: Parameters<typeof getHierarchyScope>[1]): Promise<boolean> {
+  const scope = await getHierarchyScope(user, client);
   return scope.visibleIds.has(ownerId);
 }
 

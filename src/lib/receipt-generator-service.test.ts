@@ -57,6 +57,7 @@ jest.mock('@/lib/db', () => ({
       createMany: jest.fn(),
     },
     $transaction: jest.fn(),
+    $queryRaw: jest.fn(),
   },
 }));
 

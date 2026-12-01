@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, writeFile, rm, stat } from 'fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm, stat, readdir } from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import { createHash } from 'crypto';
@@ -135,6 +135,8 @@ test('an archived pending receipt is hidden and can restore its original identit
   expect(await db.receiptHistory.count({ where: { receiptId: receipt.id } })).toBe(1);
   expect(await proof(session.id)).toEqual(before);
   expect((await db.receiptGeneratorSession.findUniqueOrThrow({ where: { id: session.id } })).status).toBe('PENDING');
+  await expect(finalize(session.id, before)).resolves.toMatchObject({ data: { receiptId: receipt.id, receiptStatus: 'SR_Received' } });
+  expect(Number((await db.order.findUniqueOrThrow({ where: { id: order.id } })).orderBalance)).toBe(75);
 });
 
 test('restore refuses missing files and expired entries; absent files do not block purge', async () => {
@@ -218,17 +220,24 @@ test('recovery API rejects ordinary users and is available only to administrator
 test('an edit committed after artifact staging starts invalidates both old signatures', async () => {
   const {session, receipt} = await pending();
   const signed = await proof(session.id);
-  const files = await import('@/lib/receipt-generator-image');
-  const save = files.saveReceiptGeneratorArtifact;
-  const spy = jest.spyOn(files, 'saveReceiptGeneratorArtifact').mockImplementationOnce(async input => {
-    await db.receipt.update({where:{id:receipt.id},data:{payer:'Different payer'}});
-    return save(input);
-  });
-  try {
-    await expect(finalize(session.id, signed)).rejects.toMatchObject({status:409, detail:{reason:'TICKET_CHANGED'}});
-    expect((await db.receipt.findUniqueOrThrow({where:{id:receipt.id}})).status).toBe('SIGNING_PENDING');
-    expect(await db.uploadedAsset.count({where:{attachedId:receipt.id}})).toBe(0);
-  } finally { spy.mockRestore(); }
+  let attempt!: Promise<unknown>;
+  await db.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM Receipt WHERE id = ${receipt.id} FOR UPDATE`;
+    attempt = finalize(session.id, signed);
+    // Once artifacts exist, the outside-transaction validation has succeeded. The
+    // final check cannot pass our row lock until this changed ticket is committed.
+    const until = Date.now()+15000;
+    for (;;) {
+      const files = await readdir(uploadDir,{recursive:true});
+      if (files.some(file=>file.endsWith('-receipt.png') && file.includes(receipt.receiptNo!))) break;
+      if (Date.now()>=until) throw Error('Signing attempt never reached artifact staging');
+      await new Promise(resolve=>setTimeout(resolve,25));
+    }
+    await tx.receipt.update({where:{id:receipt.id},data:{payer:'Different payer'}});
+  },{timeout:20000});
+  await expect(attempt).rejects.toMatchObject({status:409, detail:{reason:'TICKET_CHANGED'}});
+  expect((await db.receipt.findUniqueOrThrow({where:{id:receipt.id}})).status).toBe('SIGNING_PENDING');
+  expect(await db.uploadedAsset.count({where:{attachedId:receipt.id}})).toBe(0);
 });
 
 test('authorized manager can sign own ticket but cannot submit another operator’s proof', async () => {
@@ -242,4 +251,27 @@ test('authorized manager can sign own ticket but cannot submit another operator�
   await expect(finalize(session.id,{...before,receiverDigest:other.data.ticketDigest,payerDigest:other.data.ticketDigest})).rejects.toMatchObject({status:409});
   await finalize(session.id,before);
   await expect(finalizeReceiptGeneratorSession(managed,{sessionId:session.id,...before,receiptImage:image(),receiverSignature:image(),payerSignature:image()})).rejects.toMatchObject({status:403});
+});
+
+test('handover follows managedBy for the formal ticket, without transferring the prior operator’s signature', async () => {
+  const { session, receipt } = await pending();
+  const salesperson = () => db.user.create({ data: {
+    email: label() + '@example.invalid', password: 'unused', role: 'SALES', parentId: actor.id, level: 2,
+  } });
+  const [previous, successor] = await Promise.all([salesperson(), salesperson()]);
+  await db.receipt.update({ where: { id: receipt.id }, data: { createdBy: previous.id, managedById: previous.id } });
+  await db.receiptGeneratorSession.update({ where: { id: session.id }, data: { createdBy: previous.id } });
+  const original = await getReceiptGeneratorSession(previous, session.id);
+  await db.receipt.update({ where: { id: receipt.id }, data: { managedById: successor.id } });
+  await expect(getReceiptGeneratorSession(previous, session.id)).rejects.toMatchObject({ status: 403 });
+  await expect(getOpenReceiptGeneratorSessionByReceipt(previous, receipt.id)).rejects.toMatchObject({ status: 403 });
+  const next = await getOpenReceiptGeneratorSessionByReceipt(successor, receipt.id);
+  expect(next.data.id).toBe(session.id);
+  const submit = (user: typeof actor, digest: string) => finalizeReceiptGeneratorSession(user, {
+    sessionId: session.id, receiptId: receipt.id, receiverDigest: digest, payerDigest: digest,
+    receiptImage: image(), receiverSignature: image(), payerSignature: image(),
+  });
+  await expect(submit(previous, original.data.ticketDigest)).rejects.toMatchObject({ status: 403 });
+  await expect(submit(successor, original.data.ticketDigest)).rejects.toMatchObject({ status: 409 });
+  await expect(submit(successor, next.data.ticketDigest)).resolves.toMatchObject({ data: { receiptId: receipt.id } });
 });

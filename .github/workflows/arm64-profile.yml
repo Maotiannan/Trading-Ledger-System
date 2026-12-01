@@ -79,7 +79,12 @@ jobs:
           docker tag ledger-profile:run ledger-profile:candidate
       - name: Measure baseline
         if: ${{ inputs.release_only != true && !cancelled() && (steps.build.outcome == 'success' || steps.build.outcome == 'skipped' || steps.build.outcome == 'failure') }}
-        run: PROFILE_BUSINESS=${{ steps.inputs.outputs.candidate == 'true' && '1' || '0' }} PROFILE_IMAGE=ledger-profile:baseline bash scripts/profile/runtime.sh
+        run: |
+          # Exercise the previous image with its own signed-receipt wire contract.
+          fixture=tests/api/isolated/cases/65-receipt-generator-flow.case.mjs
+          trap 'git show "HEAD:$fixture" > "$fixture"' EXIT
+          git show "${{ steps.inputs.outputs.base }}:$fixture" > "$fixture"
+          PROFILE_BUSINESS=${{ steps.inputs.outputs.candidate == 'true' && '1' || '0' }} PROFILE_IMAGE=ledger-profile:baseline bash scripts/profile/runtime.sh
       - name: Measure candidate
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: PROFILE_IMAGE=ledger-profile:candidate bash scripts/profile/runtime.sh

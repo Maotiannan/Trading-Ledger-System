@@ -220,13 +220,13 @@ export async function createReceiptGeneratorSession(currentUser: CurrentUser, in
   const receiptKey = createHash('sha256').update(JSON.stringify([currentUser.id, input.operationId])).digest('hex');
   const requestHash = createHash('sha256').update(JSON.stringify([orderNo, usdAmount, paymentMode, fraisStatus, paymentType, receivedBy])).digest('hex');
   // The creation audit outlives archival/deletion. A retry must never resurrect an old opening.
-  async function replay(client: Pick<Prisma.TransactionClient, 'auditLog' | 'receiptGeneratorSession'>) {
+  async function replay(client: Pick<Prisma.TransactionClient, 'auditLog' | 'receiptGeneratorSession' | 'user'>) {
     const entry = await client.auditLog.findFirst({ where: { targetType: auditTargetTypes.RECEIPT, targetId: receiptKey, actorId: currentUser.id, action: auditActions.RECEIPT_CREATE }, select: { metadata: true } });
     if (!entry) return null;
     if ((entry.metadata as { requestHash?: string } | null)?.requestHash !== requestHash) throw conflict('OPENING_CHANGED', 'Opening ID already used for different contents.');
     const session = await client.receiptGeneratorSession.findUnique({ where: { receiptId: receiptKey }, include: { receipt: true } });
     if (!session?.receipt) throw conflict('ORIGINAL_UNAVAILABLE', 'Original receipt unavailable. Check signing recovery.');
-    if (session.createdBy !== currentUser.id || !await canAccessOwnedResourceAsync(session.receipt.managedById || session.receipt.createdBy, currentUser)) throw forbidden('无权访问该签名收据会话');
+    if (session.createdBy !== currentUser.id || !await canAccessOwnedResourceAsync(session.receipt.managedById || session.receipt.createdBy, currentUser, client)) throw forbidden('无权访问该签名收据会话');
     return { session, receipt: session.receipt, layout: mapSessionForClient(session).layout };
   }
   const previous = await replay(db);
@@ -374,10 +374,10 @@ export async function finalizeReceiptGeneratorSession(currentUser: CurrentUser, 
     throw badRequest('签名或收据图片缺失');
   }
 
-  async function inspect(client: Pick<Prisma.TransactionClient, 'receiptGeneratorSession'>) {
+  async function inspect(client: Pick<Prisma.TransactionClient, 'receiptGeneratorSession' | 'user'>) {
     const session = await client.receiptGeneratorSession.findUnique({ where: { id: sessionId }, include: { receipt: true } });
     if (!session?.receipt) throw conflict('ORIGINAL_UNAVAILABLE', 'Check the signing recovery area and restore the original receipt before retrying.');
-    if (!(await canAccessOwnedResourceAsync(session.receipt.managedById || session.receipt.createdBy, currentUser))) throw forbidden('无权完成该签名收据');
+    if (!(await canAccessOwnedResourceAsync(session.receipt.managedById || session.receipt.createdBy, currentUser, client))) throw forbidden('无权完成该签名收据');
     const ticket = mapSessionForClient(session,currentUser.id);
     const finalized = session.status === 'FINALIZED';
     if (finalized && (session.layoutSnapshot as {signedBy?:string} | null)?.signedBy !== currentUser.id) throw forbidden('无权重试其他操作员的签名提交');
@@ -439,6 +439,7 @@ export async function finalizeReceiptGeneratorSession(currentUser: CurrentUser, 
     transactionStarted = true;
     updated = await runInTransaction(async (tx) => {
       await lockReceiptBalances(tx, [receipt.id]);
+      await tx.$queryRaw(Prisma.sql`SELECT id FROM ReceiptGeneratorSession WHERE id = ${sessionId} FOR UPDATE`);
       const current = await inspect(tx);
       if (current.finalized) { reused = true; return current.session; }
       const claim = await tx.receiptGeneratorSession.updateMany({ where: {

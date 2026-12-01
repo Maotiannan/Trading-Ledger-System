@@ -1,13 +1,17 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { SigningView } from './signing-view';
-import { apiCall, apiUploadCall } from '@/components/workspace/shared';
+import { apiCall, apiUploadCall } from '@/components/workspace/api/client';
 
+jest.mock('./signing-vault', () => ({
+  openVault:async () => ({owner:'actor', assertOwner:()=>{}, keys:()=>[], put:async()=>{}, remove:()=>{}}),
+  vaultIdentity:()=>({owner:'actor'}),
+}));
 jest.mock('next/navigation', () => ({
   useRouter: jest.fn(() => ({ replace: jest.fn() })),
 }));
 
-jest.mock('@/components/workspace/shared', () => ({
+jest.mock('@/components/workspace/api/client', () => ({
   apiCall: jest.fn(),
   apiUploadCall: jest.fn(),
   getErrorMessage: jest.fn((error: unknown, fallback: string) => error instanceof Error ? error.message : fallback),
@@ -49,7 +53,7 @@ describe('SigningView mobile signature flow', () => {
       receiptId: 'receipt-1',
       receiptNo: '0001000',
       status: 'PENDING',
-      canFinalize: true,
+      canFinalize: true, operatorId:'actor', ticketDigest:'synthetic-ticket',
       layout: {
         receiptNo: '0001000',
         dateText: '27/04/2026',
@@ -103,7 +107,7 @@ describe('SigningView mobile signature flow', () => {
       removeListener: jest.fn(),
       dispatchEvent: jest.fn(),
     }));
-    mockApiUploadCall.mockResolvedValue({ success: true });
+    mockApiUploadCall.mockResolvedValue({ success: true, data:{sessionId:'session-1',receiptId:'receipt-1',imageUrl:'/upload/images/test.png'} });
   });
 
   afterAll(() => {
@@ -144,7 +148,7 @@ describe('SigningView mobile signature flow', () => {
       expect(screen.queryByTestId('mobile-signature-mode')).not.toBeInTheDocument();
     });
 
-    expect(screen.getByText('已签名|Signed')).toBeInTheDocument();
+    expect(await screen.findByText('已签名|Signed')).toBeInTheDocument();
   });
 
   it('supports back and clear actions inside focused mobile signing mode', async () => {
@@ -188,7 +192,7 @@ describe('SigningView mobile signature flow', () => {
     expect(within(mobileMode).getByTestId('signature-pad-value')).toHaveTextContent('data:image/png;base64,c2lnbmVk');
   });
 
-  it('finalizes with a multipart post and does not fetch data urls', async () => {
+  it('keeps a confirmed payment final when its official image cannot be downloaded', async () => {
     render(<SigningView sessionId="session-1" tx={tx} />);
 
     await screen.findByText('签名收据|Signed Receipt');
@@ -201,6 +205,7 @@ describe('SigningView mobile signature flow', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Draw' }));
     fireEvent.click(screen.getByRole('button', { name: '完成|Complete' }));
 
+    await waitFor(() => expect(screen.getAllByText('已签名|Signed')).toHaveLength(2));
     fireEvent.click(screen.getByRole('button', { name: '确认并生成收据|Confirm and generate receipt' }));
 
     await waitFor(() => {
@@ -212,6 +217,9 @@ describe('SigningView mobile signature flow', () => {
       idleTimeoutMs: 15_000,
       hardTimeoutMs: 120_000,
     }));
+    expect(await screen.findByText(/Payment recorded\. Use Download recorded receipt/)).toBeInTheDocument();
+    expect(screen.getByRole('link', {name:/Download recorded receipt/})).toHaveAttribute('href', expect.stringContaining('test.png'));
+    expect(screen.getByRole('button', {name:/Confirm and generate receipt/})).toBeDisabled();
   });
 
   it('keeps the desktop signing column constrained instead of stretching with the preview column', async () => {

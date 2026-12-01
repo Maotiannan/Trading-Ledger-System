@@ -1,12 +1,13 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { openVault, vaultIdentity, type SigningVault } from './signing-vault';
+import { draftKey, loadSigningDraft, reconcileTicket, type SigningDraft, type SigningTicket, type Side } from './signing-draft';
 import { Button } from '@/components/ui/button';
 import { ReceiptCanvas, type ReceiptCanvasHandle } from './receipt-canvas';
 import { SignaturePad } from './signature-pad';
 import { MobileOrientationHint } from './mobile-orientation-hint';
-import { apiCall, apiUploadCall, getErrorMessage } from '@/components/workspace/shared';
+import { apiCall, apiUploadCall, getErrorMessage } from '@/components/workspace/api/client';
 import { dataUrlToBlob } from './data-url';
 
 type SigningViewProps = {
@@ -16,47 +17,9 @@ type SigningViewProps = {
 
 type MobileSignatureTarget = 'receiver' | 'payer';
 
-type SessionPayload = {
-  id: string;
-  receiptId: string;
-  receiptNo: string;
-  status: string;
-  canFinalize: boolean;
-  layout: {
-    receiptNo: string;
-    dateText: string;
-    orderNo: string;
-    invNo: string | null;
-    customerMark: string | null;
-    customerCompanyName: string | null;
-    customerName: string | null;
-    clientName: string;
-    clientTel: string | null;
-    usdAmount: number;
-    amountInWords: string;
-    motif: string;
-    balanceBefore: number | null;
-    balanceAfter: number | null;
-    resteAPayer: string;
-    paymentMode: 'Espèces' | 'Virement';
-    fraisStatus: 'Payé' | 'Non payé';
-    paymentType: 'Deposit' | 'Full' | 'Initial' | 'Standard' | 'Final';
-    receivedBy: string;
-  };
-};
-
 function isMobileViewport() {
   if (typeof window === 'undefined') return false;
   return window.matchMedia('(max-width: 768px)').matches;
-}
-
-function downloadBlob(blob: Blob, fileName: string) {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = fileName;
-  anchor.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 async function requestMobileSigningFullscreen() {
@@ -208,9 +171,20 @@ function MobileSignatureCard({
 }
 
 export function SigningView({ sessionId, tx }: SigningViewProps) {
-  const router = useRouter();
+  const vault = useRef<SigningVault | null>(null);
+  const draft = useRef<SigningDraft | null>(null);
+  const writes = useRef<Promise<void>>(Promise.resolve());
+  const busy = useRef(false);
+  const [revision, refresh] = useState(0);
+  const [offlineReady, setOfflineReady] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
+  const pendingText = tx('签名已保存在本机，待联网提交。', 'Signatures saved on this device. Submit when online.');
+  const uncertainText = tx('提交结果待确认：服务器可能已入账，请勿重复另开新单。', 'Submission unconfirmed. The server may have recorded this payment. Do not open another receipt.');
+  const recoveryText = tx('请在签名收据恢复区核对并恢复原单。本机签名已保留。', 'Check signing receipt recovery and restore the original. Local signatures are retained.');
+  const changedText = tx('票面已变更，双方须按新票面重签。', 'The receipt changed. Both parties must sign the new receipt.');
+
   const canvasRef = useRef<ReceiptCanvasHandle | null>(null);
-  const [session, setSession] = useState<SessionPayload | null>(null);
+  const [session, setSession] = useState<SigningTicket | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -234,24 +208,68 @@ export function SigningView({ sessionId, tx }: SigningViewProps) {
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    apiCall(`receipt-generator?action=session&sessionId=${encodeURIComponent(sessionId)}`)
-      .then((result) => {
-        if (!active) return;
-        setSession(result.data || null);
-        setError(null);
-      })
-      .catch((cause) => {
-        if (!active) return;
-        setError(getErrorMessage(cause, tx('签名会话加载失败', 'Failed to load signing session.')));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
+    setLoading(true); setOfflineReady(false);
+    setSession(null); setReceiverSignature(null); setPayerSignature(null);
+    setActiveMobileSignature(null); setMobileSignatureDraft(null);
+    setMobileSignatureCache({receiver:null,payer:null}); setError(null);
+    void (async () => {
+      await writes.current.catch(() => undefined);
+      const v = await openVault();
+      const saved = await loadSigningDraft(v, sessionId);
+      let next: SigningDraft;
+      let notice: string | null = null;
+      try {
+        const result = await apiCall('receipt-generator?action=session&sessionId=' + encodeURIComponent(sessionId), {cache:'no-store'});
+        if (result.data?.operatorId !== v.owner || result.data?.id !== sessionId) throw new Error('Account or receipt changed.');
+        next = reconcileTicket(result.data, saved);
+        if (saved && saved.ticket.ticketDigest !== next.ticket.ticketDigest) notice = changedText;
+        if (next.ticket.status === 'FINALIZED') {
+          if (saved && next.receiver && next.payer) v.remove(draftKey(next.ticket));
+        } else if (active) await v.put(draftKey(next.ticket), next);
+      } catch (e) {
+        if ((e as {status?:number}).status === 404) throw new Error(recoveryText);
+        if (!(e instanceof TypeError) || !saved) throw e;
+        next = saved;
+        notice = saved.uncertain ? uncertainText : pendingText;
+      }
+      v.assertOwner(); if (!active) return;
+      vault.current = v; draft.current = next;
+      setLoading(false); setSession(next.ticket); setUncertain(next.uncertain);
+      setReceiverSignature(next.receiver?.image || null); setPayerSignature(next.payer?.image || null);
+      setError(notice || (next.uncertain && next.ticket.canFinalize ? uncertainText : null));
+      if ('serviceWorker' in navigator) {
+        try {
+          await navigator.serviceWorker.register('/receipt-generator/sw.js', {scope:'/receipt-generator/'});
+          await navigator.serviceWorker.ready;
+          if (active) setOfflineReady(true);
+        } catch { if (active) setError(tx('离线页面未就绪，请保持联网。','Offline reopening unavailable. Stay online.')); }
+      }
+    })().catch(e => { if (active) { setLoading(false); setError(getErrorMessage(e, 'Signing session unavailable.')); } });
+    const check = () => {
+      if (vault.current && vaultIdentity()?.owner !== vault.current.owner) {
+        active = false; vault.current = null; draft.current = null; setSession(null); setActiveMobileSignature(null);
+        setReceiverSignature(null); setPayerSignature(null); setMobileSignatureDraft(null);
+        setMobileSignatureCache({receiver:null,payer:null}); setError('Account changed. Sign in again.');
+      }
     };
-  }, [sessionId, tx]);
+    const id = window.setInterval(check, 300);
+    window.addEventListener('focus', check); window.addEventListener('pageshow', check);
+    return () => { active = false; window.clearInterval(id); window.removeEventListener('focus', check); window.removeEventListener('pageshow', check); };
+  }, [sessionId, tx, revision, changedText, pendingText, uncertainText, recoveryText]);
+
+  const persistSignature = (side: Side, value: string | null) => {
+    const v = vault.current; const d = draft.current;
+    if (!v || !d || !d.ticket.canFinalize || busy.current) return;
+    const next = { ...d, [side]: value ? { digest: d.ticket.ticketDigest, image: value } : null };
+    draft.current = next;
+    const save = writes.current.catch(() => undefined).then(() => v.put(draftKey(next.ticket), next));
+    writes.current = save;
+    void save.then(() => {
+      v.assertOwner();
+      (side === 'payer' ? setPayerSignature : setReceiverSignature)(value);
+      if (!navigator.onLine) setError(next.uncertain ? uncertainText : pendingText);
+    }).catch(e => setError(getErrorMessage(e, 'Signature not saved. Free storage and retry.')));
+  };
 
   const title = useMemo(() => session?.layout?.receiptNo || 'PENDING', [session]);
 
@@ -269,16 +287,16 @@ export function SigningView({ sessionId, tx }: SigningViewProps) {
     setMobileSignatureDraft(null);
   };
 
-  const confirmMobileSignature = () => {
+  const confirmMobileSignature = async () => {
     if (activeMobileSignature === 'receiver') {
-      setReceiverSignature(mobileSignatureDraft);
+      persistSignature('receiver', mobileSignatureDraft);
       setMobileSignatureCache((current) => ({ ...current, receiver: mobileSignatureDraft }));
     }
     if (activeMobileSignature === 'payer') {
-      setPayerSignature(mobileSignatureDraft);
+      persistSignature('payer', mobileSignatureDraft);
       setMobileSignatureCache((current) => ({ ...current, payer: mobileSignatureDraft }));
     }
-    closeMobileSignature();
+    try { await writes.current; closeMobileSignature(); } catch { /* Keep the pad open so the user can retry. */ }
   };
 
   const activeMobileTitle = activeMobileSignature === 'receiver'
@@ -286,14 +304,21 @@ export function SigningView({ sessionId, tx }: SigningViewProps) {
     : tx('付款方签名', 'Payer signature');
 
   const finalize = async () => {
-    if (!session) return;
+    const v = vault.current; const d = draft.current;
+    if (!session || !d || !v || busy.current) return;
     if (!receiverSignature || !payerSignature) {
       setError(tx('请先完成两段签名', 'Please complete both signatures first.'));
       return;
     }
+    busy.current = true;
+    let dispatched = false;
     setSubmitting(true);
     setError(null);
     try {
+      await writes.current;
+      v.assertOwner();
+      if (receiverSignature !== d.receiver?.image || payerSignature !== d.payer?.image) throw new Error('Finish saving both signatures first.');
+      if (!navigator.onLine) { setError(d.uncertain ? uncertainText : pendingText); return; }
       const blob = await canvasRef.current?.exportBlob();
       if (!blob) {
         throw new Error(tx('收据图片生成失败', 'Failed to render receipt image.'));
@@ -302,7 +327,9 @@ export function SigningView({ sessionId, tx }: SigningViewProps) {
       const formData = new FormData();
       formData.append('action', 'finalize');
       formData.append('sessionId', sessionId);
-      formData.append('layoutSnapshot', JSON.stringify(session.layout));
+      formData.append('receiptId', session.receiptId);
+      formData.append('receiverDigest', d.receiver?.digest || '');
+      formData.append('payerDigest', d.payer?.digest || '');
       formData.append('receiptImage', new File([blob], `${session.layout.receiptNo}.png`, { type: 'image/png' }));
 
       const receiverBlob = dataUrlToBlob(receiverSignature);
@@ -310,6 +337,9 @@ export function SigningView({ sessionId, tx }: SigningViewProps) {
       formData.append('receiverSignature', new File([receiverBlob], `${session.layout.receiptNo}-receiver.png`, { type: 'image/png' }));
       formData.append('payerSignature', new File([payerBlob], `${session.layout.receiptNo}-payer.png`, { type: 'image/png' }));
 
+      d.uncertain = true;
+      await v.put(draftKey(session), d);
+      v.assertOwner(); dispatched = true;
       const result = await apiUploadCall('receipt-generator', formData, {
         method: 'POST',
         idleTimeoutMs: 15_000,
@@ -319,8 +349,9 @@ export function SigningView({ sessionId, tx }: SigningViewProps) {
         throw result;
       }
 
-      downloadBlob(blob, `${session.layout.receiptNo}.png`);
-
+      if (result.data?.receiptId !== session.receiptId || result.data?.sessionId !== sessionId || !result.data?.imageUrl) throw new Error('Result identity mismatch.');
+      v.assertOwner(); v.remove(draftKey(session));
+      setUncertain(false); setSession({ ...session, status: 'FINALIZED', canFinalize: false, finalImageUrl: result.data.imageUrl });
       if (typeof BroadcastChannel !== 'undefined') {
         const channel = new BroadcastChannel('receipt-generator-events');
         channel.postMessage({
@@ -339,15 +370,36 @@ export function SigningView({ sessionId, tx }: SigningViewProps) {
         }, window.location.origin);
       }
 
+      // Wait for the official file before closing the popup. In particular, a
+      // slow NAS download must not be aborted or look like an unconfirmed payment.
+      try {
+        const file = await fetch('/api/upload-image?' + new URLSearchParams({path:result.data.imageUrl}), {cache:'no-store'});
+        if (!file.ok || !file.headers.get('Content-Type')?.startsWith('image/')) throw new Error('Receipt file unavailable');
+        const contents = await file.blob();
+        v.assertOwner();
+        const href = URL.createObjectURL(contents);
+        const link = document.createElement('a');
+        link.href = href; link.download = session.receiptNo + '.png'; link.click();
+        window.setTimeout(() => URL.revokeObjectURL(href), 30000);
+      } catch {
+        setError(tx('已入账，图片下载未完成。请点击下载已入账收据。', 'Payment recorded. Use Download recorded receipt to retry the download.'));
+        return;
+      }
+
       if (window.opener) {
         window.setTimeout(() => window.close(), 400);
       } else {
-        window.setTimeout(() => router.replace('/receipts'), 400);
+        window.setTimeout(() => window.location.replace('/receipts'), 400);
       }
     } catch (cause) {
-      setError(getErrorMessage(cause, tx('签名收据生成失败，请重试', 'Failed to finalize signed receipt. Please retry.')));
+      const detail = (cause as {detail?: {reason?: string}}).detail;
+      if (detail?.reason === 'TICKET_CHANGED') { refresh(n => n+1); setError(changedText); }
+      else if (detail?.reason === 'ORIGINAL_UNAVAILABLE') setError(recoveryText);
+      else if (dispatched) { setUncertain(true); setError(uncertainText); }
+      else setError(getErrorMessage(cause, 'Failed to submit.'));
+
     } finally {
-      setSubmitting(false);
+      busy.current = false; setSubmitting(false);
     }
   };
 
@@ -356,7 +408,7 @@ export function SigningView({ sessionId, tx }: SigningViewProps) {
   }
 
   if (!session) {
-    return <div className="min-h-screen flex items-center justify-center text-sm text-red-600">{error || tx('签名会话不存在', 'Signing session not found.')}</div>;
+    return <div className="min-h-screen flex items-center justify-center text-sm text-red-600">{error || tx('签名会话不存在', 'Signing session not found.')} <Button onClick={() => refresh(n => n+1)}>{tx('重新查询','Check again')}</Button></div>;
   }
 
   return (
@@ -369,6 +421,8 @@ export function SigningView({ sessionId, tx }: SigningViewProps) {
           </div>
         </div>
 
+        {offlineReady && <small data-testid="offline-ready">{tx('本机可离线重开此票', 'Ready to reopen this receipt offline')}</small>}
+        {session.status === 'FINALIZED' && session.finalImageUrl && <a download={session.receiptNo + '.png'} href={'/api/upload-image?' + new URLSearchParams({path:session.finalImageUrl,download:'1'})}>{tx('下载已入账收据', 'Download recorded receipt')}</a>}
         <MobileOrientationHint tx={tx} visible={mobileMode} />
 
         {error && (
@@ -413,7 +467,7 @@ export function SigningView({ sessionId, tx }: SigningViewProps) {
                     label={tx('收款方签名 / Reçu par', 'Receiver signature')}
                     tx={tx}
                     value={receiverSignature}
-                    onChange={setReceiverSignature}
+                    onChange={v => persistSignature('receiver', v)}
                     mobileMode={mobileMode}
                   />
                 </div>
@@ -422,7 +476,7 @@ export function SigningView({ sessionId, tx }: SigningViewProps) {
                     label={tx('付款方签名 / Signature du payeur', 'Payer signature')}
                     tx={tx}
                     value={payerSignature}
-                    onChange={setPayerSignature}
+                    onChange={v => persistSignature('payer', v)}
                     mobileMode={mobileMode}
                   />
                 </div>
@@ -438,13 +492,13 @@ export function SigningView({ sessionId, tx }: SigningViewProps) {
                       window.close();
                       return;
                     }
-                    router.replace('/receipts');
+                    window.location.replace('/receipts');
                   }}
                 >
                   {tx('返回', 'Back')}
                 </Button>
                 <Button onClick={finalize} disabled={submitting || !session.canFinalize}>
-                  {submitting ? tx('生成中...', 'Generating...') : tx('确认并生成收据', 'Confirm and generate receipt')}
+                  {submitting ? tx('生成中...', 'Generating...') : uncertain ? tx('确认结果或重试','Check result or retry') : tx('确认并生成收据', 'Confirm and generate receipt')}
                 </Button>
               </div>
             </div>

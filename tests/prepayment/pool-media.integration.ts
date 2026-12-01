@@ -50,7 +50,7 @@ test('deposit receipt cannot remove a real invoice order', async () => {
 });
 test('signed deposit creation promotes its existing unmatched order without recognizing pending income', async () => {
   const source = await order();
-  await createReceiptGeneratorSession(admin, { orderNo: source.orderNo, usdAmount: 200, paymentType: 'Deposit' });
+  await createReceiptGeneratorSession(admin, { operationId: crypto.randomUUID(), orderNo: source.orderNo, usdAmount: 200, paymentType: 'Deposit' });
   const updated = await db.order.findUniqueOrThrow({ where: { id: source.id } });
   expect(updated.invoiceId).toBe(poolId);
   expect(updated.orderBalance.toFixed(2)).toBe('0.00');

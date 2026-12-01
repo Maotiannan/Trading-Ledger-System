@@ -13,6 +13,7 @@ import {
   getReceiptGeneratorSession,
   lookupReceiptGeneratorOrderContext,
 } from '@/lib/receipt-generator-read-service';
+import { getSessionCookieName, setSigningVaultCookie } from '@/lib/session';
 import { logger } from '@/lib/logger';
 
 function isUploadAbortError(error: unknown): error is NodeJS.ErrnoException {
@@ -24,6 +25,12 @@ export const GET = withAuth(async (request, currentUser) => {
   try {
     const { searchParams } = new URL(request.url);
     const action = searchParams.get('action') || '';
+
+    if (action === 'offline-access') {
+      const response = createApiSuccessResponse({ data: { operatorId: currentUser.id } }, request, { headers: { 'Cache-Control': 'no-store' } });
+      setSigningVaultCookie(response, request.cookies.get(getSessionCookieName())?.value || '');
+      return response;
+    }
 
     if (action === 'order-context') {
       const result = await lookupReceiptGeneratorOrderContext(
@@ -73,7 +80,9 @@ export const POST = withAuth(async (request: NextRequest, currentUser) => {
       const action = typeof body.action === 'string' ? body.action : '';
 
       if (action === 'create-session') {
+        if (body.operatorId !== undefined && body.operatorId !== currentUser.id) throw createApiError({ code:'FORBIDDEN',status:403,message:'Account changed. Sign in again.' });
         const result = await createReceiptGeneratorSession(currentUser, {
+          operationId: String(body.operationId || ''),
           orderNo: typeof body.orderNo === 'string' ? body.orderNo : '',
           usdAmount: Number(body.usdAmount),
           paymentMode: typeof body.paymentMode === 'string' ? body.paymentMode : null,
@@ -109,22 +118,14 @@ export const POST = withAuth(async (request: NextRequest, currentUser) => {
           });
         }
 
-        let layoutSnapshot: unknown = null;
-        const rawSnapshot = formData.get('layoutSnapshot');
-        if (typeof rawSnapshot === 'string' && rawSnapshot.trim()) {
-          try {
-            layoutSnapshot = JSON.parse(rawSnapshot);
-          } catch {
-            layoutSnapshot = rawSnapshot;
-          }
-        }
-
         const result = await finalizeReceiptGeneratorSession(currentUser, {
           sessionId: String(formData.get('sessionId') || ''),
           receiptImage,
           receiverSignature,
           payerSignature,
-          layoutSnapshot,
+          receiptId: String(formData.get('receiptId') || ''),
+          receiverDigest: String(formData.get('receiverDigest') || ''),
+          payerDigest: String(formData.get('payerDigest') || ''),
         });
         return createApiSuccessResponse(result, request);
       }

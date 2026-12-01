@@ -113,7 +113,8 @@ test.describe('mobile signed receipt flow', () => {
     hasTouch: true,
   });
 
-  test('admin can complete the same-tab focused mobile signing flow and return to receipts', async ({ page, request }) => {
+  test('lost opening response and offline dual signatures survive closing the mobile browser page', async ({ page: firstPage, request, context }) => {
+    let page = firstPage;
     await ensureAdminInitialized(request);
     await loginAsAdmin(page);
 
@@ -127,13 +128,28 @@ test.describe('mobile signed receipt flow', () => {
     await dialog.getByLabel('ORDER NO').fill(orderNo);
     await dialog.getByLabel(/收款金额 USD|USD Amount/i).fill('2500');
     await expect(dialog.getByText(invNo)).toBeVisible();
+    let originalNo = '';
+    await page.route('**/api/receipt-generator',async route => {
+      const response = await route.fetch();
+      originalNo = (await response.json()).data.receiptNo;
+      await route.abort('failed');
+    },{times:1});
     await dialog.getByRole('button', { name: /进入签名|Continue to signing/i }).click();
+    await expect.poll(()=>originalNo).not.toBe('');
+    await page.close();
+    page = await context.newPage(); await page.goto('/receipts');
+    await page.getByRole('button',{name:/生成签名收据|Generate Signed Receipt/i}).click();
+    await page.getByRole('button',{name:/继续上次开单|Continue previous opening/i}).click();
 
     await page.waitForURL(/\/receipt-generator\//);
     await expect(page.getByText(/签名收据|Signed Receipt/i)).toBeVisible();
     await expect(page.getByTestId('mobile-orientation-hint')).toBeVisible();
     await expect(page.getByRole('button', { name: /开始收款方签名|Start receiver signature/i })).toBeVisible();
     await expect(page.getByRole('button', { name: /开始付款方签名|Start payer signature/i })).toBeVisible();
+    await expect(page.getByText(new RegExp(originalNo+' /'))).toBeVisible();
+    await expect(page.getByTestId('offline-ready')).toBeVisible();
+    const originalUrl = page.url();
+    await context.setOffline(true);
     await expect(page.getByTestId('receiver-signature-pad')).toHaveCount(0);
     await expect(page.getByTestId('payer-signature-pad')).toHaveCount(0);
 
@@ -156,6 +172,30 @@ test.describe('mobile signed receipt flow', () => {
     await expect(payerMode).toHaveCount(0);
 
     await page.getByRole('button', { name: /确认并生成收据|Confirm and generate receipt/i }).click();
+    await expect(page.getByText(/待联网提交|Submit when online/)).toBeVisible();
+    await expect(page.getByText(/^(已签名|Signed)$/)).toHaveCount(2);
+    await page.close(); page = await context.newPage();
+    await page.goto(originalUrl, {waitUntil:'domcontentloaded'});
+    await expect(page.locator('body')).toContainText(originalNo+' /');
+    await expect(page.getByText(/^(已签名|Signed)$/)).toHaveCount(2);
+    const other = {email:suffix+'@example.invalid', password:'Fixture123!abc'};
+    await context.setOffline(false);
+    expect((await context.request.post('/api/auth',{data:{action:'create', role:'SALES', name:'Synthetic Sales',...other}})).ok()).toBeTruthy();
+    expect((await context.request.post('/api/auth',{data:{action:'login',...other}})).ok()).toBeTruthy();
+    await context.setOffline(true);
+    await page.reload();
+    await expect(page.getByRole('button',{name:/Check again|重新查询/})).toBeVisible();
+    await expect(page.getByTestId('receipt-preview-canvas')).toHaveCount(0);
+    await context.setOffline(false);
+    expect((await context.request.post('/api/auth',{data:{action:'login',email:process.env.PW_TEST_ADMIN_EMAIL||'admin@example.com',password:process.env.PW_TEST_ADMIN_PASSWORD||'Admin@2026!'}})).ok()).toBeTruthy();
+    await page.reload();
+    await expect(page.getByText(/^(已签名|Signed)$/)).toHaveCount(2);
+    await page.route('**/api/receipt-generator', async route => {
+      const response = await route.fetch(); expect(response.ok()).toBeTruthy(); await route.abort('failed');
+    },{times:1});
+    await page.getByRole('button', {name:/确认并生成收据|Confirm and generate receipt/i}).click();
+    await expect(page.getByText(/提交结果待确认|Submission unconfirmed/)).toBeVisible();
+    await page.getByRole('button',{name:/确认结果或重试|Check result or retry/}).click();
     await page.waitForURL(/\/receipts$/);
 
     const receiptRow = page.locator('tr', { hasText: orderNo }).first();

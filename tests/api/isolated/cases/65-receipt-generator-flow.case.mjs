@@ -55,14 +55,18 @@ export default async function run(t) {
   t.assertEqual(context.data?.data?.customer?.mark, customerMark, 'generator order context resolves customer');
   t.assertEqual(context.data?.data?.preview?.balanceAfter, 0, 'generator preview computes balance after');
 
-  const createSession = await t.request('POST', '/api/receipt-generator', {
+  const opening = {
     json: {
-      action: 'create-session',
+      action: 'create-session', operationId: crypto.randomUUID(),
       orderNo,
       usdAmount: 2500,
     },
     expectedStatus: 200,
-  });
+  };
+  const [createSession, duplicate] = await Promise.all([1,2].map(() => t.request('POST','/api/receipt-generator',opening)));
+  t.assertEqual(duplicate.data.data.sessionId,createSession.data.data.sessionId,'concurrent retry returns original signing session');
+  t.assertEqual(duplicate.data.data.receiptNo,createSession.data.data.receiptNo,'concurrent retry returns original allocated number');
+  await t.request('POST','/api/receipt-generator',{json:{...opening.json,usdAmount:42},expectedStatus:409});
   const sessionId = String(createSession.data?.data?.sessionId || '');
   const initialReceiptNo = String(createSession.data?.data?.receiptNo || '');
   const receiptId = String(createSession.data?.data?.receiptId || '');
@@ -124,11 +128,11 @@ export default async function run(t) {
     Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9WnKXuQAAAAASUVORK5CYII=', 'base64'),
   );
 
-  const finalize = await t.request('POST', '/api/receipt-generator', {
+  const submission = {
     form: {
       action: 'finalize',
       sessionId,
-      layoutSnapshot: JSON.stringify(resumedDraft.data?.data?.layout || {}),
+      receiptId, receiverDigest: resumedDraft.data.data.ticketDigest, payerDigest: resumedDraft.data.data.ticketDigest,
       receiptImage: {
         filePath: tinyPngPath,
         filename: `${editedReceiptNo}.png`,
@@ -146,7 +150,10 @@ export default async function run(t) {
       },
     },
     expectedStatus: 200,
-  });
+  };
+  await t.request('POST','/api/receipt-generator',{...submission,form:{...submission.form, receiverDigest:'stale'},expectedStatus:409});
+  const [finalize, retry] = await Promise.all([1,2].map(() => t.request('POST','/api/receipt-generator',submission)));
+  t.assertEqual(retry.data.data.imageUrl,finalize.data.data.imageUrl,'both finalize responses return the same file');
   t.assertEqual(finalize.data?.data?.receiptStatus, 'SR_Received', 'finalize moves receipt into normal SR_Received state');
 
   const sessionAfterFinalize = await t.request('GET', `/api/receipt-generator?action=session&sessionId=${encodeURIComponent(sessionId)}`, {
@@ -165,6 +172,10 @@ export default async function run(t) {
   });
   t.assertEqual(contextAfterFinalize.data?.data?.balanceBefore, 0, 'generator context reflects finalized receipt balance');
 
+  const recoveredOpening = await t.request('POST','/api/receipt-generator',opening);
+  t.assertEqual(recoveredOpening.data.data.status, 'SR_Received','lost response can be queried by repeating the same opening');
+  const second = await t.request('POST','/api/receipt-generator',{...opening,json:{...opening.json,operationId:crypto.randomUUID()}});
+  t.assertOk(second.data?.data?.receiptId !== receiptId && !!second.data?.data?.receiptId, 'new operation permits second identical payment');
   const resumeAfterFinalize = await t.request('GET', `/api/receipt-generator?action=resume-by-receipt&receiptId=${encodeURIComponent(receiptId)}`, {
     expectedStatus: 404,
   });

@@ -75,3 +75,5 @@ coscli_output/
 /migration/*.json
 
 .worktrees/
+
+/public/receipt-generator/

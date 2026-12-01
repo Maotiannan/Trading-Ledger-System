@@ -12,10 +12,11 @@ import {
   UploadedAssetStatus,
   UserRole,
 } from '@prisma/client';
+import { mapSessionForClient } from './receipt-generator-ticket';
 import { rm } from 'fs/promises';
 import { db } from '@/lib/db';
 import { canAccessOwnedResourceAsync } from '@/lib/ownership';
-import { recordAuditEvent } from '@/lib/audit';
+import { recordAuditEventInTransaction } from '@/lib/audit';
 import { lookupInvoiceOrderContext } from '@/lib/invoice-read-service';
 import { allocateNextReceiptNo } from '@/lib/receipt-number';
 import { saveReceiptGeneratorArtifact } from '@/lib/receipt-generator-image';
@@ -28,6 +29,7 @@ import {
 
 jest.mock('@/lib/db', () => ({
   db: {
+    auditLog: { findFirst: jest.fn() },
     receipt: {
       create: jest.fn(),
       update: jest.fn(),
@@ -55,6 +57,7 @@ jest.mock('@/lib/db', () => ({
       createMany: jest.fn(),
     },
     $transaction: jest.fn(),
+    $queryRaw: jest.fn(),
   },
 }));
 
@@ -63,7 +66,7 @@ jest.mock('@/lib/ownership', () => ({
 }));
 
 jest.mock('@/lib/audit', () => ({
-  recordAuditEvent: jest.fn(),
+  recordAuditEventInTransaction: jest.fn(),
 }));
 
 jest.mock('@/lib/invoice-read-service', () => ({
@@ -118,7 +121,7 @@ const mockSaveReceiptGeneratorArtifact = saveReceiptGeneratorArtifact as jest.Mo
 const mockEnsureDepositPoolInvoice = ensureDepositPoolInvoice as jest.Mock;
 const mockUpdateOrderBalance = updateOrderBalance as jest.Mock;
 const mockCanAccessOwnedResourceAsync = canAccessOwnedResourceAsync as jest.Mock;
-const mockRecordAuditEvent = recordAuditEvent as jest.Mock;
+const mockRecordAuditEvent = recordAuditEventInTransaction as jest.Mock;
 const mockRm = rm as jest.MockedFunction<typeof rm>;
 const mockProjectPaymentReceipt = projectPaymentReceiptInTransaction as jest.Mock;
 
@@ -133,7 +136,7 @@ describe('receipt-generator-service', () => {
       mockDb.receipt.create.mockResolvedValueOnce({ id: 'receipt' });
       mockDb.receiptGeneratorSession.create.mockResolvedValueOnce({ id: 'session' });
     }
-    const create = createReceiptGeneratorSession(makeUser(), { orderNo: 'BIZ-01', usdAmount: 10 });
+    const create = createReceiptGeneratorSession(makeUser(), { operationId: crypto.randomUUID(), orderNo: 'BIZ-01', usdAmount: 10 });
     if (!companyName) {
       await expect(create).rejects.toMatchObject({ status: 400 });
       expect(mockDb.receipt.create).not.toHaveBeenCalled();
@@ -204,7 +207,7 @@ describe('receipt-generator-service', () => {
       status: ReceiptGeneratorSessionStatus.PENDING,
     });
 
-    const result = await createReceiptGeneratorSession(makeUser(), {
+    const result = await createReceiptGeneratorSession(makeUser(), { operationId: crypto.randomUUID(),
       orderNo: 'Big Alpha-07',
       usdAmount: 2500,
       paymentMode: 'Transfer',
@@ -247,7 +250,7 @@ describe('receipt-generator-service', () => {
       status: ReceiptGeneratorSessionStatus.PENDING,
     });
 
-    await createReceiptGeneratorSession(makeUser(), {
+    await createReceiptGeneratorSession(makeUser(), { operationId: crypto.randomUUID(),
       orderNo: 'Big Alpha-07',
       usdAmount: 500,
       paymentMode: 'Cash',
@@ -305,7 +308,7 @@ describe('receipt-generator-service', () => {
       status: ReceiptGeneratorSessionStatus.PENDING,
     });
 
-    const result = await createReceiptGeneratorSession(makeUser(), {
+    const result = await createReceiptGeneratorSession(makeUser(), { operationId: crypto.randomUUID(),
       orderNo: 'QXX-01',
       usdAmount: 1000,
       paymentType: 'Deposit',
@@ -389,7 +392,7 @@ describe('receipt-generator-service', () => {
       status: ReceiptGeneratorSessionStatus.PENDING,
     });
 
-    await createReceiptGeneratorSession(makeUser(), {
+    await createReceiptGeneratorSession(makeUser(), { operationId: crypto.randomUUID(),
       orderNo: 'KITEM-20',
       usdAmount: 1,
       paymentMode: 'Cash',
@@ -446,7 +449,7 @@ describe('receipt-generator-service', () => {
       status: ReceiptGeneratorSessionStatus.PENDING,
     });
 
-    await createReceiptGeneratorSession(makeUser(), {
+    await createReceiptGeneratorSession(makeUser(), { operationId: crypto.randomUUID(),
       orderNo: 'AB-13B',
       usdAmount: 3200,
       paymentMode: 'Cash',
@@ -470,7 +473,7 @@ describe('receipt-generator-service', () => {
   });
 
   it('finalizes a signing session into a normal receipt with generated image', async () => {
-    mockDb.receiptGeneratorSession.findUnique.mockResolvedValueOnce({
+    const pending = {
       id: 'session-1',
       createdBy: 'admin-1',
       receiptId: 'receipt-1',
@@ -484,7 +487,9 @@ describe('receipt-generator-service', () => {
         status: ReceiptStatus.SIGNING_PENDING,
         receiptNo: '0010000',
       },
-    });
+    };
+    mockDb.receiptGeneratorSession.findUnique.mockResolvedValue(pending);
+    const digest = mapSessionForClient(pending as never).ticketDigest;
     mockSaveReceiptGeneratorArtifact
       .mockResolvedValueOnce({
         path: '/upload/images/receipts/generated/2026/04/0010000-receipt.png',
@@ -526,7 +531,7 @@ describe('receipt-generator-service', () => {
       receiptImage,
       receiverSignature,
       payerSignature,
-      layoutSnapshot: { receiptNo: '0010000', orderNo: 'Big Alpha-07' },
+      receiptId: 'receipt-1', receiverDigest: digest, payerDigest: digest,
     });
 
     expect(mockDb.receipt.update).toHaveBeenCalledWith(expect.objectContaining({
@@ -545,7 +550,7 @@ describe('receipt-generator-service', () => {
   });
 
   it('registers generator signatures and final image as attached assets on finalize', async () => {
-    mockDb.receiptGeneratorSession.findUnique.mockResolvedValueOnce({
+    const pending = {
       id: 'session-1',
       createdBy: 'admin-1',
       receiptId: 'receipt-1',
@@ -558,7 +563,9 @@ describe('receipt-generator-service', () => {
         status: ReceiptStatus.SIGNING_PENDING,
         receiptNo: '0010000',
       },
-    });
+    };
+    mockDb.receiptGeneratorSession.findUnique.mockResolvedValue(pending);
+    const digest = mapSessionForClient(pending as never).ticketDigest;
     mockSaveReceiptGeneratorArtifact
       .mockResolvedValueOnce({
         path: '/upload/images/receipts/generated/2026/04/0010000-receipt.png',
@@ -598,7 +605,7 @@ describe('receipt-generator-service', () => {
       receiptImage: makeMockFile('receipt.png'),
       receiverSignature: makeMockFile('receiver.png'),
       payerSignature: makeMockFile('payer.png'),
-      layoutSnapshot: { receiptNo: '0010000', orderNo: 'Big Alpha-07' },
+      receiptId: 'receipt-1', receiverDigest: digest, payerDigest: digest,
     });
 
     expect(mockDb.uploadedAsset.createMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -641,7 +648,7 @@ describe('receipt-generator-service', () => {
   });
 
   it('removes written generator artifacts when finalize persistence fails after files are saved', async () => {
-    mockDb.receiptGeneratorSession.findUnique.mockResolvedValueOnce({
+    const pending = {
       id: 'session-1',
       createdBy: 'admin-1',
       receiptId: 'receipt-1',
@@ -654,7 +661,9 @@ describe('receipt-generator-service', () => {
         status: ReceiptStatus.SIGNING_PENDING,
         receiptNo: '0010000',
       },
-    });
+    };
+    mockDb.receiptGeneratorSession.findUnique.mockResolvedValue(pending);
+    const digest = mapSessionForClient(pending as never).ticketDigest;
     mockSaveReceiptGeneratorArtifact
       .mockResolvedValueOnce({
         path: '/upload/images/receipts/generated/2026/04/0010000-receipt.png',
@@ -682,7 +691,7 @@ describe('receipt-generator-service', () => {
       receiptImage: makeMockFile('receipt.png'),
       receiverSignature: makeMockFile('receiver.png'),
       payerSignature: makeMockFile('payer.png'),
-      layoutSnapshot: { receiptNo: '0010000', orderNo: 'Big Alpha-07' },
+      receiptId: 'receipt-1', receiverDigest: digest, payerDigest: digest,
     })).rejects.toThrow('attach failed');
 
     expect(mockRm).toHaveBeenCalledTimes(3);

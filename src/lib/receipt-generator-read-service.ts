@@ -1,14 +1,11 @@
 import { ReceiptGeneratorSessionStatus, ReceiptStatus, UserRole } from '@prisma/client';
+import { mapSessionForClient } from './receipt-generator-ticket';
 import { db } from '@/lib/db';
 import { lookupInvoiceOrderContext } from '@/lib/invoice-read-service';
 import { canAccessOwnedResourceAsync } from '@/lib/ownership';
 import { createApiError } from '@/lib/api-error';
 import {
   buildReceiptGeneratorLayout,
-  normalizeReceiptGeneratorFraisStatus,
-  normalizeReceiptGeneratorPaymentMode,
-  normalizeReceiptGeneratorPaymentType,
-  normalizeReceiptGeneratorReceivedBy,
 } from '@/lib/receipt-generator-layout';
 import { getSuggestedNextReceiptNo } from '@/lib/receipt-number';
 import {
@@ -35,46 +32,6 @@ function assertGeneratorRole(currentUser: CurrentUser) {
   if (currentUser.role === UserRole.USER) {
     throw forbidden('当前角色无权生成签名收据', { role: currentUser.role });
   }
-}
-
-type GeneratorSessionRecord = Awaited<ReturnType<typeof db.receiptGeneratorSession.findUnique>>;
-
-function mapSessionForClient(session: NonNullable<GeneratorSessionRecord>) {
-  const snapshot = session.layoutSnapshot && typeof session.layoutSnapshot === 'object'
-    ? session.layoutSnapshot as Record<string, unknown>
-    : null;
-  const layout = buildReceiptGeneratorLayout({
-    receiptNo: session.receiptNo,
-    orderNo: session.orderNo,
-    invNo: session.invNo,
-    customerMark: session.customerMark,
-    customerCompanyName: typeof snapshot?.customerCompanyName === 'string' ? snapshot.customerCompanyName : null,
-    customerName: session.customerName,
-    clientNameOverride: typeof snapshot?.clientName === 'string' ? snapshot.clientName : null,
-    clientTel: session.clientTel,
-    usdAmount: Number(session.usd),
-    balanceBefore: session.balanceBefore === null ? null : Number(session.balanceBefore),
-    paymentMode: normalizeReceiptGeneratorPaymentMode(snapshot?.paymentMode),
-    fraisStatus: normalizeReceiptGeneratorFraisStatus(snapshot?.fraisStatus),
-    paymentType: normalizeReceiptGeneratorPaymentType(snapshot?.paymentType),
-    receivedBy: normalizeReceiptGeneratorReceivedBy(snapshot?.receivedBy),
-    generatedAt: session.createdAt,
-    dateText: typeof snapshot?.dateText === 'string' ? snapshot.dateText : null,
-  });
-
-  return {
-    id: session.id,
-    receiptId: session.receiptId,
-    receiptNo: session.receiptNo,
-    status: session.status,
-    layout,
-    finalImageUrl: session.finalImageUrl,
-    finalImageName: session.finalImageName,
-    receiverSignatureUrl: session.receiverSignatureUrl,
-    payerSignatureUrl: session.payerSignatureUrl,
-    createdAt: session.createdAt,
-    updatedAt: session.updatedAt,
-  };
 }
 
 async function suggestReceiptGeneratorPaymentType(input: {
@@ -212,17 +169,7 @@ export async function getReceiptGeneratorSession(currentUser: CurrentUser, sessi
 
   const session = await db.receiptGeneratorSession.findUnique({
     where: { id: normalizedSessionId },
-    include: {
-      receipt: {
-        select: {
-          id: true,
-          createdBy: true, managedById: true,
-          status: true,
-          imageUrl: true,
-          imageName: true,
-        },
-      },
-    },
+    include: { receipt: true },
   });
 
   if (!session || !session.receipt) {
@@ -243,7 +190,7 @@ export async function getReceiptGeneratorSession(currentUser: CurrentUser, sessi
 
   return {
     data: {
-      ...mapSessionForClient(session),
+      ...mapSessionForClient(session,currentUser.id),
       receiptStatus: session.receipt.status,
       canFinalize: session.status === ReceiptGeneratorSessionStatus.PENDING,
     },
@@ -263,13 +210,7 @@ export async function getOpenReceiptGeneratorSessionByReceipt(currentUser: Curre
       receiptId: normalizedReceiptId,
       status: ReceiptGeneratorSessionStatus.PENDING,
     },
-    include: {
-      receipt: {
-        select: {
-          createdBy: true, managedById: true,
-        },
-      },
-    },
+    include: { receipt: true },
   });
 
   if (!session || !session.receipt) {
@@ -288,7 +229,7 @@ export async function getOpenReceiptGeneratorSessionByReceipt(currentUser: Curre
   }
 
   return {
-    data: mapSessionForClient(session),
+    data: mapSessionForClient(session,currentUser.id),
     message: '签名收据会话已加载',
   };
 }

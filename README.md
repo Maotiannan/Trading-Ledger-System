@@ -30,7 +30,7 @@
 
 | 模块 | 用途 |
 |---|---|
-| Dashboard | 查看业务概览、待处理事项、欠款排行和客户分析；可按 MARK、ORDER_NAME、NAME 或具体 ORDER NO 查询客户历史订单和付款；支持按账号隐藏和排序卡片 |
+| Dashboard | 查看业务概览、待处理事项、欠款排行和客户分析；可按 MARK、ORDER_NAME、NAME 或具体 ORDER NO 查询客户历史订单和付款；运输中欠款按 INV NO 显示协作单证的 ETA 与离港日（MM/DD，缺失显示 -）；支持按账号隐藏和排序卡片 |
 | Invoice Management | 创建发票、维护订单金额、查看 Outstanding |
 | Orders | 维护不参与财务余额的业务订单跟踪，记录确认日期，并显示 MU Contract 正式 PI 的创建日期与金额 |
 | Receipt Management | 上传收据、直接创建收据、生成签名收据 |

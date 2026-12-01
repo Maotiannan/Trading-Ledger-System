@@ -17,7 +17,13 @@ import type {
 } from '@/lib/dashboard-customer-outstanding';
 import { downloadCustomerOutstandingStatement } from '@/lib/customer-outstanding-export-image';
 import { Download, Loader2 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { apiCall } from '@/components/workspace/api/client';
+import { transitDatesBatchSize, type TransitDates } from '@/lib/dashboard-transit-dates';
+
+function shortTransitDate(date?: string | null) {
+  return date ? date.slice(5).replace('-', '/') : '-';
+}
 
 type StatementLanguage = 'en' | 'fr';
 
@@ -33,18 +39,19 @@ export type DashboardCustomerDetailDialogProps = {
   onOpenChange: (open: boolean) => void;
 };
 
-function OutstandingSection({
-  kind,
-  orders,
-  subtotal,
-  tx,
-  onOpenOrder,
-}: {
-  kind: 'released' | 'in-transit';
+type OutstandingSectionProps = {
   orders: DashboardCustomerOutstandingOrder[];
   subtotal: number;
   tx: DashboardCustomerDetailDialogProps['tx'];
   onOpenOrder: (order: DashboardCustomerOutstandingOrder) => void;
+};
+
+function OutstandingSection({
+  kind, orders, subtotal, tx, onOpenOrder, dates, datesUnavailable,
+}: OutstandingSectionProps & {
+  kind: 'released' | 'in-transit';
+  dates?: Map<string, TransitDates>;
+  datesUnavailable?: boolean;
 }) {
   const released = kind === 'released';
   const title = released ? tx('已放单', 'Released') : tx('运输中', 'In Transit');
@@ -64,6 +71,9 @@ function OutstandingSection({
           {tx(`小计：${formatUsdAmount(subtotal)}`, `Subtotal: ${formatUsdAmount(subtotal)}`)}
         </span>
       </div>
+      {datesUnavailable && <p role="status" className="px-3 pt-2 text-sm text-muted-foreground">
+        {tx('暂时无法读取船期', 'Shipping dates are temporarily unavailable.')}
+      </p>}
       <div className="overflow-x-auto">
         <Table>
           <TableHeader>
@@ -72,6 +82,10 @@ function OutstandingSection({
               <TableHead>INV NO</TableHead>
               {released ? <TableHead>{tx('天数', 'Days')}</TableHead> : null}
               <TableHead>{tx('余额', 'Balance')}</TableHead>
+              {!released && <>
+                <TableHead title={tx('预计到港日', 'Estimated arrival date')}>ETA</TableHead>
+                <TableHead title={tx('离港日', 'Departure date')}>Departure</TableHead>
+              </>}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -89,11 +103,15 @@ function OutstandingSection({
                 <TableCell>{order.invNo}</TableCell>
                 {released ? <TableCell>{order.daysSinceRelease ?? '-'}</TableCell> : null}
                 <TableCell className="font-medium text-red-600">{formatUsdAmount(order.outstanding)}</TableCell>
+                {!released && <>
+                  <TableCell>{shortTransitDate(dates?.get(order.invNo)?.estimatedArrivalDate)}</TableCell>
+                  <TableCell>{shortTransitDate(dates?.get(order.invNo)?.departureDate)}</TableCell>
+                </>}
               </TableRow>
             ))}
             {orders.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={released ? 4 : 3} className="py-6 text-center text-muted-foreground">
+                <TableCell colSpan={released ? 4 : 5} className="py-6 text-center text-muted-foreground">
                   {released
                     ? tx('暂无已放单未付清订单', 'No released unpaid orders')
                     : tx('暂无运输中未付清订单', 'No in-transit unpaid orders')}
@@ -105,6 +123,38 @@ function OutstandingSection({
       </div>
     </section>
   );
+}
+
+function InTransitSection({ invoiceNumbersKey, ...props }: {
+  invoiceNumbersKey: string;
+} & OutstandingSectionProps) {
+  const [lookup, setLookup] = useState<{ dates: Map<string, TransitDates>; failed: boolean }>();
+
+  useEffect(() => {
+    const numbers: string[] = JSON.parse(invoiceNumbersKey);
+    const controller = new AbortController();
+    async function load() {
+      const result = new Map<string, TransitDates>();
+      let failed = false;
+      for (let i = 0; i < numbers.length; i += transitDatesBatchSize) {
+        try {
+          const response = await apiCall('dashboard/transit-dates', {
+            method: 'POST', signal: controller.signal,
+            body: JSON.stringify({ invoiceNos: numbers.slice(i, i + transitDatesBatchSize) }),
+          });
+          for (const item of response.data as TransitDates[]) result.set(item.invoiceNo, item);
+        } catch {
+          failed = true;
+        }
+        if (controller.signal.aborted) return;
+      }
+      if (result.size || failed) setLookup({ dates: result, failed });
+    }
+    void load();
+    return () => controller.abort();
+  }, [invoiceNumbersKey]);
+
+  return <OutstandingSection {...props} kind="in-transit" dates={lookup?.dates} datesUnavailable={lookup?.failed} />;
 }
 
 export function DashboardCustomerDetailDialog({
@@ -123,6 +173,8 @@ export function DashboardCustomerDetailDialog({
   const [paymentOrder, setPaymentOrder] = useState<DashboardCustomerOutstandingOrder | null>(null);
   const releasedOrders = outstanding?.orders.filter((order) => order.statusGroup === 'RELEASED') ?? [];
   const inTransitOrders = outstanding?.orders.filter((order) => order.statusGroup === 'IN_TRANSIT') ?? [];
+
+  const invoiceNumbersKey = JSON.stringify([...new Set(inTransitOrders.map(order => order.invNo))].sort());
 
   const exportStatement = async (language: StatementLanguage) => {
     if (!outstanding) return;
@@ -182,8 +234,9 @@ export function DashboardCustomerDetailDialog({
             tx={tx}
             onOpenOrder={setPaymentOrder}
           />
-          <OutstandingSection
-            kind="in-transit"
+          <InTransitSection
+            key={invoiceNumbersKey}
+            invoiceNumbersKey={invoiceNumbersKey}
             orders={inTransitOrders}
             subtotal={outstanding?.statusSubtotals.inTransit ?? 0}
             tx={tx}

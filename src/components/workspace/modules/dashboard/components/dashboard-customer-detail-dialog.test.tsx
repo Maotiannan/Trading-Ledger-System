@@ -1,6 +1,13 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { DashboardCustomerDetailDialog } from './dashboard-customer-detail-dialog';
 
+import { apiCall } from '@/components/workspace/api/client';
+
+jest.mock('@/components/workspace/api/client', () => ({
+  ...jest.requireActual('@/components/workspace/api/client'), apiCall: jest.fn(),
+}));
+beforeEach(() => jest.mocked(apiCall).mockReset().mockResolvedValue({ success: true, data: [] }));
+
 const tx = (_zh: string, en: string) => en;
 const noop = () => undefined;
 
@@ -49,6 +56,40 @@ const historyProps = {
 };
 
 describe('DashboardCustomerDetailDialog', () => {
+  it('looks up only distinct transit invoice numbers and displays independent month/day cells', async () => {
+    jest.mocked(apiCall).mockResolvedValue({ success: true, data: [
+      { invoiceNo: 'INV-2', estimatedArrivalDate: '2027-01-03', departureDate: '2026-12-01' },
+      { invoiceNo: 'INV-3', estimatedArrivalDate: null, departureDate: '2026-11-05' },
+    ] });
+    const transit = outstanding.orders[1];
+    render(<DashboardCustomerDetailDialog open customerId="customer-1" title="AB"
+      outstanding={{ ...outstanding, orders: [...outstanding.orders,
+        { ...transit, orderId: 'second' }, { ...transit, orderId: 'third', invNo: 'INV-3' },
+        { ...transit, orderId: 'missing', invNo: 'UNKNOWN' }] }}
+      historyProps={historyProps} unboundMessage="" tx={tx} onOpenChange={noop} />);
+    const section = screen.getByText('In Transit').closest('section')!;
+    await within(section).findAllByText('01/03');
+    expect(within(section).getAllByRole('columnheader').map(h => h.textContent))
+      .toEqual(['ORDER NO', 'INV NO', 'Balance', 'ETA', 'Departure']);
+    expect(within(section).getAllByRole('row').slice(1).map(row =>
+      within(row).getAllByRole('cell').slice(-2).map(cell => cell.textContent)))
+      .toEqual([['01/03', '12/01'], ['01/03', '12/01'], ['-', '11/05'], ['-', '-']]);
+    expect(apiCall).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(jest.mocked(apiCall).mock.calls[0][1]!.body as string).invoiceNos)
+      .toEqual(['INV-2', 'INV-3', 'UNKNOWN']);
+    expect(within(screen.getByText('Released').closest('section')!).queryByText('ETA')).toBeNull();
+  });
+
+  it('keeps order balances visible when shipping dates cannot be read', async () => {
+    jest.mocked(apiCall).mockRejectedValue(new Error('unavailable'));
+    render(<DashboardCustomerDetailDialog open customerId="customer-1" title="AB" outstanding={outstanding}
+      historyProps={historyProps} unboundMessage="" tx={tx} onOpenChange={noop} />);
+    const section = screen.getByText('In Transit').closest('section')!;
+    expect(await within(section).findByRole('status')).toHaveTextContent('Shipping dates are temporarily unavailable.');
+    expect(within(section).getByText('$500')).toBeInTheDocument();
+    expect(within(section).getAllByRole('cell').slice(-2).map(cell => cell.textContent)).toEqual(['-', '-']);
+  });
+
   it('stacks outstanding status sections above order and receipt history', () => {
     render(
       <DashboardCustomerDetailDialog

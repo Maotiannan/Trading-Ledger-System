@@ -1,20 +1,8 @@
 # WhatsApp Notification Operations
 
-## Release State
+## Check the current state
 
-Receipt/shipment/release notifications and automatic outstanding reminders are
-enabled in production. On 2026-10-24 at 06:52:57 UTC (Africa/Conakry), the user
-authorized restoring reminders after recharge. All four active French reminder
-templates were checked against YCloud: APPROVED, UTILITY, and exact content match.
-Only `reminderEnabled` changed from false to true; production mode, transactional
-notification settings and original activation time were preserved. The change
-and before/after settings are recorded in AuditLog.
-
-The previous pause on 2026-10-08 followed BALANCE_INSUFFICIENT during rollout.
-That historical error does not establish the current wallet balance. Recharge
-and individual failed-message retries do not restore the daily reminder switch.
-This recovery is configuration-only on deployed version 1.0.228: no application
-rebuild, restart, database migration or financial-data edits are needed.
+Use ADMIN notification settings, current template status and delivery history to establish what is enabled. Receipt/shipment/release delivery and outstanding reminders have separate switches. A past approval, wallet balance or test delivery proves neither current readiness nor permission to send. See [recovery after recharge](#recovery-after-recharge).
 
 ## Business Rules
 
@@ -70,7 +58,7 @@ Provider contracts checked during implementation:
 [template creation](https://docs.ycloud.com/reference/whatsapp_template-create),
 [media upload](https://docs.ycloud.com/reference/whatsapp_media-upload).
 
-### Five-minute buffer (new release; migration required)
+### Five-minute buffer
 
 - Automatic tasks persist `nextSendAt`; the worker cannot claim before this time.
 - Before claim and when the list refreshes, live receipt/invoice/customer fields
@@ -224,57 +212,11 @@ One customer/event creates one delivery, even if legacy contact rows exist.
 Opt-out applies to the customer and cancels all pending/queued deliveries.
 PHONE edits do not grant consent to a previously unconsented new customer.
 
-## 2026-09-17 Acceptance
+## Delivery verification and recovery
 
-Three French messages (payment, shipment, release) were projected from synthetic
-business records in an isolated tmpfs MariaDB. Unapproved sends were blocked;
-ADMIN approval allowed one send each; repeated projection/dispatch sent no duplicates.
-Provider IDs: 6aab562f75cff7424c4d3a4e, 6aab5630e2a7e0179e9f86c2,
-6aab563252a3685f0d191810. All returned sent and production webhook storage recorded
-sent. Cost: USD 0.0077 each. No real customer financial records were created.
-The user explicitly accepts sent as success, not proof of delivered/read.
+Verify with synthetic events and an explicitly approved test recipient. A test send is not a customer delivery task; compare provider callbacks with the recorded event. Sent is not delivered or read. Record site-specific IDs, fees and evidence privately. Only record consent for customers who agreed, and start production activation at rollout time. Do not backdate it to a test.
 
-The user confirmed existing customers have consented and authorized routing future
-messages to updated Customer.PHONE automatically. On rollout, record consent for
-the current customer set only; do not infer consent for future new customers.
-Set production activation to rollout time, not original test activation.
-
-## 2026-10-08 Outstanding Reminder Acceptance
-
-- All four stage templates and both correction languages are APPROVED/UTILITY.
-  Activation revalidated exact remote content through the existing template service.
-- 18 targeted suites / 123 tests passed. The isolated WhatsApp API case passed,
-  including concurrent scheduling, live refresh, threshold, cancellation, consent,
-  ADMIN permissions and database/media restore. No real financial records were
-  created or edited for testing.
-- Four fictional French statements were generated through the shared Dashboard
-  renderer, preserving small balances, in-transit orders and released-order days.
-  Real image uploads and the production provider sender returned these message IDs:
-  30d `6ac757dc871280044b86a1ac`, 60d `6ac757de59b22551cd3c8076`,
-  120d `6ac757e0871280044b86a1fb`, 180d `6ac757e259b22551cd3c809a`.
-  All four received DELIVERED callbacks; this is not a claim of being read.
-- Tests used the provider sender with synthetic snapshots, not the production
-  customer scheduler. Test messages are traced in AuditLog and WhatsAppWebhookEvent,
-  not represented as customer delivery tasks. No test task can later become live.
-- Test PNGs are archived at
-  `UPLOAD_HOST_DIR/images/whatsapp-statements/rollout-test-20261008-<stage>d.png`.
-  Audit/settings/webhook rows remain covered by the complete database backup;
-  images remain covered by the complete upload archive. No backup scope changed.
-- Enabling production caused one catch-up scan for 2026-10-08, with 22 live tasks
-  initially QUEUED behind the existing five-minute buffer. Later execution status
-  belongs to the notification history, not this static rollout record.
-- All 22 live tasks generated and archived their statement images. At the rollback
-  check, 14 had SENT/DELIVERED/READ status, five failed with BALANCE_INSUFFICIENT,
-  one with 131026 (Message Undeliverable), and two with PROVIDER_REJECTED without
-  a provider message ID. Do not infer the exact error behind the latter two.
-- The provider balance endpoint confirmed USD 0.0072 remaining. Reminder sending
-  was disabled with a before/after audit, without changing existing payment,
-  shipment or release switches. No blind retries or top-ups were performed.
-  Recharge is a user action. After recharge, reconcile failures before resuming;
-  completed messages must not be resent. Failed reminder slots consume cooldown,
-  so enabling alone does not immediately retry those failed messages.
-- Rollback: disable only reminderEnabled; leave other notifications, sent history,
-  templates, database schema and archived images intact.
+If funds are insufficient, pause the affected reminder switch, record the change and leave other notifications, history, archived images and templates intact. A recharge is a separate user action.
 
 ### Recovery After Recharge
 
@@ -324,4 +266,4 @@ or changes to consent, five-minute buffering, retry rules or sending switches.
 
 ### Historical plan reconciliation
 
-The four French outstanding reminder templates and the shared statement image were implemented; the earlier draft's pending platform review was superseded by the recorded approvals and controlled deliveries above. Recharge, failure reconciliation, current subscription/contact, template status and outbound gates are operational checks, not permission to enable sending or repeat a previous message. Only explicitly failed deliveries can be retried individually after current-data checks. No delivery or provider change is required to archive the old plan.
+The four French reminder templates and shared statement renderer were implemented. Before enabling delivery check the current template approval and category, consent, gates and available funds. Previous approvals and controlled sends are historical evidence, not authority to send or retry.

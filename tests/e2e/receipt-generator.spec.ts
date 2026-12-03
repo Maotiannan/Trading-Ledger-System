@@ -111,6 +111,7 @@ test.describe('mobile signed receipt flow', () => {
     viewport: { width: 390, height: 844 },
     isMobile: true,
     hasTouch: true,
+    deviceScaleFactor: 3,
   });
 
   test('lost opening response and offline dual signatures survive closing the mobile browser page', async ({ page: firstPage, request, context }) => {
@@ -158,7 +159,12 @@ test.describe('mobile signed receipt flow', () => {
     await expect(receiverMode).toBeVisible();
     await expect(receiverMode.getByTestId('mobile-signature-watermark')).toContainText('Signature in the highlighted area');
     await expect(receiverMode.getByRole('button', { name: /全屏|Fullscreen/i })).toBeVisible();
-    await drawSignature(receiverMode.locator('canvas'));
+    const receiverPad = receiverMode.locator('canvas');
+    await expect.poll(() => receiverPad.evaluate((canvas: HTMLCanvasElement) => ({
+      measuredScale: Math.round(canvas.width / canvas.getBoundingClientRect().width),
+      penWidth: Number(canvas.getContext('2d')!.lineWidth.toFixed(1)),
+    }))).toEqual({ measuredScale: 3, penWidth: 12.6 });
+    await drawSignature(receiverPad);
     await receiverMode.getByRole('button', { name: /完成|Complete/i }).click();
     await expect(receiverMode).toHaveCount(0);
     await expect(page.getByText(/已签名|Signed/i).first()).toBeVisible();

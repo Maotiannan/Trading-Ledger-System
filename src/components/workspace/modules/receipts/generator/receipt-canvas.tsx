@@ -3,6 +3,7 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import type { ReceiptGeneratorLayoutData } from '@/lib/receipt-generator-layout';
 import { RECEIPT_TEMPLATE_ASSETS } from './template-assets';
+import { fitSignatureImage } from './signature-image-fit';
 import {
   RECEIPT_TEMPLATE_CANVAS,
   RECEIPT_TEMPLATE_HEADER_GRID,
@@ -577,15 +578,10 @@ async function drawReceiptCanvas(
   drawSignatureRowText(ctx, signatureRowLeft, signatureRowTop, signatureLayers.receiverLabel, signatureLayers.receiverLabel.text, { italic: true });
   drawSignatureRowText(ctx, signatureRowLeft, signatureRowTop, signatureLayers.receiverName, layout.receivedBy);
   drawSignatureRowText(ctx, signatureRowLeft, signatureRowTop, signatureLayers.receiverSignatureLabel, signatureLayers.receiverSignatureLabel.text, { italic: true });
-  const receiverSignatureRect = getSignatureRowLayerRect(signatureRowLeft, signatureRowTop, signatureLayers.receiverSignature);
   if (receiverSignatureSource) {
-    ctx.drawImage(
-      receiverSignatureSource,
-      receiverSignatureRect.x,
-      receiverSignatureRect.y,
-      receiverSignatureRect.w,
-      receiverSignatureRect.h,
-    );
+    const slot = getSignatureRowLayerRect(signatureRowLeft, signatureRowTop, signatureLayers.receiverSignature);
+    const { x, y, w, h } = fitSignatureImage(receiverSignatureSource, slot, 'bottom');
+    ctx.drawImage(receiverSignatureSource, x, y, w, h);
   }
   ctx.strokeStyle = TEMPLATE_SIGNATURE_LINE_COLOR;
   ctx.lineWidth = 1;
@@ -593,9 +589,10 @@ async function drawReceiptCanvas(
   drawLine(ctx, receiverLineRect.x, receiverLineRect.y, receiverLineRect.x + receiverLineRect.w, receiverLineRect.y);
 
   drawSignatureRowText(ctx, signatureRowLeft, signatureRowTop, signatureLayers.payerSignatureLabel, signatureLayers.payerSignatureLabel.text, { italic: true });
-  const payerSignatureRect = getSignatureRowLayerRect(signatureRowLeft, signatureRowTop, signatureLayers.payerSignature);
   if (payerSignatureSource) {
-    ctx.drawImage(payerSignatureSource, payerSignatureRect.x, payerSignatureRect.y, payerSignatureRect.w, payerSignatureRect.h);
+    const slot = getSignatureRowLayerRect(signatureRowLeft, signatureRowTop, signatureLayers.payerSignature);
+    const { x, y, w, h } = fitSignatureImage(payerSignatureSource, slot, 'bottom');
+    ctx.drawImage(payerSignatureSource, x, y, w, h);
   }
   ctx.strokeStyle = TEMPLATE_SIGNATURE_LINE_COLOR;
   ctx.lineWidth = 1;

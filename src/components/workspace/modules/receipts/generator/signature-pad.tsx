@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { fitSignatureImage } from './signature-image-fit';
 
 type SignaturePadProps = {
   label: string;
@@ -36,18 +37,19 @@ export function SignaturePad({
     if (!canvas || !frame) return;
     const context = canvas.getContext('2d');
     if (!context) return;
+    let redraw = 0;
 
     const resize = () => {
-      const rect = frame.getBoundingClientRect();
-      const width = Math.max(1, Math.floor(rect.width));
-      const height = Math.max(1, Math.floor(rect.height));
+      const request = ++redraw;
+      const { width, height } = canvas.getBoundingClientRect();
       const pixelRatio = window.devicePixelRatio || 1;
-      canvas.width = Math.max(1, Math.floor(width * pixelRatio));
-      canvas.height = Math.max(1, Math.floor(height * pixelRatio));
+      canvas.width = Math.max(1, Math.round(width * pixelRatio));
+      canvas.height = Math.max(1, Math.round(height * pixelRatio));
 
       context.clearRect(0, 0, canvas.width, canvas.height);
       context.strokeStyle = '#111827';
-      context.lineWidth = mobileMode ? 4.2 : 2.6;
+      // Pointer coordinates and the PNG use backing pixels; the pen size is in CSS pixels.
+      context.lineWidth = (mobileMode ? 4.2 : 2.6) * pixelRatio;
       context.lineCap = 'round';
       context.lineJoin = 'round';
       context.imageSmoothingEnabled = true;
@@ -56,8 +58,9 @@ export function SignaturePad({
       if (!value) return;
       const image = new Image();
       image.onload = () => {
-        context.clearRect(0, 0, canvas.width, canvas.height);
-        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        if (request !== redraw) return;
+        const { x, y, w, h } = fitSignatureImage(image, { x: 0, y: 0, w: canvas.width, h: canvas.height }, 'center');
+        context.drawImage(image, x, y, w, h);
       };
       image.src = value;
     };
@@ -70,6 +73,7 @@ export function SignaturePad({
     observer?.observe(frame);
     window.addEventListener('resize', resize);
     return () => {
+      redraw++;
       observer?.disconnect();
       window.removeEventListener('resize', resize);
     };

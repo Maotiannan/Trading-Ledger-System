@@ -2,7 +2,7 @@ import React, { createRef } from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
 import { ReceiptCanvas, type ReceiptCanvasHandle } from './receipt-canvas';
 import { buildReceiptGeneratorLayout } from '@/lib/receipt-generator-layout';
-import { RECEIPT_TEMPLATE_META_ABSOLUTE_LAYOUT } from './template-geometry';
+import { RECEIPT_TEMPLATE_META_ABSOLUTE_LAYOUT, RECEIPT_TEMPLATE_SIGNATURE_ROW_LAYOUT } from './template-geometry';
 
 type FillTextCall = {
   text: string;
@@ -123,12 +123,14 @@ describe('ReceiptCanvas', () => {
     class MockImage {
       onload: null | (() => void) = null;
       onerror: null | ((error?: unknown) => void) = null;
-      width = 0;
-      height = 0;
+      width = 1;
+      height = 1;
       private _src = '';
 
       set src(value: string) {
         this._src = value;
+        if (value.endsWith(',wide')) [this.width, this.height] = [390, 60];
+        if (value.endsWith(',tall')) [this.width, this.height] = [120, 180];
         queueMicrotask(() => this.onload?.());
       }
 
@@ -333,22 +335,45 @@ describe('ReceiptCanvas', () => {
     expect(payerLabelCall!.x - recuParCall!.x).toBe(478);
     expect(payerLabelCall!.y).toBe(recuParCall!.y);
 
-    const signatureImageCalls = drawImage.mock.calls.slice(-2);
-    expect(Number(signatureImageCalls[0][1]) - recuParCall!.x).toBe(268);
-    expect(Number(signatureImageCalls[0][2])).toBe(rowTop + 50);
-    expect(Number(signatureImageCalls[0][3])).toBe(196);
-    expect(Number(signatureImageCalls[0][4])).toBe(45);
-    expect(Number(signatureImageCalls[1][1]) - recuParCall!.x).toBe(478);
-    expect(Number(signatureImageCalls[1][2])).toBe(rowTop + 50);
-    expect(Number(signatureImageCalls[1][3])).toBe(200);
-    expect(Number(signatureImageCalls[1][4])).toBe(46);
-
     const receiverLine = strokeSegments.find((segment) => segment.from.x === recuParCall!.x + 268 && segment.to.x === recuParCall!.x + 468);
     const payerLine = strokeSegments.find((segment) => segment.from.x === recuParCall!.x + 478 && segment.to.x === recuParCall!.x + 678);
     expect(receiverLine?.from.y).toBe(rowTop + 100);
     expect(receiverLine?.to.y).toBe(rowTop + 100);
     expect(payerLine?.from.y).toBe(rowTop + 100);
     expect(payerLine?.to.y).toBe(rowTop + 100);
+  });
+
+  it('fits differently shaped signatures at the bottom centre without changing their aspect ratio', async () => {
+    const ref = createRef<ReceiptCanvasHandle>();
+    render(
+      <ReceiptCanvas
+        ref={ref}
+        layout={layout}
+        receiverSignature="data:image/png;base64,wide"
+        payerSignature="data:image/png;base64,tall"
+      />,
+    );
+    await ref.current?.exportBlob();
+
+    const receiverLabel = fillTextCalls.find((call) => call.text === 'Reçu par :')!;
+    const { receiverLabel: label, receiverSignature, payerSignature } = RECEIPT_TEMPLATE_SIGNATURE_ROW_LAYOUT.layers;
+    const rowX = receiverLabel.x - label.x;
+    const rowY = receiverLabel.y - label.y;
+    const [receiver, payer] = drawImage.mock.calls.slice(-2);
+
+    for (const [draw, slot, ratio] of [
+      [receiver, receiverSignature, 390 / 60] as const,
+      [payer, payerSignature, 120 / 180] as const,
+    ]) {
+      const [, x, y, width, height] = draw;
+      expect(width / height).toBeCloseTo(ratio, 8);
+      expect(x + width / 2).toBeCloseTo(rowX + slot.x + slot.w / 2, 8);
+      expect(y + height).toBeCloseTo(rowY + slot.y + slot.h, 8);
+      expect(width).toBeLessThanOrEqual(slot.w);
+      expect(height).toBeLessThanOrEqual(slot.h);
+    }
+    expect(receiver[3]).toBe(receiverSignature.w);
+    expect(payer[4]).toBe(payerSignature.h);
   });
 
   it('keeps amount label gaps and body values attached to each row label colon', async () => {

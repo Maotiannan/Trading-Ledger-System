@@ -21,7 +21,6 @@ describe('ReceiptGeneratorLaunchDialog', () => {
     onOpenChange: jest.fn(),
     onOrderNoChange: jest.fn(),
     onUsdAmountChange: jest.fn(),
-    onReceiptNoChange: jest.fn(),
     onPaymentModeChange: jest.fn(),
     onFraisStatusChange: jest.fn(),
     onPaymentTypeChange: jest.fn(),
@@ -79,20 +78,21 @@ describe('ReceiptGeneratorLaunchDialog', () => {
   });
 
   it('shows the server-assigned receipt number preview as read-only before signing', () => {
-    const onReceiptNoChange = jest.fn();
-
-    render(
-      <ReceiptGeneratorLaunchDialog
-        {...defaultProps}
-        onReceiptNoChange={onReceiptNoChange}
-      />
-    );
+    render(<ReceiptGeneratorLaunchDialog {...defaultProps} />);
 
     const input = screen.getByLabelText('收据号');
     expect(input).toHaveValue('0010000');
     expect(input).toHaveAttribute('readonly');
-    expect(onReceiptNoChange).not.toHaveBeenCalled();
     expect(screen.getByText('提交时由服务器原子分配，显示值仅作预览。')).toBeInTheDocument();
+  });
+
+  it('does not display a fake number or disable signing when the suggestion is missing', () => {
+    const onSubmit = jest.fn();
+    render(<ReceiptGeneratorLaunchDialog {...defaultProps} receiptNo="" onSubmit={onSubmit} />);
+    expect(screen.getByLabelText('收据号')).toHaveValue('');
+    expect(screen.getByLabelText('收据号')).toHaveAttribute('placeholder', '提交时自动分配');
+    fireEvent.click(screen.getByRole('button', { name: '进入签名' }));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
   it('shows payment, frais, payment type, and receiver selectors with the required defaults and options', () => {

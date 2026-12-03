@@ -179,6 +179,40 @@ export function ReceiptManager() {
     setLoading(false);
   }, [appliedFilters, receiptRequestGuard, setLoading, setReceipts]);
 
+  const canUseReceiptGenerator = Boolean(user && user.role !== 'USER');
+  const {
+    previousOpening, newOpening,
+    showGeneratorLaunch,
+    setShowGeneratorLaunch,
+    generatorOrderNo,
+    setGeneratorOrderNo,
+    generatorUsdAmount,
+    setGeneratorUsdAmount,
+    generatorReceiptNo,
+    onReceiptCreated,
+    generatorPaymentMode,
+    setGeneratorPaymentMode,
+    generatorFraisStatus,
+    setGeneratorFraisStatus,
+    generatorPaymentType,
+    setGeneratorPaymentType,
+    generatorReceivedBy,
+    setGeneratorReceivedBy,
+    generatorContext,
+    generatorContextLoading,
+    generatorCreating,
+    generatorError,
+    resetGeneratorState,
+    createGeneratorSession,
+    resumeGeneratorSession,
+  } = useReceiptGenerator({
+    tx,
+    loadReceipts,
+    setError,
+    userId: user?.id ?? null,
+    canUseReceiptGenerator,
+  });
+
   const {
     uploading,
     directUploading,
@@ -195,6 +229,7 @@ export function ReceiptManager() {
   } = useReceiptActions({
     tx,
     loadReceipts,
+    onReceiptCreated,
     loadReceiptEditRequests: useCallback(async () => {}, []),
     selectedFile,
     ocrResult,
@@ -226,38 +261,6 @@ export function ReceiptManager() {
     handleShowUploadChange,
     handleShowDirectCreateChange,
     resetDirectForm,
-  });
-
-  const canUseReceiptGenerator = user?.role !== 'USER';
-  const {
-    previousOpening, newOpening,
-    showGeneratorLaunch,
-    setShowGeneratorLaunch,
-    generatorOrderNo,
-    setGeneratorOrderNo,
-    generatorUsdAmount,
-    setGeneratorUsdAmount,
-    generatorReceiptNo,
-    setGeneratorReceiptNo,
-    generatorPaymentMode,
-    setGeneratorPaymentMode,
-    generatorFraisStatus,
-    setGeneratorFraisStatus,
-    generatorPaymentType,
-    setGeneratorPaymentType,
-    generatorReceivedBy,
-    setGeneratorReceivedBy,
-    generatorContext,
-    generatorContextLoading,
-    generatorCreating,
-    generatorError,
-    resetGeneratorState,
-    createGeneratorSession,
-    resumeGeneratorSession,
-  } = useReceiptGenerator({
-    tx,
-    loadReceipts,
-    setError,
   });
 
   useEffect(() => {
@@ -567,7 +570,6 @@ export function ReceiptManager() {
         }}
         onOrderNoChange={setGeneratorOrderNo}
         onUsdAmountChange={setGeneratorUsdAmount}
-        onReceiptNoChange={setGeneratorReceiptNo}
         onPaymentModeChange={setGeneratorPaymentMode}
         onFraisStatusChange={setGeneratorFraisStatus}
         onPaymentTypeChange={setGeneratorPaymentType}

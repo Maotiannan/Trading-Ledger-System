@@ -1,6 +1,8 @@
 import { act, renderHook } from '@testing-library/react';
+import { useLayoutEffect } from 'react';
 import { apiCall, getErrorMessage } from '@/components/workspace/shared';
 import { useReceiptGenerator } from './use-receipt-generator';
+import { clearReceiptNoSuggestionCache } from '../receipt-no-suggestion-cache';
 
 jest.mock('@/components/workspace/shared', () => ({
   apiCall: jest.fn(),
@@ -31,6 +33,7 @@ describe('useReceiptGenerator', () => {
   const originalBroadcastChannel = global.BroadcastChannel;
 
   beforeEach(() => {
+    clearReceiptNoSuggestionCache();
     jest.clearAllMocks();
     jest.spyOn(crypto,'randomUUID').mockReturnValue('00000000-1111-4111-8111-000000000000');
     mockApiCall.mockReset();
@@ -77,7 +80,6 @@ describe('useReceiptGenerator', () => {
       result.current.setShowGeneratorLaunch(true);
       result.current.setGeneratorOrderNo('MOBILE-01');
       result.current.setGeneratorUsdAmount('1234');
-      result.current.setGeneratorReceiptNo('0010000');
       result.current.setGeneratorPaymentMode('Virement');
       result.current.setGeneratorFraisStatus('Non payé');
     });
@@ -104,22 +106,72 @@ describe('useReceiptGenerator', () => {
     expect(result.current.generatorOrderNo).toBe('MOBILE-01');
   });
 
-  it('loads the suggested receipt number when the generator dialog opens', async () => {
-    mockApiCall.mockResolvedValueOnce({
-      data: {
-        receiptNo: '0010000',
-      },
+  it('reuses pending prefetch on open and discards a result from a different user', async () => {
+    const a = Promise.withResolvers<{ data: { receiptNo: string } }>();
+    const b = Promise.withResolvers<{ data: { receiptNo: string } }>();
+    mockApiCall.mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise);
+    const { result, rerender } = renderHook(({ userId }) => useReceiptGenerator({
+      tx, loadReceipts, setError, userId, canUseReceiptGenerator: true,
+    }), { initialProps: { userId: 'a' } });
+
+    await act(async () => { result.current.setShowGeneratorLaunch(true); });
+    expect(result.current.generatorReceiptNo).toBe('');
+    expect(mockApiCall).toHaveBeenCalledTimes(1);
+    rerender({ userId: 'b' });
+    expect(mockApiCall).toHaveBeenCalledTimes(2);
+    await act(async () => { b.resolve({ data: { receiptNo: '0010102' } }); });
+    expect(result.current.generatorReceiptNo).toBe('0010102');
+    await act(async () => { a.resolve({ data: { receiptNo: '0010101' } }); });
+    expect(result.current.generatorReceiptNo).toBe('0010102');
+  });
+
+  it('shows the prefetched suggestion on the first open render without another request', async () => {
+    mockApiCall.mockResolvedValue({ data: { receiptNo: '0010123' } });
+    const visibleNumbers: string[] = [];
+    const { result } = renderHook(() => {
+      const state = useReceiptGenerator({ tx, loadReceipts, setError, userId: 'actor', canUseReceiptGenerator: true });
+      useLayoutEffect(() => {
+        if (state.showGeneratorLaunch) visibleNumbers.push(state.generatorReceiptNo);
+      }, [state.showGeneratorLaunch, state.generatorReceiptNo]);
+      return state;
     });
 
-    const { result } = renderHook(() => useReceiptGenerator({ tx, loadReceipts, setError }));
+    await act(async () => {});
+    expect(mockApiCall).toHaveBeenCalledTimes(1);
+    await act(async () => { result.current.setShowGeneratorLaunch(true); });
+    expect(visibleNumbers[0]).toBe('0010123');
+    expect(mockApiCall).toHaveBeenCalledTimes(1);
+  });
 
-    await act(async () => {
+  it('does not prefetch without generator permission', async () => {
+    const { result } = renderHook(() => useReceiptGenerator({ tx, loadReceipts, setError, userId: 'user', canUseReceiptGenerator: false }));
+    await act(async () => { result.current.setShowGeneratorLaunch(true); });
+    expect(mockApiCall).not.toHaveBeenCalled();
+  });
+
+  it('clears a slow preview on signing creation without waiting for it and prefetches the next number on desktop', async () => {
+    const slow = Promise.withResolvers<{ data: { receiptNo: string } }>();
+    const promise = jest.fn().mockReturnValueOnce(slow.promise)
+      .mockResolvedValueOnce({ data: { receiptNo: '0010102' } });
+    mockApiCall.mockImplementation((endpoint: string) => endpoint.includes('next-receipt-no') ? promise()
+      : Promise.resolve({ data: { signingPath: '/receipt-generator/session-desktop' } }));
+    const openSigningTargetImpl = jest.fn(() => ({ mode: 'popup' as const, popupOpened: true }));
+    const { result } = renderHook(() => useReceiptGenerator({
+      tx, loadReceipts, setError, userId: 'actor', canUseReceiptGenerator: true, openSigningTargetImpl,
+    }));
+    act(() => {
       result.current.setShowGeneratorLaunch(true);
-      await Promise.resolve();
+      result.current.setGeneratorOrderNo('DEMO-01');
+      result.current.setGeneratorUsdAmount('100');
     });
-
-    expect(mockApiCall).toHaveBeenCalledWith('receipt-generator?action=next-receipt-no');
-    expect(result.current.generatorReceiptNo).toBe('0010000');
+    expect(result.current.generatorReceiptNo).toBe('');
+    await act(async () => { await result.current.createGeneratorSession(); });
+    expect(openSigningTargetImpl).toHaveBeenCalledWith('/receipt-generator/session-desktop');
+    expect(promise).toHaveBeenCalledTimes(2);
+    await act(async () => { slow.resolve({ data: { receiptNo: '0010101' } }); });
+    await act(async () => { result.current.setShowGeneratorLaunch(true); });
+    expect(result.current.generatorReceiptNo).toBe('0010102');
+    expect(promise).toHaveBeenCalledTimes(2);
   });
 
   it('lets the server assign the receipt number when creating a signing session', async () => {

@@ -64,15 +64,25 @@ test('admin can generate a signed receipt and return to receipt list with attach
   const suffix = uniqueSuffix('receipt-gen');
   const { orderNo, invNo } = await createCustomerAndInvoice(page, suffix);
 
+  const previewNo = '0099999';
+  let suggestionRequests = 0;
+  await page.route('**/api/receipt-generator?action=next-receipt-no', route => {
+    suggestionRequests += 1;
+    return route.fulfill({ json: { success: true, data: { receiptNo: previewNo } } });
+  });
+  const prefetched = page.waitForResponse(response => response.url().endsWith('action=next-receipt-no') && response.ok());
   await page.goto('/receipts');
+  await (await prefetched).finished();
   const popupPromise = page.waitForEvent('popup');
   await page.getByRole('button', { name: /生成签名收据|Generate Signed Receipt/i }).click();
   const dialog = page.getByRole('dialog');
+  await expect(dialog.getByLabel(/收据号|Receipt No\./i)).toHaveValue(previewNo);
   await dialog.getByLabel('ORDER NO').fill(orderNo);
   await dialog.getByLabel(/收款金额 USD|USD Amount/i).fill('2500');
   await expect(dialog.getByLabel('ORDER NO')).toHaveValue(orderNo);
   await expect(dialog.getByText(invNo)).toBeVisible();
   await expect(dialog.getByText('$2,500').first()).toBeVisible();
+  expect(suggestionRequests).toBe(1);
   await dialog.getByRole('button', { name: /进入签名|Continue to signing/i }).click();
 
   const popup = await popupPromise;
@@ -104,6 +114,7 @@ test('admin can generate a signed receipt and return to receipt list with attach
 
   const receiptNo = (await receiptRow.locator('td').first().textContent())?.trim();
   expect(receiptNo && receiptNo !== '-').toBeTruthy();
+  expect(receiptNo).not.toBe(previewNo);
 });
 
 test.describe('mobile signed receipt flow', () => {
@@ -122,10 +133,14 @@ test.describe('mobile signed receipt flow', () => {
     const suffix = uniqueSuffix('receipt-gen-mobile');
     const { orderNo, invNo } = await createCustomerAndInvoice(page, suffix);
 
+    await page.route('**/api/receipt-generator?action=next-receipt-no', route => route.abort('timedout'));
     await page.goto('/receipts');
     await page.getByRole('button', { name: /生成签名收据|Generate Signed Receipt/i }).click();
 
     const dialog = page.getByRole('dialog');
+    const suggestion = dialog.getByLabel(/收据号|Receipt No\./i);
+    await expect(suggestion).toHaveValue('');
+    await expect(suggestion).toHaveAttribute('placeholder', /提交时自动分配|Assigned automatically on submit/);
     await dialog.getByLabel('ORDER NO').fill(orderNo);
     await dialog.getByLabel(/收款金额 USD|USD Amount/i).fill('2500');
     await expect(dialog.getByText(invNo)).toBeVisible();

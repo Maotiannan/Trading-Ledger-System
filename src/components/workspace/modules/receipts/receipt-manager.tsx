@@ -15,13 +15,13 @@ import { useListPageSizePreference } from '@/components/workspace/modules/shared
 import { submitSearchOnEnter } from '@/components/workspace/shared/search-key';
 import {
   apiCall,
-  getDisplayImageUrl,
   lookupOrderContextByOrderNo,
   peekPrefetchedApiResult,
   rememberPrefetchedApiResult,
   useLatestRequestGuard,
   useUiText,
 } from '@/components/workspace/shared';
+import { getReceiptImageUrls } from '@/components/workspace/api/client';
 import {
   ReceiptDirectCreateDialog,
   ReceiptDirectImageConfirmDialog,
@@ -542,7 +542,7 @@ export function ReceiptManager() {
         onViewImage={(receipt) => {
           if (!receipt.imageUrl) return;
           setViewingImage({
-            url: getDisplayImageUrl(receipt.imageUrl),
+            ...getReceiptImageUrls(receipt.id, receipt.imageUrl),
             alt: tx('收据图片', 'Receipt image'),
             orderNo: receipt.order?.orderNo || receipt.orderNo || '-',
             invNo: receipt.order?.invoice?.invNo || receipt.invNo || '-',

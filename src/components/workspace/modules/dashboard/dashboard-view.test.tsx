@@ -31,26 +31,6 @@ jest.mock('@/lib/store', () => ({
   useStore: Object.assign(jest.fn(), { getState: jest.fn() }),
 }));
 
-jest.mock('@/components/workspace/modules/receipts/components/receipt-image-preview-dialog', () => ({
-  ReceiptImagePreviewDialog: ({ image }: {
-    image: null | {
-      url: string;
-      orderNo: string;
-      invNo: string;
-      creator: string;
-    };
-  }) => (
-    image ? (
-      <div role="dialog">
-        <div>Bound ORDER NO: {image.orderNo}</div>
-        <div>Bound invoice: {image.invNo}</div>
-        <div>Creator: {image.creator}</div>
-        <img src={image.url} alt="Receipt image" />
-      </div>
-    ) : null
-  ),
-}));
-
 jest.mock('./components/customer-analytics-card', () => ({
   CustomerAnalyticsCard: () => <div data-testid="customer-analytics-card">Customer Analytics</div>,
 }));
@@ -414,6 +394,9 @@ describe('Dashboard customer outstanding status dialog', () => {
     expect(within(dialog).getAllByText('MAB-1-10')).toHaveLength(2);
     expect(within(dialog).getAllByText('MARY-01').length).toBeGreaterThanOrEqual(2);
     expect(mockApiCall).toHaveBeenCalledWith('dashboard/customer-history-search?action=history&customerId=customer-mab&orderPage=1&orderPageSize=10&receiptPage=1&receiptPageSize=10');
+    fireEvent.click(within(dialog).getByRole('button', { name: '0010001' }));
+    expect(screen.getByAltText('Receipt image')).toHaveAttribute('src', '/api/receipt?action=preview-image&receiptId=receipt-1');
+    expect(screen.getByRole('link', { name: 'View original' })).toHaveAttribute('href', '/api/upload-image?path=%2Fupload%2Fimages%2Freceipts%2Focr%2Fmary.jpg');
   });
 
   it('supports Enter search and shows an empty customer result without pagination', async () => {

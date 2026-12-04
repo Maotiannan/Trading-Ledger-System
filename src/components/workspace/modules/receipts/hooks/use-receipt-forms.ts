@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { fetchServerDate, lookupOrderContextByOrderNo, type CustomerCandidate } from '@/components/workspace/shared';
 import type { ReceiptEntryDestination } from '@/lib/payment-type-classifier';
+import type { ReceiptImagePreviewInfo } from '../components/receipt-image-preview-dialog';
 import {
   EMPTY_RECEIPT_DIRECT_FORM,
   type DirectImageUploadStatus,
@@ -77,13 +78,7 @@ export function useReceiptForms(loadCustomerCandidates: LoadReceiptCustomerCandi
   const [directDestination, setDirectDestination] = useState<DestinationResult | null>(null);
   const [ocrDestination, setOcrDestination] = useState<DestinationResult | null>(null);
   const ocrOrderNo = typeof ocrResult?.orderNo === 'string' ? ocrResult.orderNo : '';
-  const [viewingImage, setViewingImage] = useState<{
-    url: string;
-    alt: string;
-    orderNo: string;
-    invNo: string;
-    creator: string;
-  } | null>(null);
+  const [viewingImage, setViewingImage] = useState<ReceiptImagePreviewInfo | null>(null);
 
   useEffect(() => {
     if (!showDirectCreate) return;

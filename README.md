@@ -25,3 +25,5 @@
 2. 在 **Invoice Management** 核对应收；在 **Receipt Management** 上传、直接创建或生成签名收据。
 3. 在 **Payment Detail Management** 归集收据，在 **SWIFT Management** 关联水单并跟进签收。自动关联仅使用当前账号可见的精确单号或登记别名。对不上时先查收据对应的客户、ORDER NO 和 INV NO，不要为了让余额一致再开一张收据。
 4. 在 **Dashboard** 查看欠款或查询客户订单与付款历史。各页按账号权限展示；客户联系方式维护权限不等于发送通知权限。
+
+收据列表、客户历史及订单付款记录可按需打开[轻量图片预览](docs/performance.md#收据图片预览)，仍可单独查看原图。

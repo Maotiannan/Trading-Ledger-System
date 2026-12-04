@@ -9,7 +9,7 @@ import {
   ReceiptImagePreviewDialog,
   type ReceiptImagePreviewInfo,
 } from '@/components/workspace/modules/receipts/components/receipt-image-preview-dialog';
-import { getDisplayImageUrl } from '@/components/workspace/api/client';
+import { getReceiptImageUrls } from '@/components/workspace/api/client';
 import { formatAppDateTime } from '@/lib/app-time';
 import { formatReceiptHistoryAmount, receiptHistoryStatusLabel } from '@/lib/receipt-history-labels';
 import { HistoryPaymentSource } from '@/components/workspace/modules/shared/history-payment-source';
@@ -57,7 +57,7 @@ export function OrderHistoryDialog({
     }
     if (!row.imageUrl) return;
     setReceiptImage({
-      url: getDisplayImageUrl(String(row.imageUrl)),
+      ...getReceiptImageUrls(typeof row.id === 'string' ? row.id : undefined, String(row.imageUrl)),
       alt: tx('收据图片', 'Receipt image'),
       orderNo: String(row.orderNo || title || '-'),
       invNo: String(row.invNo || '-'),

@@ -18,7 +18,7 @@ import { toApiErrorResponse } from '@/lib/api-error-response';
 import { createApiSuccessResponse } from '@/lib/api-success-response';
 import { buildReceiptBalanceAfterMap } from '@/lib/receipt-balance';
 import { normalizeReceiptOcrResult } from '@/lib/receipt-normalization';
-import { stageUploadedAsset } from '@/lib/uploaded-asset-service';
+import { resolveUploadedAssetAbsolutePath, stageUploadedAsset } from '@/lib/uploaded-asset-service';
 import {
   createReceiptRecord,
   markReceiptReceived,
@@ -33,7 +33,8 @@ import {
 } from '@/lib/receipt-edit-request-service';
 import { reverseTransferReceipt } from '@/lib/balance-transfer-reversal-service';
 import { effectiveReceiptAmount } from '@/lib/order-balance';
-import { canReadReceiptHistoryImage, canReadTransferSource, voidedTransferReceiptWhere } from '@/lib/receipt-history-payment';
+import { canReadReceiptHistoryImage, canReadTransferSource, receiptHistoryTransferSelect, voidedTransferReceiptWhere } from '@/lib/receipt-history-payment';
+import { receiptImagePreviewResponse } from '@/lib/receipt-image-preview';
 import { receiptBalanceSelect } from '@/lib/prepayments/balance-select';
 import { detailReceiptTransferSelect, isBlockedForDetail } from '@/lib/signed-balance-transfer-guards';
 
@@ -81,7 +82,31 @@ function parseReceiptEditablePatch(data: Record<string, unknown>): ReceiptEditab
   return result.data;
 }
 
-export const GET = withAuth(async (request: NextRequest, currentUser) => {
+const previewImage = withAuth(async (request, currentUser) => {
+  const id = request.nextUrl.searchParams.get('receiptId')?.trim();
+  try {
+    if (!id || id.length > 191) throw createApiError({ code: 'BAD_REQUEST', status: 400, message: '缺少有效的收据 ID' });
+    const { ownerVisibleIds } = await getHierarchyScope(currentUser);
+    const owners = [...ownerVisibleIds];
+    const receipt = await db.receipt.findFirst({
+      where: { id, ...buildReceiptVisibilityWhere(owners) },
+      select: { imageUrl: true, generatedByBalanceTransfer: receiptHistoryTransferSelect.generatedByBalanceTransfer },
+    });
+    if (!receipt?.imageUrl?.startsWith('/upload/images/')) {
+      throw createApiError({ code: 'RESOURCE_NOT_FOUND', status: 404, message: '收据图片不存在' });
+    }
+    const transfer = receipt.generatedByBalanceTransfer;
+    if (!canReadReceiptHistoryImage(transfer, owners)) {
+      throw createApiError({ code: 'FILE_ACCESS_DENIED', status: 403, message: '无权访问该图片' });
+    }
+    return await receiptImagePreviewResponse(request, resolveUploadedAssetAbsolutePath(receipt.imageUrl),
+      Boolean(transfer && transfer.state !== 'LEGACY'));
+  } catch (error) {
+    return toApiErrorResponse(error, { code: 'FILE_READ_FAILED', status: 500, message: '图片读取失败' }, request);
+  }
+});
+
+const listReceipts = withAuth(async (request: NextRequest, currentUser) => {
   try {
     const { searchParams } = new URL(request.url);
     const requestedStatuses = searchParams.getAll('status').map((value) => value.trim()).filter(Boolean);
@@ -241,6 +266,18 @@ export const GET = withAuth(async (request: NextRequest, currentUser) => {
     }, request);
   }
 });
+
+export async function GET(request: NextRequest) {
+  if (new URL(request.url).searchParams.get('action') !== 'preview-image') return listReceipts(request);
+  const response = await previewImage(request);
+  if (response.status >= 400) {
+    response.headers.set('Cache-Control', 'private, no-store');
+    response.headers.set('Vary', 'Cookie');
+  }
+  return response;
+}
+
+export const HEAD = GET;
 
 export const POST = withAuth(async (request: NextRequest, currentUser) => {
   try {

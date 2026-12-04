@@ -49,7 +49,6 @@ import {
   fetchCustomerCandidatesByMark,
   fetchServerDate,
   getApiResponseErrorMessage,
-  getDisplayImageUrl,
   getErrorMessage,
   initCustomerImportRowViews,
   initInvoiceImportRowViews,
@@ -70,6 +69,7 @@ import {
   type InvoiceImportRowResult,
   type InvoiceImportRowView,
 } from '@/components/workspace/shared';
+import { getReceiptImageUrls } from '@/components/workspace/api/client';
 import {
   Loader2, LogIn, LogOut, Users, FileText, Receipt, FileSpreadsheet,
   Building2, Trash2, Plus, Upload, Check, AlertTriangle, Eye,
@@ -497,7 +497,7 @@ export function Dashboard() {
   const openCustomerHistoryReceiptImage = (receipt: CustomerOrderHistoryReceipt) => {
     if (!receipt.imageUrl) return;
     setViewingReceiptImage({
-      url: getDisplayImageUrl(receipt.imageUrl),
+      ...getReceiptImageUrls(receipt.id, receipt.imageUrl),
       alt: tx('收据图片', 'Receipt image'),
       orderNo: receipt.orderNo || '-',
       invNo: receipt.boundInvNo || receipt.invNo || '-',

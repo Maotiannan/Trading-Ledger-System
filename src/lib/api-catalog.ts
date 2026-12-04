@@ -175,6 +175,7 @@ export const apiCatalog: ApiModule[] = [
     description: 'Receipt OCR and lifecycle',
     actions: [
       { action: 'list', method: 'GET', description: 'List receipts; supports exact amount filtering with amount=<usd>' },
+      { action: 'preview-image', method: 'GET', description: 'Open an authorized receipt image preview by receipt ID (also supports HEAD)', bodyExample: { query: 'action=preview-image&receiptId=receipt-id' } },
       { action: 'recognize', method: 'POST', description: 'OCR recognize receipt', bodyExample: { action: 'recognize', imageBase64: 'data:image/jpeg;base64,...' } },
       { action: 'confirm', method: 'POST', description: 'Confirm recognized receipt', bodyExample: { action: 'confirm', receipt: {} } },
       { action: 'direct-create', method: 'POST', description: 'Create receipt directly without OCR', bodyExample: { action: 'direct-create', usd: 100, orderNo: 'ORDER-001', customerMark: 'MAB-1' } },

@@ -73,6 +73,8 @@ const codeMessages: Record<ApiErrorCode, Record<SupportedLocale, string>> = {
 };
 
 const exactMessageMap: Record<string, Record<SupportedLocale, string>> = {
+  '缺少有效的收据 ID': { zh: '缺少有效的收据 ID', en: 'A valid receipt ID is required.' },
+  '收据图片不存在': { zh: '收据图片不存在', en: 'Receipt image not found.' },
   '关联记录不在当前管理范围，请刷新后重试': { zh: '关联记录不在当前管理范围，请刷新后重试', en: 'The linked record is outside your scope. Refresh and try again.' },
   '无法为该单号创建待匹配订单，请核对单号或联系管理员': { zh: '无法为该单号创建待匹配订单，请核对单号或联系管理员', en: 'A pending order could not be created for this number. Check the number or contact an administrator.' },
   '账单号不可用，请核对账单号': { zh: '账单号不可用，请核对账单号', en: 'This invoice number is unavailable. Check the invoice number.' },

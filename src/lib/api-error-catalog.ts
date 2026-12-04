@@ -73,6 +73,11 @@ const codeMessages: Record<ApiErrorCode, Record<SupportedLocale, string>> = {
 };
 
 const exactMessageMap: Record<string, Record<SupportedLocale, string>> = {
+  '关联记录不在当前管理范围，请刷新后重试': { zh: '关联记录不在当前管理范围，请刷新后重试', en: 'The linked record is outside your scope. Refresh and try again.' },
+  '无法为该单号创建待匹配订单，请核对单号或联系管理员': { zh: '无法为该单号创建待匹配订单，请核对单号或联系管理员', en: 'A pending order could not be created for this number. Check the number or contact an administrator.' },
+  '账单号不可用，请核对账单号': { zh: '账单号不可用，请核对账单号', en: 'This invoice number is unavailable. Check the invoice number.' },
+  '关联记录已变化，请刷新后重试': { zh: '关联记录已变化，请刷新后重试', en: 'The linked records changed. Refresh and try again.' },
+
   '联系信息无效：请填写姓名、地址、有效电话和邮箱，WhatsApp 链接必须为 https://wa.me/号码，且与联系电话一致': {
     zh: '联系信息无效：请填写姓名、地址、有效电话和邮箱，WhatsApp 链接必须为 https://wa.me/号码，且与联系电话一致',
     en: 'Invalid contact information. Enter a name, address, valid phone and email. Use an HTTPS wa.me link matching the displayed contact phone number.',

@@ -75,7 +75,7 @@ describe('detail-export-image', () => {
         { mark: 'MSP', orderNo: 'MSP-06', amount: 120, receipt: { id: 'receipt-std-current', orderNo: 'MSP-06', orderId: 'order-std', createdAt: '2026-05-01T00:00:00.000Z' } },
         { mark: 'IBS', orderNo: 'IBS-01', amount: 120, receipt: { id: 'receipt-final-current', orderNo: 'IBS-01', orderId: 'order-final', createdAt: '2026-05-01T00:00:00.000Z' } },
       ],
-    });
+    }, ['detail-owner']);
 
     expect(model.rows.map((row) => ({ orderNo: row.orderNo, type: row.type }))).toEqual([
       { orderNo: 'THP-04', type: 'Initial' },
@@ -102,7 +102,7 @@ describe('detail-export-image', () => {
       items: [
         { mark: 'IBS', orderNo: 'IBS-01', amount: 120, receipt: { id: 'receipt-final-current', orderNo: 'IBS-01', orderId: 'order-final', createdAt: '2026-05-01T00:00:00.000Z' } },
       ],
-    });
+    }, ['detail-owner']);
 
     expect(model.rows[0].type).toBe('Final');
   });
@@ -124,7 +124,7 @@ describe('detail-export-image', () => {
       items: [
         { mark: 'IBS', orderNo: 'IBS-01', amount: 120, receipt: { id: 'receipt-first-final', orderNo: 'IBS-01', orderId: 'order-first-final', createdAt: '2026-05-01T00:00:00.000Z' } },
       ],
-    });
+    }, ['detail-owner']);
 
     expect(model.rows[0].type).toBe('Full payment');
   });
@@ -147,7 +147,7 @@ describe('detail-export-image', () => {
       items: [
         { mark: 'IBS', orderNo: 'IBS-01', amount: 120, receipt: { id: 'receipt-final-current', orderNo: 'IBS-01', orderId: 'order-final', createdAt: '2026-05-01T00:00:00.000Z' } },
       ],
-    });
+    }, ['detail-owner']);
 
     expect(model.rows[0].type).toBe('Final');
   });
@@ -169,7 +169,7 @@ describe('detail-export-image', () => {
       items: [
         { mark: 'SOW', orderNo: 'SOW-02', amount: 1500, receipt: { id: 'receipt-pool', orderNo: 'SOW-02', orderId: 'order-pool', isDeposit: true, createdAt: '2026-05-01T00:00:00.000Z' } },
       ],
-    });
+    }, ['detail-owner']);
 
     expect(model.rows[0].type).toBe('Deposit');
   });

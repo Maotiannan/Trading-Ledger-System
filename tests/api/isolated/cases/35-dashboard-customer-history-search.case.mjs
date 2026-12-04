@@ -1,3 +1,7 @@
+import { createRequire } from 'node:module';
+
+const { PrismaClient } = createRequire(import.meta.url)('@prisma/client');
+
 export const name = 'dashboard-customer-history-search';
 
 export default async function run(t) {
@@ -83,10 +87,7 @@ export default async function run(t) {
   });
   t.step('finance order created for visible customer');
 
-  await t.logout();
-  await t.login(userAEmail, 'UserA@2026!');
-
-  await t.request('POST', '/api/receipt', {
+  const createdReceipt = await t.request('POST', '/api/receipt', {
     json: {
       action: 'direct-create',
       receiptNo: `RCPT-${suffix}`.toUpperCase(),
@@ -97,7 +98,24 @@ export default async function run(t) {
     },
     expectedStatus: 200,
   });
-  t.step('user-created receipt gives user visibility to the linked customer');
+  // Seed an already assigned receipt without giving the child write access to
+  // its parent's orders just to set up a Dashboard visibility test.
+  const url = new URL(process.env.DATABASE_URL || '');
+  if (url.hostname !== '127.0.0.1' || url.port !== '3307' || url.pathname !== '/trading_ledger_test') {
+    throw new Error('Isolated database required');
+  }
+  const db = new PrismaClient();
+  try {
+    await db.receipt.update({
+      where: { id: createdReceipt.data.data.id },
+      data: { managedById: userA.data.data.id },
+    });
+  } finally {
+    await db.$disconnect();
+  }
+  await t.logout();
+  await t.login(userAEmail, 'UserA@2026!');
+  t.step('already assigned receipt makes the linked customer visible to the user');
 
   const userSearch = await t.request(
     'GET',

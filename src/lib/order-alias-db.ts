@@ -254,7 +254,7 @@ export async function consolidateGroupedOrders(params?: {
 
     await runFinancialTransaction(async (tx) => {
       await lockOrderBalances(tx, rows.map((row) => row.id));
-      const currentRows = await tx.order.findMany({ where: { id: { in: rows.map((row) => row.id) } }, select: { id: true, updatedAt: true } });
+      const currentRows = await tx.order.findMany({ where: { AND: [baseWhere, { id: { in: rows.map((row) => row.id) } }] }, select: { id: true, updatedAt: true } });
       if (currentRows.length !== rows.length || currentRows.some((current) =>
         current.updatedAt.getTime() !== rows.find((row) => row.id === current.id)?.updatedAt.getTime())) {
         throw createApiError({ code: 'CONFLICT', status: 409, message: '订单已变化，请重新匹配' });

@@ -5,7 +5,9 @@ import { recordAuditEvent, recordAuditEventInTransaction } from '@/lib/audit';
 import { auditActions, auditTargetTypes } from '@/lib/audit-catalog';
 import { updateOrderBalance } from '@/lib/matching';
 import { updateOrderBalance as updateOrderBalanceCache } from '@/lib/order-balance-service';
-import { lockOrderBalances, lockOrderSnapshots } from '@/lib/order-balance-lock';
+import { lockMatchingCustomer, lockMatchingOrder, orderMatchingWhere, receiptMatchingWhere } from '@/lib/ledger-matching-scope';
+import { managedOwnershipWhere } from '@/lib/resource-visibility';
+import { lockOrderBalances, lockOrderSnapshots, lockReceiptBalances } from '@/lib/order-balance-lock';
 import { editSourceInvoiceOrder } from '@/lib/integrations/mucont-invoice-service';
 import { assertUnlinkedInvoice, assertUnlinkedOrders } from '@/lib/integrations/mucont-invoice-guard';
 import { serializeOrderTokens } from '@/lib/tokenizer';
@@ -416,7 +418,7 @@ export async function processInvoiceImportRows(
       operationSource: 'BULK_IMPORT',
       shipDate: group.shipDate,
       releaseDate: group.releaseDate,
-      ownerIds,
+      currentUser: currentUser as CurrentUser,
     });
     if (!saved.ok) {
       for (const row of group.sourceRows) {
@@ -478,8 +480,6 @@ export async function createInvoiceRecord(currentUser: CurrentUser, input: {
   shipDate?: Date | null;
   releaseDate?: Date | null;
 }) {
-  const scope = await getHierarchyScope(currentUser);
-  const ownerIds = Array.from(scope.ownerVisibleIds);
   const saved = await saveInvoiceWithOrders({
     invNo: String(input.invNo || ''),
     orders: Array.isArray(input.orders) ? input.orders : [],
@@ -487,7 +487,7 @@ export async function createInvoiceRecord(currentUser: CurrentUser, input: {
     operationSource: 'INVOICE_WRITE',
     shipDate: input.shipDate,
     releaseDate: input.releaseDate,
-    ownerIds,
+    currentUser,
   });
   if (!saved.ok) {
     throw createApiError({
@@ -511,9 +511,13 @@ export async function createInvoiceRecord(currentUser: CurrentUser, input: {
   return { data: saved.data, message: saved.message };
 }
 
+function rematchOrderWhere(ownerIds: string[]) {
+  return { ...orderMatchingWhere(ownerIds), receipts: { every: receiptMatchingWhere(ownerIds) } };
+}
+
 async function rematchAllOrders(ownerIds: string[], actorId: string) {
-  const orderVisibilityWhere = { AND: [buildOrderVisibilityWhere(ownerIds), { mucontGroup: null }] };
-  const receiptVisibilityWhere = buildReceiptVisibilityWhere(ownerIds);
+  const receiptVisibilityWhere = receiptMatchingWhere(ownerIds);
+  const orderVisibilityWhere = { ...rematchOrderWhere(ownerIds), mucontGroup: null };
 
   const allOrders = await db.order.findMany({
     where: orderVisibilityWhere,
@@ -549,6 +553,11 @@ async function rematchAllOrders(ownerIds: string[], actorId: string) {
     if (sourceOrders.length === 0) continue;
     await runInTransaction(async (tx) => {
       await lockOrderSnapshots(tx, [targetOrder, ...sourceOrders]);
+      const lockedIds = [targetOrder.id, ...sourceOrders.map(row => row.id)];
+      if (await tx.order.count({ where: { ...orderVisibilityWhere, id: { in: lockedIds } } }) !== lockedIds.length) {
+        throw createApiError({ code: 'CONFLICT', status: 409, message: '关联记录已变化，请刷新后重试' });
+      }
+      await lockMatchingCustomer(tx, ownerIds, targetOrder.customerId);
       for (const sourceOrder of sourceOrders) {
         await tx.receipt.updateMany({
           where: { orderId: sourceOrder.id },
@@ -608,8 +617,10 @@ async function rematchAllOrders(ownerIds: string[], actorId: string) {
       .filter((row) => deriveOrderGroupKey(row.orderNo) === deriveOrderGroupKey(resolved.orderNo))
       .map((row) => row.id);
     await runInTransaction(async (tx) => {
+      await lockReceiptBalances(tx, targetReceiptIds, targetOrderIds);
+      await lockMatchingCustomer(tx, ownerIds, resolved.customerId);
       const touched = await tx.order.updateMany({
-        where: { id: { in: targetOrderIds } },
+        where: { ...orderVisibilityWhere, id: { in: targetOrderIds } },
         data: {
           customerId: resolved.customerId,
           customerMark: resolved.customerMark,
@@ -623,7 +634,7 @@ async function rematchAllOrders(ownerIds: string[], actorId: string) {
 
       if (targetReceiptIds.length > 0) {
         const syncedReceipts = await tx.receipt.updateMany({
-          where: { id: { in: targetReceiptIds } },
+          where: { ...receiptVisibilityWhere, id: { in: targetReceiptIds } },
           data: {
             customerId: resolved.customerId,
             customerMark: resolved.customerMark,
@@ -655,8 +666,10 @@ async function rematchAllOrders(ownerIds: string[], actorId: string) {
     });
     if (!resolved.customerId || resolved.needsCustomerFix) continue;
     await runInTransaction(async (tx) => {
+      await lockMatchingOrder(tx, ownerIds, row.id);
+      await lockMatchingCustomer(tx, ownerIds, resolved.customerId);
       await tx.order.update({
-        where: { id: row.id },
+        where: { ...orderVisibilityWhere, id: row.id, customerId: null, needsCustomerFix: true },
         data: {
           customerId: resolved.customerId,
           customerMark: resolved.customerMark,
@@ -684,54 +697,37 @@ async function rematchAllOrders(ownerIds: string[], actorId: string) {
   });
   for (const receipt of allReceipts) {
     if (!receipt.orderNo) continue;
-    const sameOrderId = await findOrderIdByNoOrAlias(receipt.orderNo, orderVisibilityWhere);
-    if (sameOrderId) {
-      await runInTransaction(async (tx) => {
-        await tx.receipt.update({
-          where: { id: receipt.id, orderId: null, updatedAt: receipt.updatedAt },
-          data: { orderId: sameOrderId },
-        });
-        await updateOrderBalance(sameOrderId, tx);
-        await refreshOrderLinkedNotificationsInTransaction(tx, {
-          orderIds: [sameOrderId],
-          invoiceIds: [],
-          receiptIds: [receipt.id],
-          actorId,
-        });
+    const matched = await runInTransaction(async (tx) => {
+      const sameOrderId = await findOrderIdByNoOrAlias(receipt.orderNo, orderVisibilityWhere, tx);
+      if (!sameOrderId) return false;
+      await lockReceiptBalances(tx, [receipt.id], [sameOrderId]);
+      await lockMatchingOrder(tx, ownerIds, sameOrderId);
+      const current = await tx.receipt.findFirst({
+        where: { ...receiptVisibilityWhere, id: receipt.id, orderId: null, updatedAt: receipt.updatedAt },
+        select: { customerId: true },
       });
-      receiptMatchedCount++;
-      continue;
-    }
-
-    const key = deriveOrderGroupKey(receipt.orderNo);
-    if (!key) continue;
-    const groupOrders = await db.order.findMany({
-      where: orderVisibilityWhere,
-      orderBy: { createdAt: 'asc' },
+      if (!current) return false;
+      await lockMatchingCustomer(tx, ownerIds, current.customerId);
+      await tx.receipt.update({
+        where: { id: receipt.id },
+        data: { orderId: sameOrderId },
+      });
+      await updateOrderBalance(sameOrderId, tx);
+      await refreshOrderLinkedNotificationsInTransaction(tx, {
+        orderIds: [sameOrderId],
+        invoiceIds: [],
+        receiptIds: [receipt.id],
+        actorId,
+      });
+      return true;
     });
-    const matchedByGroup = groupOrders.find((row) => deriveOrderGroupKey(row.orderNo) === key);
-    if (matchedByGroup) {
-      await runInTransaction(async (tx) => {
-        await tx.receipt.update({
-          where: { id: receipt.id, orderId: null, updatedAt: receipt.updatedAt },
-          data: { orderId: matchedByGroup.id },
-        });
-        await updateOrderBalance(matchedByGroup.id, tx);
-        await refreshOrderLinkedNotificationsInTransaction(tx, {
-          orderIds: [matchedByGroup.id],
-          invoiceIds: [],
-          receiptIds: [receipt.id],
-          actorId,
-        });
-      });
-      receiptMatchedCount++;
-    }
+    if (matched) receiptMatchedCount++;
   }
 
   const touchedInvoiceIds = Array.from(new Set(allOrders.map((row) => row.invoiceId)));
   const invoices = touchedInvoiceIds.length > 0
     ? await db.invoice.findMany({
-        where: { id: { in: touchedInvoiceIds } },
+        where: { ...managedOwnershipWhere(ownerIds), id: { in: touchedInvoiceIds } },
         select: { id: true, invNo: true, _count: { select: { orders: true } } },
       })
     : [];
@@ -743,7 +739,7 @@ async function rematchAllOrders(ownerIds: string[], actorId: string) {
           actorId,
           reason: 'SOURCE_DELETED',
         });
-        await tx.invoice.delete({ where: { id: invoice.id } });
+        await tx.invoice.delete({ where: { ...managedOwnershipWhere(ownerIds), id: invoice.id, orders: { none: {} } } });
       });
       deletedInvoiceCount++;
     }
@@ -754,7 +750,10 @@ async function rematchAllOrders(ownerIds: string[], actorId: string) {
     select: { id: true, invoiceId: true },
   });
   for (const row of orderIds) {
-    await runInTransaction((tx) => updateOrderBalance(row.id, tx));
+    await runInTransaction(async (tx) => {
+      await lockMatchingOrder(tx, ownerIds, row.id);
+      await updateOrderBalance(row.id, tx);
+    });
   }
 
   const zeroOrders = await db.order.findMany({
@@ -775,7 +774,7 @@ async function rematchAllOrders(ownerIds: string[], actorId: string) {
     if (order._count.receipts > 0) continue;
     await runInTransaction(async (tx) => {
       await lockOrderSnapshots(tx, [order]);
-      await tx.order.delete({ where: { id: order.id } });
+      await tx.order.delete({ where: { ...orderVisibilityWhere, id: order.id, receipts: { none: {} } } });
       await refreshOrderLinkedNotificationsInTransaction(tx, {
         orderIds: [],
         invoiceIds: [order.invoiceId],
@@ -806,8 +805,8 @@ async function rematchAllOrders(ownerIds: string[], actorId: string) {
 }
 
 async function listRematchConflictGroupsByScope(ownerIds: string[]): Promise<RematchConflictGroup[]> {
-  const orderVisibilityWhere = buildOrderVisibilityWhere(ownerIds);
-  const receiptVisibilityWhere = buildReceiptVisibilityWhere(ownerIds);
+  const orderVisibilityWhere = rematchOrderWhere(ownerIds);
+  const receiptVisibilityWhere = receiptMatchingWhere(ownerIds);
   const orders = await db.order.findMany({
     where: orderVisibilityWhere,
     include: {
@@ -896,7 +895,7 @@ async function applyRematchConflicts(
   ownerIds: string[],
   actorId: string,
 ) {
-  const orderVisibilityWhere = buildOrderVisibilityWhere(ownerIds);
+  const orderVisibilityWhere = rematchOrderWhere(ownerIds);
   let mergedCount = 0;
   for (const resolution of resolutions) {
     const uniqueOrderIds = Array.from(new Set(resolution.orderIds.filter(Boolean)));
@@ -960,8 +959,8 @@ export async function previewInvoiceRematch(currentUser: CurrentUser) {
   const [groups, poolPreview] = await Promise.all([
     listRematchConflictGroupsByScope(ownerIds),
     previewSystemPoolRepairs(db as never, {
-      orderWhere: buildOrderVisibilityWhere(ownerIds),
-      invoiceWhere: buildInvoiceVisibilityWhere(ownerIds),
+      orderWhere: rematchOrderWhere(ownerIds),
+      invoiceWhere: { ...managedOwnershipWhere(ownerIds), canceledAt: null },
     }),
   ]);
   return { groups, ...poolPreview };
@@ -976,8 +975,8 @@ export async function applyInvoiceRematch(
   const ownerIds = Array.from(scope.ownerVisibleIds);
   const poolApplied = await runInTransaction(async (tx) => {
     const applied = await applySystemPoolRepairs(tx, {
-      orderWhere: buildOrderVisibilityWhere(ownerIds),
-      invoiceWhere: buildInvoiceVisibilityWhere(ownerIds),
+      orderWhere: rematchOrderWhere(ownerIds),
+      invoiceWhere: { ...managedOwnershipWhere(ownerIds), canceledAt: null },
       poolResolutions,
       requireAllManual: true,
     });
@@ -1012,8 +1011,8 @@ export async function rematchInvoices(currentUser: CurrentUser) {
   const ownerIds = Array.from(scope.ownerVisibleIds);
   const poolApplied = await runInTransaction(async (tx) => {
     const applied = await applySystemPoolRepairs(tx, {
-      orderWhere: buildOrderVisibilityWhere(ownerIds),
-      invoiceWhere: buildInvoiceVisibilityWhere(ownerIds),
+      orderWhere: rematchOrderWhere(ownerIds),
+      invoiceWhere: { ...managedOwnershipWhere(ownerIds), canceledAt: null },
       poolResolutions: [],
       requireAllManual: false,
     });

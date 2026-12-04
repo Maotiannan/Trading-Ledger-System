@@ -1,7 +1,6 @@
 import { DetailStatus, Prisma, ReceiptStatus, UploadedAssetAttachmentType, UserRole } from '@prisma/client';
 import { db } from '@/lib/db';
 import { canAccessOwnedResourceAsync } from '@/lib/ownership';
-import { lockOrderBalances } from '@/lib/order-balance-lock';
 import { recordAuditEvent } from '@/lib/audit';
 import { auditActions, auditTargetTypes } from '@/lib/audit-catalog';
 import { createApiError } from '@/lib/api-error';
@@ -21,6 +20,7 @@ import { projectPaymentReceiptInTransaction } from '@/lib/email/email-notificati
 import { getSwiftFeePerCopy, lockSwiftDetail, syncSwiftTransferState } from '@/lib/swift-transfer-service';
 import { syncDetailReceiptStatuses, transferConflict } from '@/lib/signed-balance-transfer-guards';
 import { sourceReceiptCustomer } from '@/lib/integrations/mucont-invoice-customer';
+import { lockMatchingCustomer, lockMatchingOrder, systemOrderConflict } from '@/lib/ledger-matching-scope';
 import { promoteUnassociatedDepositOrder } from '@/lib/deposit-order-routing';
 
 function badRequest(message: string, detail?: unknown) {
@@ -100,7 +100,7 @@ async function createDepositOrder(tx: DbTransactionClient, params: {
       customerCity: params.customerCity,
       needsCustomerFix: params.needsCustomerFix,
     },
-  });
+  }).catch(systemOrderConflict);
   await syncOrderAliases(tx, depositOrder.id, params.orderNo);
   return depositOrder.id;
 }
@@ -147,19 +147,6 @@ export async function createReceiptRecord(params: {
   }
 
   const normalizedOrderNo = typeof orderNo === 'string' ? orderNo : null;
-  const matchedOrder = await findMatchingOrder(normalizedOrderNo);
-  const effectiveOrderNo = matchedOrder?.orderNo || normalizedOrderNo;
-  const customerResolution = await resolveCustomer({
-    customerMark,
-    customerName: customerName || null,
-    customerId: customerId || null,
-    customerOrderNo: effectiveOrderNo,
-  });
-  const effectiveInvNo = matchedOrder ? (payload.invNo || null) : null;
-  const effectivePayer = formatCustomerPayerLabel({
-    name: customerResolution.customerPayerName,
-    mark: customerResolution.customerMark,
-  }) || (payload.payer || null);
 
   const effectiveDate = payload.date
     ? new Date(payload.date)
@@ -174,6 +161,23 @@ export async function createReceiptRecord(params: {
   let receipt;
   try {
     receipt = await runInTransaction(async (tx) => {
+      const ownerIds = [...(await getHierarchyScope(currentUser, tx)).ownerVisibleIds];
+      const matchedOrder = await findMatchingOrder(normalizedOrderNo, ownerIds, tx);
+      if (matchedOrder) await lockMatchingOrder(tx, ownerIds, matchedOrder.orderId);
+      const effectiveOrderNo = matchedOrder?.orderNo || normalizedOrderNo;
+      const customerResolution = await resolveCustomer({
+        customerMark,
+        customerName: customerName || null,
+        customerId: customerId || null,
+        customerOrderNo: effectiveOrderNo,
+        ownerIds,
+      }, tx);
+      await lockMatchingCustomer(tx, ownerIds, customerResolution.customerId);
+      const effectiveInvNo = matchedOrder ? (payload.invNo || null) : null;
+      const effectivePayer = formatCustomerPayerLabel({
+        name: customerResolution.customerPayerName,
+        mark: customerResolution.customerMark,
+      }) || (payload.payer || null);
       let orderId: string | null = matchedOrder?.orderId || null;
       if (payload.isDeposit && effectiveOrderNo && !matchedOrder) {
         orderId = await createDepositOrder(tx, {
@@ -192,7 +196,6 @@ export async function createReceiptRecord(params: {
       if (!orderId && effectiveOrderNo) {
         orderId = await createOrder(effectiveOrderNo, currentUser.id, tx);
       }
-      await lockOrderBalances(tx, [orderId]);
       const promoted = payload.isDeposit && matchedOrder && orderId
         ? await promoteUnassociatedDepositOrder(tx, orderId, currentUser.id)
         : false;

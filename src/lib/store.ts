@@ -1,5 +1,10 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { setWorkspaceApiAccount } from '@/components/workspace/api/client';
+import { clearClientUserPreferences } from '@/components/workspace/modules/shared/user-preferences-cache';
+import { clearDashboardSummaryCache } from '@/components/workspace/modules/dashboard/dashboard-summary-cache';
+import { clearCustomerHistoryCache } from '@/components/workspace/modules/dashboard/customer-history-cache';
+import { clearReceiptNoSuggestionCache } from '@/components/workspace/modules/receipts/receipt-no-suggestion-cache';
 import type { DepositPool } from '@/lib/prepayments/pool-types';
 
 export type UserRole = 'ADMIN' | 'SALES' | 'USER';
@@ -208,7 +213,21 @@ export const useStore = create<AppState>()(
     (set) => ({
       // 用户状态
       user: null,
-      setUser: (user) => set({ user }),
+      setUser: (user) => {
+        if (!setWorkspaceApiAccount(user?.id ?? null) && user) {
+          set({ user });
+          return;
+        }
+        clearClientUserPreferences();
+        clearDashboardSummaryCache();
+        clearCustomerHistoryCache();
+        clearReceiptNoSuggestionCache();
+        set({
+          user, invoices: [], receipts: [], details: [], swifts: [],
+          deletionRequests: [], users: [], navigationPendingView: null,
+          loading: false, toastMessage: null,
+        });
+      },
       
       // 当前视图
       currentView: 'dashboard',

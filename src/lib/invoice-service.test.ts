@@ -1,3 +1,9 @@
+jest.mock('@/lib/ledger-matching-scope', () => ({
+  ...jest.requireActual('@/lib/ledger-matching-scope'),
+  lockMatchingOrder: jest.fn(),
+  lockMatchingCustomer: jest.fn(),
+}));
+
 jest.mock('@/lib/mutation-intent', () => ({ executeMutationIntent: (_tx: unknown, _input: unknown, execute: () => Promise<unknown>) => execute() }));
 // Resource-lock concurrency is verified against real MySQL in tests/reliability.
 jest.mock('@/lib/order-balance-lock', () => ({
@@ -263,7 +269,7 @@ describe('invoice-service', () => {
     expect(mockSaveInvoiceWithOrders).toHaveBeenCalledWith(expect.objectContaining({
       invNo: 'INV-001',
       createdBy: 'sales-1',
-      ownerIds: ['sales-1'],
+      currentUser: expect.objectContaining({ id: 'sales-1' }),
       operationSource: 'INVOICE_WRITE',
     }));
     expect(mockRecordAuditEvent).toHaveBeenCalledWith(expect.objectContaining({
@@ -725,7 +731,7 @@ describe('invoice-service', () => {
       ownerIds: ['sales-1'],
     });
     expect(mockDb.order.update).toHaveBeenCalledWith({
-      where: { id: 'order-1' },
+      where: expect.objectContaining({ id: 'order-1', needsCustomerFix: true, AND: expect.any(Array) }),
       data: {
         customerId: 'cust-1',
         customerMark: 'ASD-DSA',

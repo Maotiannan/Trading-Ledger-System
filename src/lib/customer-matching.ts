@@ -1,6 +1,7 @@
 import { db } from '@/lib/db';
+import type { DbTransactionClient } from '@/lib/transaction';
 import { getCustomerPayerBase } from '@/lib/customer-display';
-import { findCustomerOrderNameMatches } from '@/lib/customer-order-name-service';
+import { findCustomerOrderNameMatchesWithExecutor } from '@/lib/customer-order-name-service';
 import { buildCompositeOrderLookupCandidates, normalizeOrderIdentifier } from '@/lib/order-name-kernel';
 
 export type CustomerResolveInput = {
@@ -9,7 +10,7 @@ export type CustomerResolveInput = {
   customerName?: string | null;
   customerId?: string | null;
   customerOrderNo?: string | null;
-  ownerIds?: string[] | null;
+  ownerIds: string[];
 };
 
 export type CustomerResolveResult = {
@@ -38,18 +39,16 @@ export function extractOrderNameFromOrderNo(value: string | null | undefined): s
   return first ? first.replace(/\s+/g, ' ') : null;
 }
 
-export async function resolveCustomer(input: CustomerResolveInput): Promise<CustomerResolveResult> {
+export async function resolveCustomer(input: CustomerResolveInput, client: DbTransactionClient | typeof db = db): Promise<CustomerResolveResult> {
   const customerMark = normalize(input.customerMark);
   const explicitOrderNameInput = normalize(input.customerOrderName ?? input.customerName);
   const derivedOrderNameInput = extractOrderNameFromOrderNo(input.customerOrderNo);
   const customerOrderNameInput = explicitOrderNameInput || normalize(derivedOrderNameInput);
   const customerIdInput = normalize(input.customerId);
-  const baseWhere = Array.isArray(input.ownerIds) && input.ownerIds.length > 0
-    ? { ownerId: { in: input.ownerIds } }
-    : {};
+  const baseWhere = { ownerId: { in: input.ownerIds } };
 
   const markCandidates = customerMark
-    ? await db.customer.findMany({
+    ? await client.customer.findMany({
         where: {
           ...baseWhere,
           normalizedMark: {
@@ -111,8 +110,9 @@ export async function resolveCustomer(input: CustomerResolveInput): Promise<Cust
   }
 
   if (customerOrderNameInput) {
-    const nameCandidates = await findCustomerOrderNameMatches(
-      Array.isArray(input.ownerIds) && input.ownerIds.length > 0 ? input.ownerIds : null,
+    const nameCandidates = await findCustomerOrderNameMatchesWithExecutor(
+      client,
+      input.ownerIds,
       customerOrderNameInput,
     );
 

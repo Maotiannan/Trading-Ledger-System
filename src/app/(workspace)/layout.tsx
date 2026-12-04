@@ -58,7 +58,7 @@ export default function WorkspaceLayout({ children }: { children: React.ReactNod
   }
 
   return (
-    <div className="flex h-dvh min-h-dvh overflow-hidden bg-gray-50 dark:bg-gray-900">
+    <div key={user.id} className="flex h-dvh min-h-dvh overflow-hidden bg-gray-50 dark:bg-gray-900">
       <Sidebar />
       <div className="relative flex min-h-0 flex-1 min-w-0 flex-col">
         {navigationPendingView && (

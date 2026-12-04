@@ -1,3 +1,15 @@
+jest.mock('@/lib/ledger-matching-scope', () => ({
+  ...jest.requireActual('@/lib/ledger-matching-scope'),
+  lockMatchingOrder: jest.fn(),
+  lockMatchingCustomer: jest.fn(),
+}));
+
+jest.mock('@/lib/user-hierarchy', () => ({
+  getHierarchyScope: jest.fn(async (user) => ({
+    ownerVisibleIds: new Set(user.id === 'admin-1' ? ['sales-1', 'admin-1'] : [user.id]),
+  })),
+}));
+
 // Resource-lock concurrency is verified against real MySQL in tests/reliability.
 jest.mock('@/lib/order-balance-lock', () => ({
   lockOrderBalances: jest.fn(), lockReceiptBalances: jest.fn(),
@@ -410,9 +422,9 @@ describe('detail-service', () => {
       },
     });
 
-    expect(mockFindMatchingReceipt).toHaveBeenCalledWith('IB-2', 120, expect.objectContaining({
+    expect(mockFindMatchingReceipt).toHaveBeenCalledWith('IB-2', 120, ['sales-1'], expect.objectContaining({
       requireAmountTolerance: false,
-    }));
+    }), mockDb);
     expect(mockDb.detail.update).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({
         items: {

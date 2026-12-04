@@ -1,9 +1,22 @@
+jest.mock('@/lib/ledger-matching-scope', () => ({
+  ...jest.requireActual('@/lib/ledger-matching-scope'),
+  lockMatchingOrder: jest.fn(),
+  lockMatchingCustomer: jest.fn(),
+}));
+
+jest.mock('@/lib/user-hierarchy', () => ({
+  getHierarchyScope: jest.fn(async (user) => ({
+    ownerVisibleIds: new Set(user.id === 'admin-1' ? ['sales-1', 'admin-1'] : [user.id]),
+  })),
+}));
+
 // Resource-lock concurrency is verified against real MySQL in tests/reliability.
 jest.mock('@/lib/order-balance-lock', () => ({
   lockOrderBalances: jest.fn(), lockReceiptBalances: jest.fn(),
   guardFinancialWrites: (tx: unknown) => tx,
 }));
 
+import { getHierarchyScope } from '@/lib/user-hierarchy';
 import { db } from '@/lib/db';
 import { resolveCustomer } from '@/lib/customer-matching';
 import { migrateSystemPoolOrderForInvoiceRow } from '@/lib/invoice-system-pool-reconciliation';
@@ -30,17 +43,20 @@ jest.mock('@/lib/db', () => ({
       update: jest.fn(),
     },
     order: {
+      findFirst: jest.fn(),
       create: jest.fn(),
       findUnique: jest.fn(),
       update: jest.fn(),
       delete: jest.fn(),
     },
     receipt: {
+      findFirst: jest.fn(),
       findMany: jest.fn(),
       findUnique: jest.fn(),
       update: jest.fn(),
       updateMany: jest.fn(),
     },
+    $queryRaw: jest.fn(),
     $transaction: jest.fn(),
   },
 }));
@@ -76,12 +92,14 @@ const mockDb = db as unknown as {
     update: jest.Mock;
   };
   order: {
+    findFirst: jest.Mock;
     create: jest.Mock;
     findUnique: jest.Mock;
     update: jest.Mock;
     delete: jest.Mock;
   };
   receipt: {
+    findFirst: jest.Mock;
     findMany: jest.Mock;
     findUnique: jest.Mock;
     update: jest.Mock;
@@ -102,6 +120,14 @@ const mockRefreshOrderLinkedNotifications = refreshOrderLinkedNotificationsInTra
 describe('invoice-write', () => {
   beforeEach(() => {
     jest.resetAllMocks();
+    jest.mocked(getHierarchyScope).mockImplementation(async (user) => ({
+      ownerVisibleIds: new Set(user.id === 'admin-1' ? ['sales-1', 'admin-1'] : [user.id]),
+    }) as Awaited<ReturnType<typeof getHierarchyScope>>);
+    mockDb.order.findFirst.mockImplementation(async ({ where }) => {
+      const row = await mockDb.order.findUnique({ where: { id: where.id } });
+      return row ? { ...row, aliases: [] } : null;
+    });
+    mockDb.receipt.findFirst.mockImplementation(args => mockDb.receipt.findUnique(args));
     mockDb.$transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) => callback(mockDb));
     mockConsolidateGroupedOrders.mockResolvedValue({
       mergedGroups: 0,
@@ -120,6 +146,7 @@ describe('invoice-write', () => {
     const result = await saveInvoiceWithOrders({
       invNo: 'INV-001',
       createdBy: 'sales-1',
+      currentUser: { id: 'sales-1' } as never,
       operationSource: 'INVOICE_WRITE',
       orders: [
         { orderNo: '', amount: 0, customerMark: '' },
@@ -159,6 +186,7 @@ describe('invoice-write', () => {
     const result = await saveInvoiceWithOrders({
       invNo: 'INV-001',
       createdBy: 'sales-1',
+      currentUser: { id: 'sales-1' } as never,
       operationSource: 'INVOICE_WRITE',
       orders: [
         { orderNo: 'QZ-01', amount: 100, customerMark: 'IB' },
@@ -174,8 +202,8 @@ describe('invoice-write', () => {
       customerName: null,
       customerId: null,
       customerOrderNo: 'QZ-01',
-      ownerIds: undefined,
-    });
+      ownerIds: ['sales-1'],
+    }, mockDb);
     expect(mockDb.$transaction).toHaveBeenCalledTimes(2);
     expect(mockDb.order.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({
@@ -195,7 +223,7 @@ describe('invoice-write', () => {
       invoiceIds: ['inv-1'],
       actorId: 'sales-1',
     });
-    expect(mockConsolidateGroupedOrders).toHaveBeenCalledWith({ invoiceIds: ['inv-1'] });
+    expect(mockConsolidateGroupedOrders).toHaveBeenCalledWith(expect.objectContaining({ invoiceIds: ['inv-1'], orderWhere: expect.any(Object) }));
     expect(mockUpdateOrderBalance).toHaveBeenCalledWith('order-1', mockDb);
   });
 
@@ -208,7 +236,7 @@ describe('invoice-write', () => {
       customerCity: null,
       needsCustomerFix: true,
     });
-    mockDb.invoice.findFirst.mockResolvedValueOnce({ id: 'inv-1', invNo: 'INV-001' });
+    mockDb.invoice.findFirst.mockResolvedValueOnce({ id: 'inv-1', invNo: 'INV-001', createdBy: 'sales-1' });
     mockDb.invoice.update.mockResolvedValueOnce(undefined);
     mockFindOrderIdByNoOrAliasWithExecutor.mockResolvedValueOnce('order-1');
     mockDb.order.findUnique.mockResolvedValue({ id: 'order-1', orderNo: 'QZ-01' });
@@ -222,6 +250,7 @@ describe('invoice-write', () => {
     const result = await saveInvoiceWithOrders({
       invNo: 'INV-001',
       createdBy: 'sales-1',
+      currentUser: { id: 'sales-1' } as never,
       operationSource: 'INVOICE_WRITE',
       shipDate: new Date('2026-03-11T00:00:00.000Z'),
       orders: [
@@ -234,7 +263,7 @@ describe('invoice-write', () => {
       message: '账单已保存，请修复客户信息',
     }));
     expect(mockDb.invoice.update).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 'inv-1' },
+      where: expect.objectContaining({ id: 'inv-1', OR: expect.any(Array) }),
       data: expect.objectContaining({
         shipDate: new Date('2026-03-11T00:00:00.000Z'),
       }),
@@ -277,8 +306,8 @@ describe('invoice-write', () => {
     const result = await saveInvoiceWithOrders({
       invNo: 'INV-002',
       createdBy: 'admin-1',
+      currentUser: { id: 'admin-1' } as never,
       operationSource: 'INVOICE_WRITE',
-      ownerIds: ['sales-1', 'admin-1'],
       orders: [
         { orderNo: 'ORBIT-07', amount: 200, customerMark: 'KIGNATEX' },
       ],
@@ -291,7 +320,7 @@ describe('invoice-write', () => {
       customerId: null,
       customerOrderNo: 'ORBIT-07',
       ownerIds: ['sales-1', 'admin-1'],
-    });
+    }, mockDb);
   });
 
   it('uses the transactional system-pool migration before generic global merging', async () => {
@@ -324,9 +353,9 @@ describe('invoice-write', () => {
     });
     mockDb.order.findUnique.mockResolvedValue({ id: 'order-old', orderNo: 'UA-01' });
     mockDb.receipt.findMany.mockResolvedValueOnce([
-      { id: 'deposit-1', orderNo: 'UA-01-EXTRA' },
+      { id: 'deposit-1', orderNo: 'UA-01' },
     ]);
-    mockDb.receipt.findUnique.mockResolvedValueOnce({ id: 'deposit-1', orderNo: 'UA-01-EXTRA', isDeposit: true, isMerged: false });
+    mockDb.receipt.findUnique.mockResolvedValueOnce({ id: 'deposit-1', orderNo: 'UA-01', isDeposit: true, isMerged: false });
     mockDb.invoice.findUnique.mockResolvedValueOnce({
       id: 'inv-2',
       orders: [{ id: 'order-new', orderNo: 'UA-01' }],
@@ -335,6 +364,7 @@ describe('invoice-write', () => {
     const result = await saveInvoiceWithOrders({
       invNo: 'INV-002',
       createdBy: 'sales-1',
+      currentUser: { id: 'sales-1' } as never,
       operationSource: 'BULK_IMPORT',
       orders: [
         { orderNo: 'UA-01', amount: 150, customerMark: 'UA' },
@@ -352,6 +382,7 @@ describe('invoice-write', () => {
       authoritativeAmount: 150,
       targetOrderId: null,
       customer: expect.objectContaining({ customerId: 'customer-2' }),
+      ownerIds: ['sales-1'],
       operationSource: 'BULK_IMPORT',
     });
     expect(mockFindOrderIdByNoOrAliasWithExecutor).toHaveBeenCalledTimes(1);
@@ -375,7 +406,7 @@ describe('invoice-write', () => {
       customerCity: null,
       needsCustomerFix: false,
     });
-    mockDb.invoice.findFirst.mockResolvedValueOnce({ id: 'inv-1', invNo: 'INV-001' });
+    mockDb.invoice.findFirst.mockResolvedValueOnce({ id: 'inv-1', invNo: 'INV-001', createdBy: 'sales-1' });
     mockFindOrderIdByNoOrAliasWithExecutor.mockResolvedValueOnce('formal-order');
     mockDb.order.findUnique.mockResolvedValue({ id: 'formal-order', orderNo: 'AB-13B' });
     mockDb.order.update.mockResolvedValueOnce(undefined);
@@ -401,6 +432,7 @@ describe('invoice-write', () => {
     const result = await saveInvoiceWithOrders({
       invNo: 'INV-001',
       createdBy: 'sales-1',
+      currentUser: { id: 'sales-1' } as never,
       operationSource: 'INVOICE_WRITE',
       orders: [{ orderNo: 'AB-13B', amount: 20000, customerMark: 'AB' }],
     });

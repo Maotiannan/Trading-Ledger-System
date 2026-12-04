@@ -18,7 +18,9 @@ import { projectPaymentReceiptInTransaction } from '@/lib/email/email-notificati
 import { getSwiftFeePerCopy, lockSwiftDetail, syncSwiftTransferState } from '@/lib/swift-transfer-service';
 import { calculateSwiftTransferSummary } from '@/lib/swift-transfer-summary';
 import { addMoney } from '@/lib/money';
-import { lockOrderBalances, lockReceiptBalances } from '@/lib/order-balance-lock';
+import { lockReceiptBalances } from '@/lib/order-balance-lock';
+import { getHierarchyScope } from '@/lib/user-hierarchy';
+import { lockMatchingCustomer, lockMatchingOrder } from '@/lib/ledger-matching-scope';
 import { detailReceiptTransferSelect, isBlockedForDetail, protectTransferDetail } from '@/lib/signed-balance-transfer-guards';
 import { effectiveReceiptAmount } from '@/lib/order-balance';
 import { sourceReceiptCustomer } from '@/lib/integrations/mucont-invoice-customer';
@@ -38,7 +40,7 @@ function forbidden(message: string, detail?: unknown) {
   return createApiError({ code: 'FORBIDDEN', status: 403, message, detail });
 }
 
-async function resolveDetailItemCustomer(mark: string | null) {
+async function resolveDetailItemCustomer(mark: string | null, ownerIds: string[], tx: DbTransactionClient) {
   const normalized = typeof mark === 'string' ? mark.trim() : '';
   if (!normalized) {
     return {
@@ -50,7 +52,7 @@ async function resolveDetailItemCustomer(mark: string | null) {
       needsCustomerFix: true,
     };
   }
-  const matched = await resolveCustomer({ customerMark: normalized });
+  const matched = await resolveCustomer({ customerMark: normalized, ownerIds }, tx);
   return {
     customerId: matched.customerId,
     customerMark: matched.customerMark,
@@ -63,13 +65,13 @@ async function resolveDetailItemCustomer(mark: string | null) {
 
 async function getAccessibleReceipt(
   receiptId: string,
-  currentUser: CurrentUser,
-  client: DbTransactionClient | typeof db = db,
+  ownerIds: string[],
+  client: DbTransactionClient,
   editingDetailId?: string,
 ) {
   const receipt = await client.receipt.findUnique({
     where: { id: receiptId },
-    select: { id: true, usd: true, createdBy: true, managedById: true, imageUrl: true, imageName: true, status: true, ...detailReceiptTransferSelect },
+    select: { id: true, usd: true, createdBy: true, managedById: true, customerId: true, orderId: true, imageUrl: true, imageName: true, status: true, ...detailReceiptTransferSelect },
   });
   if (!receipt) {
     throw createApiError({
@@ -79,12 +81,11 @@ async function getAccessibleReceipt(
       detail: { receiptId },
     });
   }
-  if (!(await canAccessOwnedResourceAsync(receipt.managedById || receipt.createdBy, currentUser))) {
-    throw forbidden('无权关联该收据', {
-      receiptId,
-      createdBy: receipt.createdBy,
-    });
+  if (!ownerIds.includes(receipt.managedById || receipt.createdBy)) {
+    throw forbidden('关联记录不在当前管理范围，请刷新后重试');
   }
+  if (receipt.orderId) await lockMatchingOrder(client, ownerIds, receipt.orderId);
+  await lockMatchingCustomer(client, ownerIds, receipt.customerId);
   if (receipt.status === ReceiptStatus.SIGNING_PENDING) {
     throw badRequest('签名未完成的收据不能进入付款明细流程', { receiptId, status: receipt.status });
   }
@@ -127,6 +128,7 @@ async function processDetailItems(params: {
   editingDetailId?: string;
   tx: DbTransactionClient;
 }): Promise<{ items: DetailProcessedItem[]; touchedOrderIds: string[]; createdReceiptIds: string[] }> {
+  const ownerIds = [...(await getHierarchyScope(params.currentUser, params.tx)).ownerVisibleIds];
   const processedItems: DetailProcessedItem[] = [];
   const touchedOrderIds = new Set<string>();
   const usedReceiptIds = new Set<string>();
@@ -138,7 +140,7 @@ async function processDetailItems(params: {
     let requiredEffectiveAmount: number | null = null;
     const verify = async (id: string) => {
       await lockReceiptBalances(params.tx, [id]);
-      const receipt = await getAccessibleReceipt(id, params.currentUser, params.tx, params.editingDetailId);
+      const receipt = await getAccessibleReceipt(id, ownerIds, params.tx, params.editingDetailId);
       const completed = (receipt.outgoingBalanceTransfers || []).filter(edge => edge.state === 'COMPLETED');
       if (completed.length || receipt.generatedByBalanceTransfer?.sourceReceiptId) {
         requiredEffectiveAmount = effectiveReceiptAmount({ ...receipt, outgoingBalanceTransfers: completed }).toNumber();
@@ -168,7 +170,7 @@ async function processDetailItems(params: {
     }
 
     if (!receiptId && item.orderNo) {
-      const autoMatchedReceiptId = await findMatchingReceipt(item.orderNo, item.amount, params.receiptMatchOptions);
+      const autoMatchedReceiptId = await findMatchingReceipt(item.orderNo, item.amount, ownerIds, params.receiptMatchOptions, params.tx);
       if (autoMatchedReceiptId) {
         if (usedReceiptIds.has(autoMatchedReceiptId)) {
           throw badRequest('同一张收据不能重复加入付款明细，请删除重复手动行', { receiptId: autoMatchedReceiptId });
@@ -180,10 +182,11 @@ async function processDetailItems(params: {
     }
 
     if (!receiptId && item.orderNo) {
-      const orderId = await findOrCreateOrder(item.orderNo, params.currentUser.id, params.tx);
-      await lockOrderBalances(params.tx, [orderId]);
+      const orderId = await findOrCreateOrder(item.orderNo, params.currentUser.id, ownerIds, params.tx);
+      await lockMatchingOrder(params.tx, ownerIds, orderId);
       const sourceCustomer = await sourceReceiptCustomer(params.tx, orderId);
-      const customerInfo = sourceCustomer || await resolveDetailItemCustomer(item.mark);
+      const customerInfo = sourceCustomer || await resolveDetailItemCustomer(item.mark, ownerIds, params.tx);
+      await lockMatchingCustomer(params.tx, ownerIds, customerInfo.customerId);
       const newReceipt = await params.tx.receipt.create({
         data: {
           orderNo: item.orderNo,

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { ensureAdminInitialized, loginAsAdmin } from './helpers/session';
+import { ensureAdminInitialized, loginAsAdmin, uniqueSuffix } from './helpers/session';
 
 test('admin can login, navigate modules, and collapse sidebar', async ({ page, request }) => {
   await ensureAdminInitialized(request);
@@ -60,4 +60,62 @@ test('switching the sidebar language preserves the current Orders page and searc
   expect(await response?.text()).toContain('<html lang="en"');
   await expect(html).toHaveAttribute('lang', 'en');
   await expect(english).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('logging into a different account never paints old customer data, including a late response', async ({ page, request }) => {
+  await ensureAdminInitialized(request);
+  await loginAsAdmin(page);
+  const suffix = uniqueSuffix('switch');
+  const mark = `PRIVATE-${suffix}`;
+  const email = `${suffix}@example.com`;
+  const password = 'SwitchSales@2026!';
+  const createSales = await page.request.post('/api/auth', {
+    data: { action: 'create', name: suffix, email, password, role: 'SALES' },
+  });
+  expect(createSales.ok()).toBeTruthy();
+  const createCustomer = await page.request.post('/api/customer', {
+    data: { action: 'create', mark, orderName: mark, name: mark, phone: '621210253', city: 'Conakry' },
+  });
+  expect(createCustomer.ok()).toBeTruthy();
+
+  const sidebar = page.getByTestId('workspace-sidebar');
+  await sidebar.getByTestId('sidebar-nav-customers').click();
+  await expect(page).toHaveURL(/\/customers$/);
+  await expect(page.getByText(mark, { exact: true }).first()).toBeVisible();
+  const queryReady = Promise.withResolvers<void>();
+  const releaseLate = Promise.withResolvers<void>();
+  const lateFinished = Promise.withResolvers<void>();
+  await page.route(url => url.pathname === '/api/customer' && url.searchParams.get('search') === mark, async route => {
+    const response = await route.fetch();
+    expect(await response.text()).toContain(mark);
+    queryReady.resolve();
+    await releaseLate.promise;
+    await route.fulfill({ response });
+    lateFinished.resolve();
+  });
+  const search = page.getByPlaceholder(/(?:搜索|Search) mark\/order_name/);
+  await search.fill(mark);
+  await search.press('Enter');
+  await queryReady.promise;
+
+  await sidebar.getByRole('button', { name: /退出|log out|logout/i }).click();
+  await expect(page.getByLabel(/邮箱|Email/i)).toBeVisible();
+  await page.evaluate((oldMark) => {
+    const state = { sawOld: false };
+    Reflect.set(window, '__sessionSwitch', state);
+    new MutationObserver(() => {
+      if (document.querySelector('main')?.textContent?.includes(oldMark)) state.sawOld = true;
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  }, mark);
+  await page.getByLabel(/邮箱|Email/i).fill(email);
+  await page.getByLabel(/密码|Password/i).fill(password);
+  await page.getByRole('button', { name: /登录|log in|login/i }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await sidebar.getByTestId('sidebar-nav-customers').click();
+  await expect(page).toHaveURL(/\/customers$/);
+  await expect(search).toHaveValue('');
+  releaseLate.resolve();
+  await lateFinished.promise;
+  await expect(page.getByText(mark, { exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => Reflect.get(window, '__sessionSwitch'))).toEqual({ sawOld: false });
 });

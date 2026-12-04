@@ -3,6 +3,7 @@ export const name = 'operator-safeguards';
 export default async function run(t) {
   await t.initAdmin();
   await t.loginAdmin();
+  const previousLocale = t.cookies.get('NEXT_LOCALE');
   const mark = t.unique('operator').toUpperCase();
   const get = (path) => t.request('GET', path, { expectedStatus: 200 }).then(row => row.data.data);
   const post = (path, json) => t.request('POST', path, { json, expectedStatus: 200 }).then(row => row.data.data);
@@ -22,6 +23,7 @@ export default async function run(t) {
   await post('/api/invoice', { invNo: 'INV-' + mark, orders: [{ orderNo: formalOrder, amount: 100, customerMark: mark }] });
   t.assertEqual((await context(formalOrder)).receiptDestination, 'formal', 'visible formal invoice does not trigger the unmatched warning');
   const numberConflict = (locale, action) => {
+    t.cookies.set('NEXT_LOCALE', locale);
     const payload = { ...receipt, action, receiptNo: ' ' + receipt.receiptNo + ' ' };
     return t.request('POST', '/api/receipt', {
       ...(action === 'confirm' ? { form: { action, data: JSON.stringify(payload) } } : { json: payload }),
@@ -44,7 +46,8 @@ export default async function run(t) {
   const signedErrors = { zh: '请选择原订单、目标订单并输入正确金额', en: 'Select the source and target orders and enter a valid amount.' };
   const prepaymentErrors = { zh: '转移金额必须大于零。', en: 'Transfer amount must be positive.' };
   for (const locale of ['zh', 'en']) {
-    const headers = { 'accept-language': locale };
+    t.cookies.set('NEXT_LOCALE', locale);
+    const headers = { 'accept-language': locale === 'en' ? 'zh' : 'en' };
     const signed = await t.request('PUT', '/api/invoice', { json: { action: 'transferBalance' }, expectedStatus: 400, headers });
     t.assertEqual(signed.data.error, signedErrors[locale], 'signed transfer validation uses ' + locale);
     const allocated = await t.request('POST', '/api/prepayment-transfers', { json: {
@@ -62,5 +65,7 @@ export default async function run(t) {
   t.assertEqual(hidden.exactMatches.length, 0, 'preview does not disclose a foreign invoice');
   t.assertOk(!(await get('/api/receipt')).some(row => row.id === original.id), 'other account cannot read the original');
   t.assertEqual(JSON.stringify(await numberConflict('en', 'direct-create')), JSON.stringify(expectedConflict), 'cross-account duplicate returns exactly the same response');
+  if (previousLocale) t.cookies.set('NEXT_LOCALE', previousLocale);
+  else t.cookies.delete('NEXT_LOCALE');
   await t.logout();
 }

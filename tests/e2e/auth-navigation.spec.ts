@@ -101,7 +101,8 @@ test('logging into a different account never paints old customer data, including
   await queryReady.promise;
 
   await sidebar.getByRole('button', { name: /退出|log out|logout/i }).click();
-  await expect(page.getByLabel(/邮箱|Email/i)).toBeVisible();
+  const emailField = page.locator('#ledger-login-email-field');
+  await expect(emailField).toBeVisible();
   await page.evaluate((oldMark) => {
     const state = { sawOld: false };
     Reflect.set(window, '__sessionSwitch', state);
@@ -109,8 +110,8 @@ test('logging into a different account never paints old customer data, including
       if (document.querySelector('main')?.textContent?.includes(oldMark)) state.sawOld = true;
     }).observe(document.body, { subtree: true, childList: true, characterData: true });
   }, mark);
-  await page.getByLabel(/邮箱|Email/i).fill(email);
-  await page.getByLabel(/密码|Password/i).fill(password);
+  await emailField.fill(email);
+  await page.locator('#ledger-login-passcode-field').fill(password);
   await page.getByRole('button', { name: /登录|log in|login/i }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
   await sidebar.getByTestId('sidebar-nav-customers').click();

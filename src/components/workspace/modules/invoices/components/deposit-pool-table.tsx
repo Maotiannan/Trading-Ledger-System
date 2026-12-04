@@ -49,7 +49,8 @@ export function DepositPoolTable({ pool, tx, isAdmin, onHistory, onTransfer, onC
           {isAdmin && <TableCell>
             {row.kind === 'CREDIT' && row.creditId && Number(row.availableAmount) > 0
               ? <PrepaymentDialog initialCreditId={row.creditId} onChanged={onChanged} />
-              : row.kind === 'LEGACY' && row.orderId && row.legacyBalance !== null && Number(row.availableAmount) > 0 && !row.held
+              : row.kind === 'LEGACY' && row.orderId && row.legacyBalance !== null
+                && (Number(row.availableAmount) > 0 || Number(row.reservedAmount) > 0) && !row.held
                 ? <Button size="sm" variant="ghost" title={tx('转移余额', 'Transfer Balance')}
                   onClick={() => onTransfer({ id: row.orderId!, orderNo: row.orderNo, balance: row.legacyBalance! })}><ArrowRight /></Button> : null}
           </TableCell>}

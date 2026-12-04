@@ -223,6 +223,8 @@ describe('customer analytics service', () => {
       select: {
         id: true,
         funding: { select: { id: true } },
+        outgoingBalanceTransfers: { where: { state: 'COMPLETED' }, select: { amount: true } },
+        generatedByBalanceTransfer: { select: { state: true, completedAt: true } },
         usd: true,
         status: true,
         date: true,

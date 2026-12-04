@@ -5,6 +5,8 @@ export type OrderBalanceReceiptInput = {
   usd: MoneyInput;
   status?: ReceiptStatus | string | null;
   funding?: { id: string } | null;
+  outgoingBalanceTransfers?: { amount: MoneyInput }[];
+  generatedByBalanceTransfer?: { state: string } | null;
 };
 
 export type OrderPaymentAllocationInput = {
@@ -29,7 +31,12 @@ export type OrderBalanceComparison = {
 };
 
 export function isReceiptIncludedInOrderBalance(status: ReceiptStatus | string | null | undefined): boolean {
-  return status !== ReceiptStatus.SIGNING_PENDING;
+  return status !== ReceiptStatus.SIGNING_PENDING && status !== 'TRANSFERRED';
+}
+
+export function effectiveReceiptAmount(receipt: OrderBalanceReceiptInput) {
+  if (!isReceiptIncludedInOrderBalance(receipt.status) || receipt.generatedByBalanceTransfer?.state === 'VOIDED') return addMoney([]);
+  return subtractMoney(receipt.usd || 0, addMoney((receipt.outgoingBalanceTransfers || []).map(row => row.amount)));
 }
 
 export function normalizeOrderBalanceNumber(value: MoneyInput): number {
@@ -38,8 +45,8 @@ export function normalizeOrderBalanceNumber(value: MoneyInput): number {
 
 export function computeOrderBalanceFromReceipts(input: ComputeOrderBalanceInput): number {
   const receiptTotal = addMoney((input.receipts || [])
-    .filter((receipt) => !receipt.funding && isReceiptIncludedInOrderBalance(receipt.status))
-    .map((receipt) => receipt.usd || 0));
+    .filter((receipt) => !receipt.funding)
+    .map(effectiveReceiptAmount));
 
   const allocated = addMoney((input.paymentAllocations || []).filter(row => row.funding.active
     && row.funding.receipt && isReceiptIncludedInOrderBalance(row.funding.receipt.status)).map(row => row.amount));

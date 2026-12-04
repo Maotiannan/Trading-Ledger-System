@@ -36,8 +36,8 @@ import { useReceiptCustomerLookup, useReceiptForms, useReceiptActions, useReceip
 import type { ReceiptEditablePatch } from '@/lib/receipt-edit-types';
 import { Plus, Upload, PenSquare } from 'lucide-react';
 
-const receiptStatusOptions = ['SIGNING_PENDING', 'SR_Received', 'Waiting_SWIFT', 'Bank_Transfer', 'RECEIVED'] as const;
-const defaultReceiptStatuses = receiptStatusOptions.filter((status) => status !== 'RECEIVED');
+const receiptStatusOptions = ['SIGNING_PENDING', 'SR_Received', 'Waiting_SWIFT', 'Bank_Transfer', 'RECEIVED', 'TRANSFERRED'] as const;
+const defaultReceiptStatuses = receiptStatusOptions.filter((status) => status !== 'RECEIVED' && status !== 'TRANSFERRED');
 
 type ReceiptFilterState = {
   search: string;
@@ -151,6 +151,7 @@ export function ReceiptManager() {
     const trimmedSearch = appliedFilters.search.trim();
     if (trimmedSearch) params.set('search', trimmedSearch);
     for (const status of appliedFilters.statuses) params.append('status', status);
+    if (!appliedFilters.statuses.length) params.set('statusSelection', 'none');
     if (appliedFilters.dateFrom) params.set('dateFrom', appliedFilters.dateFrom);
     if (appliedFilters.dateTo) params.set('dateTo', appliedFilters.dateTo);
     if (appliedFilters.amount) params.set('amount', appliedFilters.amount);
@@ -481,7 +482,16 @@ export function ReceiptManager() {
                 </Button>
               </PopoverTrigger>
               <PopoverContent align="start" className="w-72">
-                <div className="mb-3 text-sm font-medium">{tx('状态筛选', 'Status Filter')}</div>
+                <div className="mb-3 flex items-center justify-between text-sm font-medium">
+                  {tx('状态筛选', 'Status Filter')}
+                  <Label className="flex items-center gap-2">
+                    <input type="checkbox" aria-label={tx('全选状态', 'Select all statuses')}
+                      checked={statusFilter.length === receiptStatusOptions.length}
+                      ref={element => { if (element) element.indeterminate = statusFilter.length > 0 && statusFilter.length < receiptStatusOptions.length; }}
+                      onChange={() => { setStatusFilter(statusFilter.length === receiptStatusOptions.length ? [] : [...receiptStatusOptions]); resetToFirstPage(); }} />
+                    {tx('全选', 'All')}
+                  </Label>
+                </div>
                 <div className="grid gap-2">
                   {receiptStatusOptions.map((status) => (
                     <Label key={status} className="flex items-center gap-2 text-sm font-normal">

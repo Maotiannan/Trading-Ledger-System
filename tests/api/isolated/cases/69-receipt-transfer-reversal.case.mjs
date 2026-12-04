@@ -1,3 +1,5 @@
+import { PrismaClient } from '@prisma/client';
+
 export const name = 'receipt-transfer-reversal';
 
 const INCIDENT_AMOUNT = 3213;
@@ -83,16 +85,23 @@ async function createReceipt(t, { receiptNo, orderNo, amount, mark, date = '2026
 }
 
 async function transferBalance(t, { sourceOrderId, targetOrderNo, amount }) {
-  await t.request('PUT', '/api/invoice', {
-    json: {
-      action: 'transferBalance',
-      requestId: t.unique('transfer-intent'),
-      fromOrderId: sourceOrderId,
-      toOrderNo: targetOrderNo,
-      transferAmount: amount,
-    },
-    expectedStatus: 200,
-  });
+  // Seed the old representation, which can no longer be created by the API.
+  const url = new URL(process.env.DATABASE_URL || '');
+  if (url.hostname !== '127.0.0.1' || url.pathname !== '/trading_ledger_test') throw new Error('An isolated historical fixture database is required');
+  const db = new PrismaClient();
+  try {
+    await db.$transaction(async tx => {
+      const target = await tx.order.findFirstOrThrow({ where: { orderNo: targetOrderNo }, include: { invoice: true } });
+      const receipt = await tx.receipt.create({ data: {
+        receiptNo: 'TRANSFER-' + t.unique('legacy'), orderNo: target.orderNo, orderId: target.id, usd: amount,
+        status: 'Bank_Transfer', needsCustomerFix: true, createdBy: target.createdBy || target.invoice.createdBy,
+      } });
+      await tx.balanceTransfer.create({ data: { fromOrderId: sourceOrderId, toOrderId: target.id, amount,
+        generatedReceiptId: receipt.id, createdBy: receipt.createdBy } });
+      await tx.order.update({ where: { id: sourceOrderId }, data: { amount: { increment: amount }, orderBalance: { increment: amount } } });
+      await tx.order.update({ where: { id: target.id }, data: { orderBalance: { decrement: amount } } });
+    });
+  } finally { await db.$disconnect(); }
 }
 
 async function createTransferFixture(t, suffix, variant, options = {}) {

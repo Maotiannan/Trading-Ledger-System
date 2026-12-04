@@ -2,6 +2,7 @@ import { db } from '@/lib/db';
 import { reconcilePartialSwiftStatuses } from './swift-status-reconciliation';
 
 jest.mock('@/lib/db', () => ({ db: {
+  balanceTransfer: { findMany: async () => [] },
   user: { findUnique: jest.fn() }, detail: { findMany: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
   receipt: { updateMany: jest.fn() }, auditLog: { create: jest.fn() }, $queryRaw: jest.fn(), $transaction: jest.fn(),
 } }));

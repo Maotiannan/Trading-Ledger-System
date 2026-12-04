@@ -4,6 +4,8 @@ import { useRequestText } from '@/components/workspace/hooks/use-request-text';
 import { useCallback, useState, useRef } from 'react';
 import { apiCall, getErrorMessage, toDateInputValue } from '@/components/workspace/shared';
 import type { User } from '@/lib/store';
+import { invalidateReceiptNoSuggestion } from '@/components/workspace/modules/receipts/receipt-no-suggestion-cache';
+import { RECEIPT_GENERATOR_RECEIVED_BY } from '@/lib/receipt-generator-layout';
 import type {
   BranchAdminOption,
   RematchPreviewGroup,
@@ -11,10 +13,12 @@ import type {
   RematchTargetInvoice,
   SystemPoolRepairPreview,
   TransferFromOrder,
+  TransferSourceReceipt,
 } from '../types';
 
 export type InvoiceToolText = (zh: string, en: string) => string;
 type AuthUserOptionRow = Partial<BranchAdminOption> & { role?: string };
+type TransferIntent = { payload: string; requestId: string };
 
 function collectDescendantAdminOptions(rows: Array<BranchAdminOption>, currentUserId: string): BranchAdminOption[] {
   const childrenByParent = new Map<string, BranchAdminOption[]>();
@@ -44,7 +48,14 @@ export function useInvoiceTools(tx: InvoiceToolText, loadInvoices: () => Promise
   const [transferAmount, setTransferAmount] = useState('');
   const [transferError, setTransferError] = useState('');
   const [transferSubmitting, setTransferSubmitting] = useState(false);
-  const transferIntent = useRef<{ payload: string; requestId: string } | null>(null);
+  const [transferSourceId, setTransferSourceId] = useState('');
+  const [transferSources, setTransferSources] = useState<TransferSourceReceipt[]>([]);
+  const [transferSourcesLoading, setTransferSourcesLoading] = useState(false);
+  const [transferAvailable, setTransferAvailable] = useState('0.00');
+  const [transferReceiver, setTransferReceiver] = useState<string>(RECEIPT_GENERATOR_RECEIVED_BY);
+  const transferIntent = useRef<TransferIntent | null>(null);
+  const transferGeneration = useRef(0);
+  const transferStorageKey = (orderId: string) => `muledger-transfer-intent:v1:${currentUser?.id || '-'}:${orderId}`;
 
   const [showRematchDialog, setShowRematchDialog] = useState(false);
   const [rematchLoading, setRematchLoading] = useState(false);
@@ -140,23 +151,62 @@ export function useInvoiceTools(tx: InvoiceToolText, loadInvoices: () => Promise
   const handleTransferDialogOpenChange = (open: boolean) => {
     setShowTransferDialog(open);
     if (!open) {
+      transferGeneration.current += 1;
       setTransferFromOrder(null);
       setTransferToOrderNo('');
       setTransferAmount('');
       setTransferError('');
+      setTransferSources([]);
+      setTransferSourceId('');
+      setTransferReceiver(RECEIPT_GENERATOR_RECEIVED_BY);
     }
   };
 
-  const openTransferDialog = (order: TransferFromOrder) => {
+  const openTransferDialog = async (order: TransferFromOrder) => {
+    const generation = ++transferGeneration.current;
+    setTransferSourceId('');
+    setTransferSources([]);
+    setTransferAvailable('0.00');
     transferIntent.current = null;
     setTransferFromOrder(order);
-    setTransferAmount(String(Math.round(Math.abs(order.balance))));
     setShowTransferDialog(true);
+    setTransferSourcesLoading(true);
+    let previousSource = '';
+    try {
+      const stored = window.sessionStorage.getItem(transferStorageKey(order.id));
+      if (stored) {
+        const intent = JSON.parse(stored) as TransferIntent;
+        const [from, to, amount, sourceId, receiver] = JSON.parse(intent.payload);
+        if (from === order.id && typeof intent.requestId === 'string') {
+          transferIntent.current = intent;
+          previousSource = String(sourceId || '');
+          setTransferSourceId(previousSource);
+          setTransferToOrderNo(String(to || ''));
+          setTransferAmount(String(amount || ''));
+          setTransferReceiver(typeof receiver === 'string' && receiver ? receiver : RECEIPT_GENERATOR_RECEIVED_BY);
+        }
+      }
+    } catch { /* Storage can be unavailable in private browsers. */ }
+    try {
+      const result = await apiCall(`invoice?action=transfer-balance-sources&orderId=${encodeURIComponent(order.id)}`);
+      if (generation !== transferGeneration.current) return;
+      const data = result.data as { receipts: TransferSourceReceipt[]; available: string };
+      setTransferSources(data.receipts);
+      setTransferAvailable(data.available);
+      if (!previousSource && data.receipts.length === 1) {
+        setTransferSourceId(data.receipts[0].id);
+        setTransferAmount(data.receipts[0].available);
+      }
+    } catch (error) {
+      if (generation === transferGeneration.current) setTransferError(getErrorMessage(error, requestText('加载可转收据失败', 'Could not load transferable receipts')));
+    } finally {
+      if (generation === transferGeneration.current) setTransferSourcesLoading(false);
+    }
   };
 
   const handleTransferBalance = async () => {
     if (transferSubmitting) return;
-    if (!transferFromOrder || !transferToOrderNo || !transferAmount) {
+    if (!transferFromOrder || !transferSourceId || !transferToOrderNo || !transferAmount) {
       setTransferError(tx('请填写完整信息', 'Please complete all required fields.'));
       return;
     }
@@ -171,10 +221,11 @@ export function useInvoiceTools(tx: InvoiceToolText, loadInvoices: () => Promise
     setTransferError('');
 
     try {
-      const intentPayload = JSON.stringify([transferFromOrder.id, transferToOrderNo.trim(), amount]);
+      const intentPayload = JSON.stringify([transferFromOrder.id, transferToOrderNo.trim(), amount, transferSourceId, transferReceiver]);
       if (transferIntent.current?.payload !== intentPayload) {
         transferIntent.current = { payload: intentPayload, requestId: crypto.randomUUID() };
       }
+      try { window.sessionStorage.setItem(transferStorageKey(transferFromOrder.id), JSON.stringify(transferIntent.current)); } catch { /* Keep the in-memory key. */ }
       const result = await apiCall('invoice', {
         method: 'PUT',
         body: JSON.stringify({
@@ -182,13 +233,21 @@ export function useInvoiceTools(tx: InvoiceToolText, loadInvoices: () => Promise
           fromOrderId: transferFromOrder.id,
           toOrderNo: transferToOrderNo.trim(),
           transferAmount: amount,
+          sourceReceiptId: transferSourceId,
+          receivedBy: transferReceiver,
           requestId: transferIntent.current.requestId,
         }),
       });
 
       if (result.success) {
-        alert(result.message);
+        if (currentUser?.id) invalidateReceiptNoSuggestion(currentUser.id);
+        try { window.sessionStorage.removeItem(transferStorageKey(transferFromOrder.id)); } catch { /* No persistent key to clear. */ }
         handleTransferDialogOpenChange(false);
+        if (typeof result.data?.signingPath === 'string' && result.data.signingPath.startsWith('/receipt-generator/')) {
+          window.location.assign(result.data.signingPath);
+          return;
+        }
+        alert(tx('原转移已归档或取消，请在恢复区或收据管理中核对', 'Original transfer is archived or cancelled. Check Recovery or Receipt Management.'));
         await loadInvoices();
       } else {
         setTransferError(getErrorMessage(result, tx('转移失败', 'Transfer failed')));
@@ -365,6 +424,7 @@ export function useInvoiceTools(tx: InvoiceToolText, loadInvoices: () => Promise
     setTransferAmount,
     transferError,
     transferSubmitting,
+    transferSourceId, setTransferSourceId, transferSources, transferSourcesLoading, transferAvailable, transferReceiver, setTransferReceiver,
     handleTransferDialogOpenChange,
     openTransferDialog,
     handleTransferBalance,

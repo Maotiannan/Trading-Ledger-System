@@ -38,6 +38,8 @@ import {
   getReceiptGeneratorCustomerName,
 } from '@/lib/receipt-generator-customer';
 import type { CurrentUser } from '@/lib/request-auth';
+import { settleSignedTransfer } from '@/lib/signed-balance-transfer';
+import { lockSwiftDetail } from '@/lib/swift-transfer-service';
 
 function badRequest(message: string, detail?: unknown) {
   return createApiError({ code: 'BAD_REQUEST', status: 400, message, detail });
@@ -375,7 +377,11 @@ export async function finalizeReceiptGeneratorSession(currentUser: CurrentUser, 
   }
 
   async function inspect(client: Pick<Prisma.TransactionClient, 'receiptGeneratorSession' | 'user'>) {
-    const session = await client.receiptGeneratorSession.findUnique({ where: { id: sessionId }, include: { receipt: true } });
+    const session = await client.receiptGeneratorSession.findUnique({ where: { id: sessionId }, include: {
+      receipt: { include: { generatedByBalanceTransfer: { select: {
+        sourceReceiptId: true, sourceDetailId: true, fromOrderId: true, toOrderId: true, state: true,
+      } } } },
+    } });
     if (!session?.receipt) throw conflict('ORIGINAL_UNAVAILABLE', 'Check the signing recovery area and restore the original receipt before retrying.');
     if (!(await canAccessOwnedResourceAsync(session.receipt.managedById || session.receipt.createdBy, currentUser, client))) throw forbidden('无权完成该签名收据');
     const ticket = mapSessionForClient(session,currentUser.id);
@@ -438,7 +444,13 @@ export async function finalizeReceiptGeneratorSession(currentUser: CurrentUser, 
 
     transactionStarted = true;
     updated = await runInTransaction(async (tx) => {
-      await lockReceiptBalances(tx, [receipt.id]);
+      const transfer = receipt.generatedByBalanceTransfer;
+      if (transfer?.sourceDetailId) await lockSwiftDetail(tx, transfer.sourceDetailId);
+      if (transfer?.sourceReceiptId) {
+        await lockReceiptBalances(tx, [receipt.id, transfer.sourceReceiptId], [transfer.fromOrderId, transfer.toOrderId]);
+      } else {
+        await lockReceiptBalances(tx, [receipt.id]);
+      }
       await tx.$queryRaw(Prisma.sql`SELECT id FROM ReceiptGeneratorSession WHERE id = ${sessionId} FOR UPDATE`);
       const current = await inspect(tx);
       if (current.finalized) { reused = true; return current.session; }
@@ -447,6 +459,7 @@ export async function finalizeReceiptGeneratorSession(currentUser: CurrentUser, 
         receipt: { is: { id: receipt.id, status: 'SIGNING_PENDING', updatedAt: current.receipt.updatedAt } },
       }, data: { status: 'FINALIZED' } });
       if (claim.count !== 1) throw createApiError({ code: 'CONFLICT', status: 409, message: '签名会话已结束或进入恢复区，请刷新后查看' });
+      const settlement = transfer?.sourceReceiptId ? await settleSignedTransfer(tx, currentUser, receipt.id) : null;
       const sessionUpdateData: Prisma.ReceiptGeneratorSessionUpdateInput = {
         status: ReceiptGeneratorSessionStatus.FINALIZED,
         receiverSignatureUrl: receiverSignature.path,
@@ -461,7 +474,7 @@ export async function finalizeReceiptGeneratorSession(currentUser: CurrentUser, 
       await tx.receipt.update({
         where: { id: receipt.id },
         data: {
-          status: ReceiptStatus.SR_Received,
+          status: settlement?.status ?? ReceiptStatus.SR_Received,
           imageUrl: receiptImage.path,
           imageName: receiptImage.name,
           note: '签名收据已生成',
@@ -471,10 +484,8 @@ export async function finalizeReceiptGeneratorSession(currentUser: CurrentUser, 
       if (current.receipt.orderId) {
         await updateOrderBalance(current.receipt.orderId, tx);
       }
-      await projectPaymentReceiptInTransaction(tx, {
-        receiptId: receipt.id,
-        actorId: currentUser.id,
-      });
+      if (settlement) await updateOrderBalance(settlement.fromOrderId, tx);
+      else await projectPaymentReceiptInTransaction(tx, { receiptId: receipt.id, actorId: currentUser.id });
 
       await tx.uploadedAsset.createMany({
         data: [

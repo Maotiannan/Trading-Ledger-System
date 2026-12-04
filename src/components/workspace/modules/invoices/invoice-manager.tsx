@@ -78,6 +78,7 @@ export function InvoiceManager() {
     setTransferAmount,
     transferError,
     transferSubmitting,
+    transferSourceId, setTransferSourceId, transferSources, transferSourcesLoading, transferAvailable, transferReceiver, setTransferReceiver,
     handleTransferDialogOpenChange,
     openTransferDialog,
     handleTransferBalance,
@@ -284,6 +285,14 @@ export function InvoiceManager() {
         transferFromOrder={transferFromOrder}
         transferToOrderNo={transferToOrderNo}
         transferAmount={transferAmount}
+        transferSourceId={transferSourceId}
+        transferSources={transferSources}
+        transferSourcesLoading={transferSourcesLoading}
+        transferAvailable={transferAvailable}
+        transferReceiver={transferReceiver}
+        operatorName={user?.name?.trim()}
+        onTransferSourceChange={setTransferSourceId}
+        onTransferReceiverChange={setTransferReceiver}
         tx={tx}
         onOpenChange={handleTransferDialogOpenChange}
         onTransferToOrderNoChange={setTransferToOrderNo}

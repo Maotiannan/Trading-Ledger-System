@@ -1,6 +1,6 @@
 import { PrismaClient, ReceiptStatus } from '@prisma/client';
 import { db } from '@/lib/db';
-import { transferInvoiceBalance } from '@/lib/invoice-service';
+import { beginSignedBalanceTransfer, listSignedBalanceTransferSources, releaseSignedTransfer, reserveRestoredTransfer } from '@/lib/signed-balance-transfer';
 import { repairOrderBalanceCacheIfNeeded, updateOrderBalance, assertReceiptRemovalDoesNotStrandTransfer } from '@/lib/order-balance-service';
 import { runFinancialTransaction } from '@/lib/transaction';
 import { lockReceiptBalances, lockOrderBalances, lockOrderSnapshots } from '@/lib/order-balance-lock';
@@ -12,6 +12,7 @@ import { reverseTransferReceipt } from '@/lib/balance-transfer-reversal-service'
 const observer = new PrismaClient();
 let actor: Awaited<ReturnType<typeof db.user.create>>;
 let serial = 0;
+let customerId: string;
 const label = () => `reliability-${Date.now()}-${++serial}`;
 
 function assertIsolation() {
@@ -22,8 +23,8 @@ function assertIsolation() {
 
 async function order(amount = 100, paid = 150, pending = 0) {
   const invoice = await db.invoice.create({ data: { invNo: label(), createdBy: actor.id } });
-  const row = await db.order.create({ data: { invoiceId: invoice.id, orderNo: label(), amount, orderBalance: amount - paid, createdBy: actor.id } });
-  if (paid) await db.receipt.create({ data: { orderId: row.id, orderNo: row.orderNo, usd: paid, status: 'SR_Received', createdBy: actor.id } });
+  const row = await db.order.create({ data: { invoiceId: invoice.id, orderNo: label(), amount, orderBalance: amount - paid, createdBy: actor.id, customerId } });
+  if (paid) await db.receipt.create({ data: { orderId: row.id, orderNo: row.orderNo, usd: paid, status: 'SR_Received', createdBy: actor.id, customerId } });
   if (pending) await db.receipt.create({ data: { orderId: row.id, orderNo: row.orderNo, usd: pending, status: 'SIGNING_PENDING', createdBy: actor.id } });
   return row;
 }
@@ -55,6 +56,8 @@ async function holdOrder(id: string) {
 beforeAll(async () => {
   assertIsolation();
   actor = await db.user.create({ data: { email: `${label()}@example.invalid`, password: 'test-not-a-login', role: 'ADMIN', level: 1 } });
+  const mark = label();
+  customerId = (await db.customer.create({ data: { mark, normalizedMark: mark, orderName: mark, name: 'Isolated customer', phone: '', city: '', createdBy: actor.id, ownerId: actor.id } })).id;
 });
 afterAll(async () => { await Promise.all([db.$disconnect(), observer.$disconnect()]); });
 
@@ -62,25 +65,26 @@ test('two concurrent transfers of 40 cannot spend an overpayment of 50 twice', a
   const source = await order();
   const [a, b] = await Promise.all([order(100, 0), order(100, 0)]);
   const held = await holdOrder(source.id);
-  const transfers = Promise.allSettled([a, b].map((target) => transferInvoiceBalance(actor, {
+  const transfers = Promise.allSettled([a, b].map((target) => beginSignedBalanceTransfer(actor, {
     fromOrderId: source.id, toOrderNo: target.orderNo, transferAmount: 40, requestId: label(),
   })));
   try { await waitForLockWaits(2); } finally { held.release(); }
   await held.done;
   const results = await transfers;
   expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
-  expect(results.find((r) => r.status === 'rejected')).toMatchObject({ reason: { status: 400, detail: { available: 10 } } });
+  expect(results.find((r) => r.status === 'rejected')).toMatchObject({ reason: { status: 409 } });
   const updated = await db.order.findUniqueOrThrow({ where: { id: source.id } });
-  expect(Number(updated.orderBalance)).toBe(-10);
+  expect(Number(updated.orderBalance)).toBe(-50);
+  expect((await listSignedBalanceTransferSources(actor, source.id)).available).toBe('10.00');
   expect(await db.balanceTransfer.count({ where: { fromOrderId: source.id } })).toBe(1);
-  expect(await db.auditLog.count({ where: { targetId: source.id, action: 'ORDER_TRANSFER_BALANCE' } })).toBe(1);
+  expect(await db.auditLog.count({ where: { action: 'balance-transfer.reserved', metadata: { path: '$.sourceReceiptId', equals: (await db.receipt.findFirstOrThrow({ where: { orderId: source.id } })).id } } })).toBe(1);
 });
 
 test('pending signatures do not increase transferable money', async () => {
   const source = await order(100, 150, 100);
   const target = await order(100, 0);
-  await expect(transferInvoiceBalance(actor, { fromOrderId: source.id, toOrderNo: target.orderNo, transferAmount: 80, requestId: label() }))
-    .rejects.toMatchObject({ status: 400, detail: { available: 50 } });
+  await expect(beginSignedBalanceTransfer(actor, { fromOrderId: source.id, toOrderNo: target.orderNo, transferAmount: 80, requestId: label() }))
+    .rejects.toMatchObject({ status: 409 });
   expect(await db.balanceTransfer.count({ where: { fromOrderId: source.id } })).toBe(0);
 });
 
@@ -88,24 +92,21 @@ test('same mutation intent concurrent retry commits exactly one receipt and tran
   const source = await order();
   const target = await order(100, 0);
   const payload = { fromOrderId: source.id, toOrderNo: target.orderNo, transferAmount: 40, requestId: label() };
-  const results = await Promise.all([transferInvoiceBalance(actor, payload), transferInvoiceBalance(actor, payload)]);
+  const results = await Promise.all([beginSignedBalanceTransfer(actor, payload), beginSignedBalanceTransfer(actor, payload)]);
   expect(results[0]).toEqual(results[1]);
   expect(await db.balanceTransfer.count({ where: { fromOrderId: source.id } })).toBe(1);
   expect(await db.receipt.count({ where: { orderId: target.id } })).toBe(1);
-  await expect(transferInvoiceBalance(actor, { ...payload, transferAmount: 5 })).rejects.toMatchObject({ status: 409 });
+  await expect(beginSignedBalanceTransfer(actor, { ...payload, transferAmount: 5 })).rejects.toMatchObject({ status: 409 });
 });
 
-test('an unrelated order is not blocked by a locked order transfer', async () => {
-  const [source, other, a, b] = await Promise.all([order(), order(), order(100, 0), order(100, 0)]);
+test('an unrelated reader is not blocked by a locked reservation', async () => {
+  const [source, other, target] = await Promise.all([order(), order(), order(100, 0)]);
   const held = await holdOrder(source.id);
-  const blocked = transferInvoiceBalance(actor, { fromOrderId: source.id, toOrderNo: a.orderNo, transferAmount: 40, requestId: label() });
+  const blocked = beginSignedBalanceTransfer(actor, { fromOrderId: source.id, toOrderNo: target.orderNo, transferAmount: 40, requestId: label() });
   try {
     await waitForLockWaits();
-    await Promise.race([
-      transferInvoiceBalance(actor, { fromOrderId: other.id, toOrderNo: b.orderNo, transferAmount: 40, requestId: label() }),
-      new Promise((_, reject) => { const timer = setTimeout(() => reject(new Error('Unrelated order was blocked')), 2500); timer.unref(); }),
-    ]);
-    expect(await db.balanceTransfer.count({ where: { fromOrderId: other.id } })).toBe(1);
+    const preview = await listSignedBalanceTransferSources(actor, other.id);
+    expect(preview.available).toBe('50.00');
   } finally { held.release(); await held.done; await blocked; }
 });
 
@@ -134,7 +135,7 @@ test('repair waits for the order lock before reading and never overwrites new pa
 test('a used overpayment cannot be removed leaving a stranded transfer', async () => {
   const source = await order();
   const target = await order(100, 0);
-  await transferInvoiceBalance(actor, { fromOrderId: source.id, toOrderNo: target.orderNo, transferAmount: 40, requestId: label() });
+  await beginSignedBalanceTransfer(actor, { fromOrderId: source.id, toOrderNo: target.orderNo, transferAmount: 40, requestId: label() });
   const receipt = await db.receipt.findFirstOrThrow({ where: { orderId: source.id } });
   await expect(runFinancialTransaction(async (tx) => {
     await lockReceiptBalances(tx, [receipt.id]);
@@ -193,7 +194,7 @@ test('transfer competing with receipt rebinding never spends money removed from 
   const receipt = await db.receipt.findFirstOrThrow({ where: { orderId: source.id } });
   const held = await holdOrder(source.id);
   const results = Promise.allSettled([
-    transferInvoiceBalance(actor, { fromOrderId: source.id, toOrderNo: transferTarget.orderNo, transferAmount: 40, requestId: label() }),
+    beginSignedBalanceTransfer(actor, { fromOrderId: source.id, toOrderNo: transferTarget.orderNo, transferAmount: 40, requestId: label() }),
     updateReceiptRecord({ currentUser: actor, receiptId: receipt.id, payload: { receiptNo: receipt.receiptNo,
       date: null, tel: null, orderNo: rebindTarget.orderNo, invNo: null, customerMark: null, payer: null } }),
   ]);
@@ -204,7 +205,7 @@ test('transfer competing with receipt rebinding never spends money removed from 
   expect(settled.find((result) => result.status === 'rejected')).toMatchObject({ reason: { status: expect.any(Number) } });
   const moved = (await db.receipt.findUniqueOrThrow({ where: { id: receipt.id } })).orderId !== source.id;
   expect(await db.balanceTransfer.count({ where: { fromOrderId: source.id } })).toBe(moved ? 0 : 1);
-  expect(Number((await db.order.findUniqueOrThrow({ where: { id: source.id } })).orderBalance)).toBe(moved ? 100 : -10);
+  expect(Number((await db.order.findUniqueOrThrow({ where: { id: source.id } })).orderBalance)).toBe(moved ? 100 : -50);
 });
 
 test('transfer competing with approved receipt deletion cannot leave a half transfer or lost payment', async () => {
@@ -214,41 +215,31 @@ test('transfer competing with approved receipt deletion cannot leave a half tran
   const request = await db.deletionRequest.create({ data: { targetType: 'RECEIPT', targetId: receipt.id, requestedBy: actor.id } });
   const held = await holdOrder(source.id);
   const results = Promise.allSettled([
-    transferInvoiceBalance(actor, { fromOrderId: source.id, toOrderNo: target.orderNo, transferAmount: 40, requestId: label() }),
+    beginSignedBalanceTransfer(actor, { fromOrderId: source.id, toOrderNo: target.orderNo, transferAmount: 40, requestId: label() }),
     reviewDeletionRequest({ currentUser: actor, action: 'approve', requestId: request.id }),
   ]);
   try { await waitForLockWaits(2); } finally { held.release(); }
   await held.done;
   const settled = await results;
   expect(settled.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
-  const exists = Boolean(await db.receipt.findUnique({ where: { id: receipt.id } }));
-  expect(await db.balanceTransfer.count({ where: { fromOrderId: source.id } })).toBe(exists ? 1 : 0);
-  expect((await db.deletionRequest.findUniqueOrThrow({ where: { id: request.id } })).status).toBe(exists ? 'PENDING' : 'APPROVED');
-  expect(Number((await db.order.findUniqueOrThrow({ where: { id: source.id } })).orderBalance)).toBe(exists ? -10 : 100);
+  expect(await db.receipt.findUnique({ where: { id: receipt.id } })).toBeNull();
+  expect(await db.balanceTransfer.count({ where: { fromOrderId: source.id } })).toBe(0);
+  expect((await db.deletionRequest.findUniqueOrThrow({ where: { id: request.id } })).status).toBe('APPROVED');
+  expect(Number((await db.order.findUniqueOrThrow({ where: { id: source.id } })).orderBalance)).toBe(100);
 });
 
-test('transfer reversal competing with a new transfer preserves both balances and intent tombstones', async () => {
+test('archived transfer retains its intent and recovery cannot reserve funds consumed meanwhile', async () => {
   const source = await order();
   const [first, second] = await Promise.all([order(100, 0), order(100, 0)]);
   const input = { fromOrderId: source.id, toOrderNo: first.orderNo, transferAmount: 40, requestId: label() };
-  await transferInvoiceBalance(actor, input);
-  const transfer = await db.balanceTransfer.findFirstOrThrow({ where: { fromOrderId: source.id } });
-  if (!transfer.generatedReceiptId) throw new Error('Transfer receipt was not created');
-  const generatedReceiptId = transfer.generatedReceiptId;
-  const held = await holdOrder(source.id);
-  const results = Promise.allSettled([
-    reverseTransferReceipt({ currentUser: actor, receiptId: generatedReceiptId }),
-    transferInvoiceBalance(actor, { fromOrderId: source.id, toOrderNo: second.orderNo, transferAmount: 40, requestId: label() }),
-  ]);
-  try { await waitForLockWaits(2); } finally { held.release(); }
-  await held.done;
-  const settled = await results;
-  expect(settled[0].status).toBe('fulfilled');
-  const newTransfer = settled[1].status === 'fulfilled';
-  expect(await db.balanceTransfer.count({ where: { fromOrderId: source.id } })).toBe(newTransfer ? 1 : 0);
-  expect(Number((await db.order.findUniqueOrThrow({ where: { id: source.id } })).orderBalance)).toBe(newTransfer ? -10 : -50);
-  expect(Number((await db.order.findUniqueOrThrow({ where: { id: first.id } })).orderBalance)).toBe(100);
-  await transferInvoiceBalance(actor, input);
-  expect(await db.balanceTransfer.count({ where: { id: transfer.id } })).toBe(0);
-  expect(await db.receipt.count({ where: { id: generatedReceiptId } })).toBe(0);
+  const draft = await beginSignedBalanceTransfer(actor, input);
+  await runFinancialTransaction(tx => releaseSignedTransfer(tx, draft.receiptId, actor.id, 'ARCHIVED'));
+  expect((await beginSignedBalanceTransfer(actor, input)).state).toBe('ARCHIVED');
+  const replacement = await beginSignedBalanceTransfer(actor, { fromOrderId: source.id, toOrderNo: second.orderNo, transferAmount: 30, requestId: label() });
+  await expect(runFinancialTransaction(tx => reserveRestoredTransfer(tx, actor, draft.transferId, draft.receiptId)))
+    .rejects.toMatchObject({ status: 409 });
+  await runFinancialTransaction(tx => releaseSignedTransfer(tx, replacement.receiptId, actor.id, 'CANCELLED'));
+  await runFinancialTransaction(tx => reserveRestoredTransfer(tx, actor, draft.transferId, draft.receiptId));
+  expect((await beginSignedBalanceTransfer(actor, input)).receiptId).toBe(draft.receiptId);
+  expect((await listSignedBalanceTransferSources(actor, source.id)).available).toBe('10.00');
 });

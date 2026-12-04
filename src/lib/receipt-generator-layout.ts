@@ -17,6 +17,7 @@ export type ReceiptGeneratorPaymentType = typeof RECEIPT_GENERATOR_PAYMENT_TYPES
 export type ReceiptGeneratorPaymentMode = typeof RECEIPT_GENERATOR_PAYMENT_MODES[number];
 export type ReceiptGeneratorFraisStatus = typeof RECEIPT_GENERATOR_FRAIS_STATUSES[number];
 export type ReceiptGeneratorReceivedBy = typeof RECEIPT_GENERATOR_RECEIVED_BY_OPTIONS[number];
+export type ReceiptTransferOrigin = { reference: string };
 
 type ReceiptGeneratorLayoutInput = {
   receiptNo: string;
@@ -35,6 +36,7 @@ type ReceiptGeneratorLayoutInput = {
   receivedBy?: string | null;
   generatedAt?: Date;
   dateText?: string | null;
+  transferOrigin?: ReceiptTransferOrigin;
 };
 
 export type ReceiptGeneratorLayoutData = {
@@ -53,10 +55,11 @@ export type ReceiptGeneratorLayoutData = {
   balanceBefore: number | null;
   balanceAfter: number | null;
   resteAPayer: string;
-  paymentMode: ReceiptGeneratorPaymentMode;
-  fraisStatus: ReceiptGeneratorFraisStatus;
+  paymentMode: ReceiptGeneratorPaymentMode | 'Transfert interne';
+  fraisStatus: ReceiptGeneratorFraisStatus | 'Sans objet';
   paymentType: ReceiptGeneratorPaymentType;
   receivedBy: string;
+  transferOrigin?: ReceiptTransferOrigin;
 };
 
 const ONES = [
@@ -155,9 +158,11 @@ function buildMotif(paymentType: ReceiptGeneratorPaymentType, invNo: string | nu
 export function buildReceiptGeneratorLayout(input: ReceiptGeneratorLayoutInput): ReceiptGeneratorLayoutData {
   const now = input.generatedAt || new Date();
   const paymentType = normalizeReceiptGeneratorPaymentType(input.paymentType);
-  const paymentMode = normalizeReceiptGeneratorPaymentMode(input.paymentMode);
-  const fraisStatus = normalizeReceiptGeneratorFraisStatus(input.fraisStatus);
-  const receivedBy = normalizeReceiptGeneratorReceivedBy(input.receivedBy);
+  const paymentMode = input.transferOrigin ? 'Transfert interne' : normalizeReceiptGeneratorPaymentMode(input.paymentMode);
+  const fraisStatus = input.transferOrigin ? 'Sans objet' : normalizeReceiptGeneratorFraisStatus(input.fraisStatus);
+  const receivedBy = input.transferOrigin
+    ? (input.receivedBy || RECEIPT_GENERATOR_RECEIVED_BY)
+    : normalizeReceiptGeneratorReceivedBy(input.receivedBy);
   const balanceBefore = input.balanceBefore === null ? null : Number(input.balanceBefore);
   const isDeposit = paymentType === 'Deposit';
   const balanceAfter = balanceBefore === null || isDeposit ? null : Number((balanceBefore - input.usdAmount).toFixed(2));
@@ -171,7 +176,9 @@ export function buildReceiptGeneratorLayout(input: ReceiptGeneratorLayoutInput):
       mark: customerMark,
     }, { fallbackToMark: true })
     || '-';
-  const motif = buildMotif(paymentType, input.invNo, input.orderNo);
+  const motif = input.transferOrigin
+    ? `Transfert de solde - reçu d’origine n° ${input.transferOrigin.reference} pour ${buildPaymentReference(input.invNo, input.orderNo)}`
+    : buildMotif(paymentType, input.invNo, input.orderNo);
   const resteAPayer = isDeposit
     ? ''
     : balanceBefore === null || balanceAfter === null
@@ -198,5 +205,6 @@ export function buildReceiptGeneratorLayout(input: ReceiptGeneratorLayoutInput):
     fraisStatus,
     paymentType,
     receivedBy,
+    ...(input.transferOrigin ? { transferOrigin: input.transferOrigin } : {}),
   };
 }

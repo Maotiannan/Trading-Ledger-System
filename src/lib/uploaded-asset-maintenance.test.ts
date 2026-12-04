@@ -43,6 +43,8 @@ jest.mock('fs/promises', () => ({
 
 jest.mock('@/lib/db', () => ({
   db: {
+    balanceTransfer: { findUnique: jest.fn().mockResolvedValue(null) },
+    deletionRequest: { findFirst: jest.fn().mockResolvedValue(null) },
     systemSetting: {
       findMany: jest.fn(),
     },

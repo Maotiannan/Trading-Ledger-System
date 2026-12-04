@@ -19,6 +19,7 @@ import type { ReceiptPayload } from '@/lib/validators';
 import { attachUploadedAssetByPath } from '@/lib/uploaded-asset-service';
 import { projectPaymentReceiptInTransaction } from '@/lib/email/email-notification-projector';
 import { getSwiftFeePerCopy, lockSwiftDetail, syncSwiftTransferState } from '@/lib/swift-transfer-service';
+import { syncDetailReceiptStatuses, transferConflict } from '@/lib/signed-balance-transfer-guards';
 import { sourceReceiptCustomer } from '@/lib/integrations/mucont-invoice-customer';
 import { promoteUnassociatedDepositOrder } from '@/lib/deposit-order-routing';
 
@@ -379,6 +380,7 @@ export async function markReceiptReceived(params: {
 
   const existingReceipt = await db.receipt.findUnique({
     where: { id: receiptId },
+    include: { generatedByBalanceTransfer: { select: { sourceReceiptId: true, sourceDetailId: true, state: true } } },
   });
   if (!existingReceipt) {
     throw createApiError({
@@ -408,18 +410,27 @@ export async function markReceiptReceived(params: {
   }
 
   const updated = await runInTransaction(async (tx) => {
-    const linkedItems = await tx.detailItem.findMany({ where: { receiptId }, select: { detailId: true } });
+    const edge = existingReceipt.generatedByBalanceTransfer;
+    if (edge?.state === 'VOIDED') throw transferConflict('已作废的转移收据不能签收');
+    const inherited = edge?.state === 'COMPLETED' && edge.sourceDetailId ? edge.sourceReceiptId : null;
+    const physicalId = inherited || receiptId;
+    const linkedItems = await tx.detailItem.findMany({ where: { receiptId: physicalId }, select: { detailId: true } });
+    if ((inherited && !linkedItems.some(item => item.detailId === edge?.sourceDetailId))
+      || (existingReceipt.status === 'TRANSFERRED' && !linkedItems.length)) throw transferConflict('原付款明细关联已变化，不能签收');
     // Match SWIFT mutation lock order: parent detail first, then its receipts.
     for (const detailId of Array.from(new Set(linkedItems.map((item) => item.detailId))).sort()) {
       await lockSwiftDetail(tx, detailId);
     }
-    const receipt = await tx.receipt.update({
-      where: { id: receiptId },
-      data: { status: ReceiptStatus.RECEIVED },
-    });
+    if (inherited || existingReceipt.status === 'TRANSFERRED') {
+      for (const detailId of new Set(linkedItems.map(item => item.detailId))) {
+        await syncDetailReceiptStatuses(tx, detailId, [physicalId], ReceiptStatus.RECEIVED);
+      }
+    } else {
+      await tx.receipt.update({ where: { id: receiptId }, data: { status: ReceiptStatus.RECEIVED } });
+    }
 
     const detailItems = await tx.detailItem.findMany({
-      where: { receiptId },
+      where: { receiptId: physicalId },
       include: { detail: { include: { swifts: true, items: { include: { receipt: true } } } } },
     });
 
@@ -430,8 +441,11 @@ export async function markReceiptReceived(params: {
         if (!summary.isComplete) throw badRequest('请先签收该付款明细的全部SWIFT并确认累计金额达标');
         continue;
       }
+      if (!inherited && existingReceipt.status !== 'TRANSFERRED') {
+        await syncDetailReceiptStatuses(tx, item.detail.id, [physicalId], ReceiptStatus.RECEIVED);
+      }
       const allReceived = item.detail.items.every(
-        (detailItem) => !detailItem.receipt || detailItem.receipt.status === ReceiptStatus.RECEIVED
+        (detailItem) => !detailItem.receipt || detailItem.receipt.status === ReceiptStatus.RECEIVED || detailItem.receipt.status === 'TRANSFERRED'
       );
       if (allReceived) {
         await tx.detail.update({
@@ -441,7 +455,7 @@ export async function markReceiptReceived(params: {
       }
     }
 
-    return receipt;
+    return tx.receipt.findUniqueOrThrow({ where: { id: receiptId } });
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
 
   await recordAuditEvent({

@@ -7,6 +7,7 @@ import { getUploadedAssetCleanupSettings } from '@/lib/system-settings';
 import { runFinancialTransaction } from '@/lib/transaction';
 import { archiveForRecovery, purgeExpiredRecoveryEntries } from '@/lib/recovery-service';
 import { lockReceiptBalances } from '@/lib/order-balance-lock';
+import { releaseSignedTransfer } from '@/lib/signed-balance-transfer';
 
 export async function cleanupExpiredStagedUploadedAssets(input: { now?: Date } = {}) {
   const now = input.now ?? new Date();
@@ -75,7 +76,11 @@ export async function cleanupStaleSigningPendingReceipts(input: { now?: Date } =
     let archived = false;
     await runFinancialTransaction(async (tx) => {
       await lockReceiptBalances(tx, [receipt.id]);
-      const current = await tx.receiptGeneratorSession.findUnique({ where: { id: session.id }, include: { receipt: true } });
+      const current = await tx.receiptGeneratorSession.findUnique({ where: { id: session.id }, include: {
+        receipt: { include: { generatedByBalanceTransfer: { select: { state: true } } } },
+      } });
+      const signedTransfer = current?.receipt?.generatedByBalanceTransfer?.state === 'PENDING_SIGNATURE';
+      if (signedTransfer && await tx.deletionRequest.findFirst({ where: { targetId: receipt.id, targetType: 'RECEIPT', status: 'PENDING' } })) return;
       const claim = await tx.receiptGeneratorSession.updateMany({ where: {
         id: session.id, status: 'PENDING', createdAt: { lte: threshold }, finalImageUrl: null,
         receipt: { is: { status: 'SIGNING_PENDING', imageUrl: null } },
@@ -83,10 +88,11 @@ export async function cleanupStaleSigningPendingReceipts(input: { now?: Date } =
       if (claim.count !== 1 || !current?.receipt) return;
       const histories = await tx.receiptHistory.findMany({ where: { receiptId: current.receipt.id } });
       const editRequests = await tx.receiptEditRequest.findMany({ where: { receiptId: current.receipt.id } });
-      const { receipt: currentReceipt, ...sessionSnapshot } = current;
+      const { receipt: { generatedByBalanceTransfer: _transfer, ...currentReceipt }, ...sessionSnapshot } = current;
+      const balanceTransferId = signedTransfer ? await releaseSignedTransfer(tx, currentReceipt.id, currentReceipt.createdBy, 'ARCHIVED') : null;
       await archiveForRecovery(tx, { kind: 'SIGNING_RECEIPT', resourceId: currentReceipt.id,
         ownerId: currentReceipt.managedById || currentReceipt.createdBy,
-        snapshot: { receipt: currentReceipt, session: sessionSnapshot, histories, editRequests },
+        snapshot: { receipt: currentReceipt, session: sessionSnapshot, histories, editRequests, balanceTransferId },
         files: [current.receiverSignatureUrl, current.payerSignatureUrl].filter((file): file is string => Boolean(file)), now });
       await tx.receiptGeneratorSession.delete({ where: { id: session.id } });
       await tx.receipt.delete({

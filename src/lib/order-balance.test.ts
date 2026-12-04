@@ -27,6 +27,25 @@ describe('order-balance kernel', () => {
     })).toBe(900);
   });
 
+  it('moves only completed amounts and preserves cash received across both orders', () => {
+    const transfers = [{ amount: '299.99' }, { amount: '0.01' }];
+    const source = computeOrderBalanceFromReceipts({
+      amount: 0, receipts: [{ usd: '1000.02', status: 'RECEIVED', outgoingBalanceTransfers: transfers }],
+    });
+    const target = computeOrderBalanceFromReceipts({
+      amount: 500, receipts: [{ usd: '300.00', status: 'RECEIVED' }, { usd: 20, status: 'SIGNING_PENDING' }],
+    });
+    expect(source).toBe(-700.02);
+    expect(target).toBe(200);
+    expect(computeOrderBalanceFromReceipts({
+      amount: 500, receipts: [
+        { usd: 300, status: 'TRANSFERRED' },
+        { usd: 300, status: 'RECEIVED', generatedByBalanceTransfer: { state: 'VOIDED' } },
+        { usd: 74, status: 'Bank_Transfer', generatedByBalanceTransfer: { state: 'LEGACY' } },
+      ],
+    })).toBe(426);
+  });
+
   it.each([
     ReceiptStatus.SR_Received,
     ReceiptStatus.Waiting_SWIFT,

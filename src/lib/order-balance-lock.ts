@@ -3,6 +3,7 @@ import { createApiError } from '@/lib/api-error';
 import type { DbTransactionClient } from '@/lib/transaction';
 import { guardSourceCustomerWrites } from '@/lib/integrations/mucont-invoice-customer';
 import { guardPrepaymentWrites, allocateNewReceipt, guardPrepaymentCustomerRemoval } from '@/lib/prepayments/write-guards';
+import { guardTransferReceiptWrites } from '@/lib/signed-balance-transfer-guards';
 
 export async function lockOrderBalances(tx: DbTransactionClient, ids: Array<string | null | undefined>) {
   for (const id of [...new Set(ids.filter((value): value is string => Boolean(value)))].sort()) {
@@ -68,6 +69,7 @@ export function guardFinancialWrites(tx: DbTransactionClient): DbTransactionClie
                 return [typeof scalar === 'string' ? scalar : scalar?.set, relation?.connect?.id];
               }).filter((id): id is string => Boolean(id));
               await lockReceiptBalances(tx, rows.map((row) => row.id), nextIds);
+              await guardTransferReceiptWrites(tx, receiptIds, method.startsWith('delete'), data);
               await guardSourceCustomerWrites(tx, 'receipt', method, args, rows.map((row) => row.id));
               await guardPrepaymentWrites(guarded, 'receipt', method, args, rows.map((row) => row.id));
             }

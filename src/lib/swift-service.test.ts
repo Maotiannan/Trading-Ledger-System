@@ -5,6 +5,7 @@ import { getNumericSystemSetting } from '@/lib/system-settings';
 import { createSwiftRecord, deleteSwiftRecord, markSwiftReceived, updateSwiftRecord } from './swift-service';
 
 jest.mock('@/lib/db', () => ({ db: {
+  balanceTransfer: { findMany: async () => [] },
   detail: { findUnique: jest.fn(), update: jest.fn() },
   swift: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn(), delete: jest.fn(), updateMany: jest.fn() },
   receipt: { updateMany: jest.fn() }, uploadedAsset: { updateMany: jest.fn() },

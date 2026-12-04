@@ -10,6 +10,7 @@ import {
   reverseBalanceTransferInTransaction,
 } from '@/lib/balance-transfer-reversal-service';
 import { updateOrderBalance, assertReceiptRemovalDoesNotStrandTransfer } from '@/lib/order-balance-service';
+import { protectTransferReceipt } from '@/lib/signed-balance-transfer-guards';
 import {
   resolveReceiptEditBinding,
   syncReceiptDetailItemsForBinding,
@@ -93,6 +94,7 @@ export async function applyReceiptEditInTransaction(
       status: existingReceipt.status,
     });
   }
+  await protectTransferReceipt(tx, receiptId);
 
   const binding = await resolveReceiptEditBinding(tx, {
     currentUserId: currentUser.id,

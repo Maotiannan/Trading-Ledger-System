@@ -78,7 +78,11 @@ describe('dashboard-summary-service', () => {
     mockDb.receipt.count.mockResolvedValue(1);
     mockDb.receipt.aggregate.mockResolvedValue({ _sum: { usd: 9876.5 } });
     mockDb.detail.count.mockResolvedValue(1);
-    mockDb.receipt.findMany.mockResolvedValue([]);
+    mockDb.receipt.findMany.mockResolvedValue([]).mockResolvedValueOnce([
+      { usd: 9876.5, status: 'SR_Received', outgoingBalanceTransfers: [{ amount: 300 }] },
+      { usd: 300, status: 'SR_Received', generatedByBalanceTransfer: { state: 'COMPLETED' } },
+      { usd: 30, status: 'SR_Received', generatedByBalanceTransfer: { state: 'VOIDED' } },
+    ]);
     mockDb.detail.findMany.mockResolvedValue([]);
     mockRepairOrderBalanceCacheIfNeeded.mockResolvedValue({ repaired: false });
     mockDb.deletionRequest.count.mockResolvedValue(1);
@@ -152,12 +156,8 @@ describe('dashboard-summary-service', () => {
 
     expect(summary.unpaidTotal).toBe(1000);
     expect(summary.pendingReceiptsAmount).toBe(9876.5);
-    expect(mockDb.receipt.aggregate).toHaveBeenCalledWith({
-      where: {
-        status: 'SR_Received',
-      },
-      _sum: { usd: true },
-    });
+    expect(summary.pendingReceipts).toBe(2);
+    expect(mockDb.receipt.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { status: 'SR_Received' } }));
     expect(summary.pendingDeletion).toBe(5);
     expect(mockDb.invoice.findMany).toHaveBeenCalledWith(expect.objectContaining({
       select: expect.objectContaining({

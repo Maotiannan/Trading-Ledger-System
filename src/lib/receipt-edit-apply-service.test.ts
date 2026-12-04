@@ -114,6 +114,7 @@ const impact = {
 
 function makeTx() {
   return {
+    balanceTransfer: { findFirst: jest.fn().mockResolvedValue(null) },
     mucontInvoiceGroup: { findUnique: jest.fn() },
     receipt: {
       findUnique: jest.fn().mockResolvedValue(existingReceipt),

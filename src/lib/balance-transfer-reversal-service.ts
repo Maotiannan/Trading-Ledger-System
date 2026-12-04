@@ -1,4 +1,5 @@
 import { UserRole } from '@prisma/client';
+import { voidSignedBalanceTransfer } from '@/lib/signed-balance-transfer';
 import { lockOrderBalances } from '@/lib/order-balance-lock';
 import { createApiError } from '@/lib/api-error';
 import { db } from '@/lib/db';
@@ -424,6 +425,8 @@ export async function reverseTransferReceipt(params: {
         select: {
           id: true,
           generatedReceiptId: true,
+          sourceReceiptId: true,
+          state: true,
         },
       },
     },
@@ -466,6 +469,7 @@ export async function reverseTransferReceipt(params: {
   if (!transfer || transfer.generatedReceiptId !== receipt.id) {
     throw conflict('该收据没有可撤销的余额转移关联', { receiptId });
   }
+  if (transfer.state && transfer.state !== 'LEGACY') return voidSignedBalanceTransfer(currentUser, receipt.id);
 
   const result = await runInTransaction((tx) => reverseBalanceTransferInTransaction(tx, {
     currentUser,

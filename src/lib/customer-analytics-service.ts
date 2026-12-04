@@ -22,6 +22,8 @@ import type {
 } from '@/lib/customer-analytics-types';
 import { db } from '@/lib/db';
 import { logger } from '@/lib/logger';
+import { effectiveReceiptAmount, type OrderBalanceReceiptInput } from '@/lib/order-balance';
+import { receiptTransferAmountSelect } from '@/lib/prepayments/balance-select';
 import type { CurrentUser } from '@/lib/request-auth';
 import {
   buildCustomerVisibilityWhere,
@@ -49,7 +51,9 @@ type RawAnalyticsOrder = {
     invNo: string;
     releaseDate: Date | null;
   };
-  receipts?: Array<CustomerAnalyticsReceiptInput & { funding?: { id: string } | null }>;
+  receipts?: Array<CustomerAnalyticsReceiptInput & OrderBalanceReceiptInput & {
+    generatedByBalanceTransfer?: { state: string; completedAt?: Date | null } | null;
+  }>;
   paymentAllocations?: Array<{ id: string; amount: CustomerAnalyticsReceiptInput['usd']; appliedAt: Date | null;
     funding: { active: boolean; receipt: CustomerAnalyticsReceiptInput | null } }>;
 };
@@ -88,6 +92,8 @@ const receiptCalculationSelect = {
   createdAt: true,
   isDeposit: true,
   funding: { select: { id: true } },
+  ...receiptTransferAmountSelect,
+  generatedByBalanceTransfer: { select: { state: true, completedAt: true } },
 } as const satisfies Prisma.ReceiptSelect;
 
 function orderWithReceiptsSelect(receiptWhere: Prisma.ReceiptWhereInput): Prisma.OrderSelect {
@@ -135,8 +141,14 @@ export function normalizeAnalyticsOrders(rows: RawAnalyticsOrder[], metric: Cust
     invNo: row.invoice.invNo,
     releaseDate: row.invoice.releaseDate,
     amount: row.amount,
-    receipts: metric === 'annual-amount' ? [] : metric === 'payment-capacity' ? (row.receipts || []) : [
-      ...(row.receipts || []).filter(receipt => !receipt.funding),
+    receipts: metric === 'annual-amount' ? [] : metric === 'payment-capacity'
+      ? (row.receipts || []).filter(receipt => !receipt.generatedByBalanceTransfer || receipt.generatedByBalanceTransfer.state === 'LEGACY')
+        .map(receipt => receipt.status === 'TRANSFERRED' ? { ...receipt, status: 'RECEIVED' } : receipt)
+      : [
+      ...(row.receipts || []).filter(receipt => !receipt.funding).map(receipt => {
+        const postingTime = receipt.generatedByBalanceTransfer?.completedAt;
+        return { ...receipt, usd: effectiveReceiptAmount(receipt), date: postingTime || receipt.date };
+      }),
       ...(row.paymentAllocations || []).flatMap(allocation => {
         const receipt = allocation.funding.receipt;
         if (!allocation.funding.active || !receipt || receipt.status === 'SIGNING_PENDING') return [];

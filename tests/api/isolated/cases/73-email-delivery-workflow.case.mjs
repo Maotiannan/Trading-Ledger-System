@@ -84,17 +84,17 @@ async function createDirectReceipt(t, input) {
 }
 
 async function finalizeSignedReceipt(t, input) {
-  const session = await t.request('POST', '/api/receipt-generator', {
+  const opened = input.opened || (await t.request('POST', '/api/receipt-generator', {
     json: {
       action: 'create-session', operationId: crypto.randomUUID(),
       orderNo: input.orderNo,
       usdAmount: input.amount,
     },
     expectedStatus: 200,
-  });
-  const sessionId = String(session.data?.data?.sessionId || '');
-  const receiptId = String(session.data?.data?.receiptId || '');
-  const receiptNo = String(session.data?.data?.receiptNo || '');
+  })).data?.data;
+  const sessionId = String(opened?.sessionId || '');
+  const receiptId = String(opened?.receiptId || '');
+  const receiptNo = String(opened?.receiptNo || '');
   t.assertOk(Boolean(sessionId && receiptId && receiptNo), 'signed receipt draft created');
 
   const beforeFinalize = await listNotifications(t, receiptNo);
@@ -123,7 +123,8 @@ async function finalizeSignedReceipt(t, input) {
   });
   await Promise.all([submit(),submit()]);
   const afterFinalize = await listNotifications(t, receiptNo);
-  t.assertEqual(rows(afterFinalize).filter(row=>row.receiptNo === receiptNo).length,1,'retries project a single notification');
+  t.assertEqual(rows(afterFinalize).filter(row=>row.receiptNo === receiptNo).length, input.opened ? 0 : 1,
+    input.opened ? 'a signed internal transfer never projects a new cash notification' : 'retries project a single notification');
   const task = rows(afterFinalize).find((row) => row.receiptNo === receiptNo);
   t.assertEqual(task?.status, 'PENDING', 'signed receipt creates its task only after finalization');
   return { receiptId, receiptNo, task };
@@ -256,7 +257,7 @@ export default async function run(t) {
   );
   const sourceOrder = findOrder(sourceInvoiceSearch, transferSourceOrderNo)?.order;
   t.assertOk(Boolean(sourceOrder?.id), 'balance transfer source pool order is available');
-  await t.request('PUT', '/api/invoice', {
+  const transfer = await t.request('PUT', '/api/invoice', {
     json: {
       action: 'transferBalance',
       requestId: t.unique('transfer-intent'),
@@ -266,6 +267,7 @@ export default async function run(t) {
     },
     expectedStatus: 200,
   });
+  await finalizeSignedReceipt(t, { suffix: suffix + '-transfer', opened: transfer.data.data });
   const paymentTasksAfterTransfer = rows(await listNotifications(t, suffix))
     .filter((row) => row.type === 'PAYMENT_RECEIVED');
   t.assertEqual(paymentTasksAfterTransfer.length, paymentCountBeforeTransfer, 'balance transfer creates no additional payment task');

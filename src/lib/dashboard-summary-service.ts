@@ -7,7 +7,9 @@ import {
   type DashboardCustomerOutstanding,
   type DashboardReleasedInvoice,
 } from '@/lib/dashboard-customer-outstanding';
-import { compareStoredOrderBalance } from '@/lib/order-balance';
+import { compareStoredOrderBalance, effectiveReceiptAmount } from '@/lib/order-balance';
+import { receiptTransferAmountSelect } from '@/lib/prepayments/balance-select';
+import { addMoney } from '@/lib/money';
 import { logger } from '@/lib/logger';
 import type { CurrentUser } from '@/lib/request-auth';
 import {
@@ -57,8 +59,7 @@ export async function getDashboardSummary(currentUser: CurrentUser): Promise<Das
   const [
     invoiceCount,
     visibleInvoices,
-    pendingReceipts,
-    pendingReceiptsAmountAgg,
+    pendingReceiptRows,
     waitingSwift,
     recentReceipts,
     recentDetails,
@@ -72,18 +73,12 @@ export async function getDashboardSummary(currentUser: CurrentUser): Promise<Das
       where: invoiceWhere,
       select: dashboardOutstandingInvoiceSelect(orderWhere),
     }),
-    db.receipt.count({
+    db.receipt.findMany({
       where: {
         ...receiptWhere,
         status: 'SR_Received',
       },
-    }),
-    db.receipt.aggregate({
-      where: {
-        ...receiptWhere,
-        status: 'SR_Received',
-      },
-      _sum: { usd: true },
+      select: { usd: true, status: true, ...receiptTransferAmountSelect },
     }),
     db.detail.count({
       where: {
@@ -141,8 +136,8 @@ export async function getDashboardSummary(currentUser: CurrentUser): Promise<Das
   return {
     invoiceCount,
     unpaidTotal: outstandingSnapshot.unpaidTotal,
-    pendingReceipts,
-    pendingReceiptsAmount: Number(pendingReceiptsAmountAgg._sum.usd ?? 0),
+    pendingReceipts: pendingReceiptRows.filter(row => row.generatedByBalanceTransfer?.state !== 'VOIDED').length,
+    pendingReceiptsAmount: addMoney(pendingReceiptRows.map(effectiveReceiptAmount)).toNumber(),
     waitingSwift,
     pendingDeletion: pendingDeletionRequests
       + pendingReceiptEditRequests

@@ -57,6 +57,48 @@ async function createCustomerAndInvoice(page: Page, suffix: string) {
   return { mark, orderNo, invNo };
 }
 
+test('admin signs a balance transfer and can see the original in the all-states filter', async ({ page, request }) => {
+  await ensureAdminInitialized(request);
+  await loginAsAdmin(page);
+  const suffix = uniqueSuffix('signed-move');
+  const { mark, orderNo: target } = await createCustomerAndInvoice(page, suffix);
+  const source = `${mark}-02`;
+  const reference = suffix.toUpperCase();
+  const api = page.context().request;
+  expect((await api.post('/api/receipt', { data: {
+    action: 'direct-create', receiptNo: reference, orderNo: source, customerMark: mark, payer: mark,
+    usd: 300, isDeposit: true,
+  } })).ok()).toBeTruthy();
+
+  await page.goto('/invoices');
+  await page.getByText('DEPOSIT_POOL', { exact: true }).click();
+  const depositTransfer = page.getByRole('row', { name: new RegExp(source, 'i') }).getByTitle(/转移余额|Transfer Balance/);
+  await expect(depositTransfer).toBeVisible();
+  await depositTransfer.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByLabel(/原收据|Source receipt/)).not.toHaveValue('');
+  await dialog.getByPlaceholder(/输入目标订单号|Enter target order number/).fill(target);
+  await dialog.getByRole('button', { name: /进入签名|Continue to signing/ }).click();
+  await page.waitForURL(/\/receipt-generator\//);
+  await drawSignature(page.locator('[data-testid="receiver-signature-pad"] canvas'));
+  await drawSignature(page.locator('[data-testid="payer-signature-pad"] canvas'));
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: /确认并生成收据|Confirm and generate receipt/i }).evaluate((button: HTMLButtonElement) => button.click());
+  const signedNo = (await download).suggestedFilename().replace(/\.png$/i, '');
+  await expect(page).toHaveURL(/\/receipts$/);
+  const transferred = page.getByRole('row').filter({ has: page.getByRole('cell', { name: reference, exact: true }) });
+  const signed = page.getByRole('row').filter({ has: page.getByRole('cell', { name: signedNo, exact: true }) });
+  await expect(signed.getByTitle(/查看图片|View image/i)).toBeVisible();
+  await expect(transferred).toHaveCount(0);
+  await page.getByRole('button', { name: /状态筛选|Status Filter/ }).click();
+  await page.getByRole('checkbox', { name: /全选状态|Select all statuses/ }).check();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: /查询|Search/, exact: true }).first().click();
+  await expect(transferred).toBeVisible();
+  await transferred.locator('summary').click();
+  await expect(transferred.getByText(signedNo, { exact: false })).toBeVisible();
+});
+
 test('admin can generate a signed receipt and return to receipt list with attached image', async ({ page, request }) => {
   await ensureAdminInitialized(request);
   await loginAsAdmin(page);

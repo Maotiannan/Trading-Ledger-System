@@ -82,6 +82,8 @@ test('logging into a different account never paints old customer data, including
   await sidebar.getByTestId('sidebar-nav-customers').click();
   await expect(page).toHaveURL(/\/customers$/);
   await expect(page.getByText(mark, { exact: true }).first()).toBeVisible();
+  const pageErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
   const queryReady = Promise.withResolvers<void>();
   const releaseLate = Promise.withResolvers<void>();
   const lateFinished = Promise.withResolvers<void>();
@@ -118,4 +120,5 @@ test('logging into a different account never paints old customer data, including
   await lateFinished.promise;
   await expect(page.getByText(mark, { exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => Reflect.get(window, '__sessionSwitch'))).toEqual({ sawOld: false });
+  expect(pageErrors).toEqual([]);
 });

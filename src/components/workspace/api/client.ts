@@ -257,13 +257,23 @@ export async function apiCall(endpoint: string, options: RequestInit = {}) {
     ...options.headers,
   };
 
-  const response = await fetch(`/api/${endpoint}`, {
-    ...options,
-    credentials: 'include',
-    headers,
-  });
-
-  return parseWorkspaceResponse(response, generation);
+  try {
+    const response = await fetch(`/api/${endpoint}`, {
+      ...options,
+      credentials: 'include',
+      headers,
+    });
+    return await parseWorkspaceResponse(response, generation);
+  } catch (error) {
+    if (generation === workspaceGeneration) throw error;
+    const method = (options.method || 'GET').toUpperCase();
+    if (method === 'GET' || method === 'HEAD') {
+      // Background list readers may not attach a rejection handler. They must
+      // receive neither old payloads nor unhandled errors after a session change.
+      return { success: false, code: 'WORKSPACE_SESSION_CHANGED' };
+    }
+    throw sessionChangedError();
+  }
 }
 
 export async function apiUploadCall(endpoint: string, formData: FormData, options: ApiUploadOptions = {}) {
@@ -673,8 +683,7 @@ export async function fetchCustomerCandidatesByMark(mark: string): Promise<{ suc
   const generation = workspaceGeneration;
   const promise = (async () => {
     const result = await apiCall(`customer?mark=${encodeURIComponent(normalized)}`);
-    if (generation !== workspaceGeneration) throw sessionChangedError();
-    if (!result.success || !Array.isArray(result.data)) {
+    if (generation !== workspaceGeneration || !result.success || !Array.isArray(result.data)) {
       return { success: false, data: [] as CustomerMarkApiRow[] };
     }
     const rows = result.data as CustomerMarkApiRow[];

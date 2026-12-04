@@ -363,7 +363,6 @@ it('keeps same-account prefetches but discards the previous session after a swit
   fetchMock.mockImplementationOnce(() => new Promise(resolve => { finishList = resolve; }));
   const old = prefetchApiResult('customer/fixes');
   const list = apiCall('customer');
-  const rejection = expect(list).rejects.toHaveProperty('code', 'WORKSPACE_SESSION_CHANGED');
   setWorkspaceApiAccount(null);
   setWorkspaceApiAccount('branch-b');
   expect(peekPrefetchedApiResult('customer')).toBeNull();
@@ -373,7 +372,7 @@ it('keeps same-account prefetches but discards the previous session after a swit
   finishOld(response('branch-a-customer'));
   finishList(response('branch-a-customer'));
   await expect(old).resolves.toBeNull();
-  await rejection;
+  await expect(list).resolves.toEqual({ success: false, code: 'WORKSPACE_SESSION_CHANGED' });
   expect(peekPrefetchedApiResult('customer/fixes')).toEqual({ success: true, data: [{ id: 'branch-b-customer' }] });
   expect(fetchMock).toHaveBeenCalledTimes(3);
   setWorkspaceApiAccount(null);

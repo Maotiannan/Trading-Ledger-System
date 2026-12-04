@@ -2,6 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import ExcelJS from 'exceljs';
+import sharp from 'sharp';
 import { PDFDocument, PDFArray, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 
 const { PrismaClient } = createRequire(import.meta.url)('@prisma/client');
@@ -90,8 +91,34 @@ export default async function run(t) {
     const imageUrl = '/upload/images/' + imageName;
     await writeFile(path.join(process.env.UPLOAD_DIR, imageName), 'Printed reference: ' + hidden.receiptNo);
     await db.receipt.update({ where: { id: incoming.id }, data: { imageUrl, imageName } });
+    const largeName = mark + '-large.jpg';
+    const largeUrl = '/upload/images/' + largeName;
+    const paper = Buffer.alloc(2200 * 3000 * 3);
+    let noise = 1;
+    for (let pixel = 0; pixel < paper.length; pixel += 3) {
+      noise = (Math.imul(noise, 1664525) + 1013904223) >>> 0;
+      paper[pixel] = paper[pixel + 1] = paper[pixel + 2] = 230 + (noise >>> 28);
+    }
+    const text = Buffer.from(`<svg width="2200" height="3000" xmlns="http://www.w3.org/2000/svg">
+      <text x="180" y="270" font-size="100" font-family="sans-serif" fill="#203855">SYNTHETIC RECEIPT</text>
+      <text x="180" y="430" font-size="60" font-family="sans-serif" fill="#203855">ORDER DEMO-001 / USD 1234.56</text>
+      <path d="M185 1600 Q350 1300 300 1700 T550 1600" fill="none" stroke="#1b4288" stroke-width="9"/>
+    </svg>`);
+    const original = await sharp(paper, { raw: { width: 2200, height: 3000, channels: 3 } })
+      .composite([{ input: text }]).jpeg({ quality: 94 }).toBuffer();
+    await writeFile(path.join(process.env.UPLOAD_DIR, largeName), original);
+    const signedName = mark + '-signed.jpg';
+    await writeFile(path.join(process.env.UPLOAD_DIR, signedName), original);
+    await Promise.all([
+      db.receipt.update({ where: { id: first.id }, data: { imageUrl: largeUrl, imageName: largeName } }),
+      db.receipt.update({ where: { id: moved.id }, data: { imageUrl: '/upload/images/' + signedName, imageName: signedName } }),
+    ]);
+    const previewPath = id => '/api/receipt?action=preview-image&receiptId=' + encodeURIComponent(id);
+    const preview = (id, method = 'GET', headers = {}) =>
+      fetch(new URL(previewPath(id), t.baseUrl), { method, headers: { cookie: t.cookieHeader(), ...headers } });
 
     await t.logout();
+    t.assertEqual((await preview(first.id)).status, 401, 'preview requires login');
     await t.login(bEmail, password);
     const get = path => t.request('GET', path, { expectedStatus: 200 }).then(result => result.data.data);
     const binary = async path => {
@@ -139,6 +166,44 @@ export default async function run(t) {
     const assetPath = '/api/upload-image?' + query('path', imageUrl);
     await t.request('GET', assetPath, { expectedStatus: 403 });
     await t.request('HEAD', assetPath, { headers: { 'If-None-Match': '*' }, expectedStatus: 403 });
+    const denied = await preview(incoming.id, 'HEAD', { 'If-None-Match': '*' });
+    t.assertEqual(denied.status, 403, 'conditional HEAD still checks the signed transfer source');
+    t.assertEqual(denied.headers.get('cache-control'), 'private, no-store', 'denial is not cached');
+    t.assertEqual((await preview(hidden.id)).status, 404, 'another branch receipt is not exposed');
+    t.assertEqual((await preview('')).status, 400, 'receipt ID is required');
+    t.assertEqual((await preview(legacy.id)).status, 404, 'receipt without an image returns not found');
+    const coldHead = await preview(first.id, 'HEAD');
+    t.assertEqual(coldHead.status, 200, 'cold HEAD is authorized');
+    t.assertEqual((await coldHead.arrayBuffer()).byteLength, 0, 'cold HEAD has no body');
+    const coldStart = performance.now();
+    const response = await preview(first.id);
+    t.assertEqual(response.status, 200, 'receipt preview is readable');
+    t.assertEqual(response.headers.get('content-type'), 'image/jpeg', 'preview is JPEG');
+    t.assertEqual(response.headers.get('cache-control'), 'private, no-cache', 'preview must be revalidated');
+    t.assertOk(response.headers.get('vary')?.toLowerCase().split(/\s*,\s*/).includes('cookie'),
+      'preview varies by authentication cookie');
+    const etag = response.headers.get('etag');
+    t.assertOk(etag?.startsWith('W/"'), 'ordinary previews have a weak validator');
+    const jpeg = Buffer.from(await response.arrayBuffer());
+    const coldMs = performance.now() - coldStart;
+    const metadata = await sharp(jpeg).metadata();
+    t.assertOk(metadata.isProgressive && metadata.height === 1280 && jpeg.length < original.length,
+      'large scan is served as a smaller progressive JPEG');
+    const hotHead = await preview(first.id, 'HEAD');
+    t.assertEqual(hotHead.headers.get('content-length'), String(jpeg.length), 'warm HEAD can return representation metadata');
+    t.assertEqual((await hotHead.arrayBuffer()).byteLength, 0, 'warm HEAD has no body');
+    const hotStart = performance.now();
+    const revalidated = await preview(first.id, 'GET', { 'If-None-Match': etag });
+    t.assertEqual(revalidated.status, 304, 'ordinary receipt revalidates with no image payload');
+    t.assertEqual((await revalidated.arrayBuffer()).byteLength, 0, '304 is bodyless');
+    console.log(`receipt-preview fixture: original=${original.length}B preview=${jpeg.length}B cold=${coldMs.toFixed(0)}ms revalidate=${(performance.now() - hotStart).toFixed(0)}ms`);
+    const signed = await preview(moved.id, 'GET', { 'If-None-Match': '*' });
+    t.assertEqual(signed.status, 200, 'signed transfer still serves full preview with a wildcard validator');
+    t.assertEqual(signed.headers.get('cache-control'), 'private, no-store', 'signed preview is not cached by browsers');
+    t.assertEqual(signed.headers.get('etag'), null, 'signed preview does not expose a validator');
+    await signed.arrayBuffer();
+    t.assertOk((await binary('/api/upload-image?' + query('path', largeUrl))).equals(original),
+      'previewing never alters original upload bytes');
     const archive = await get('/api/receipt?status=VOIDED');
     t.assertEqual(JSON.stringify(archive.map(row => [row.id, row.signedTransferState])), JSON.stringify([[voided.id, 'VOIDED']]),
       'voided is retained and independently searchable');
@@ -180,7 +245,13 @@ export default async function run(t) {
     const allowedImage = await t.request('GET', assetPath, { expectedStatus: 200 });
     t.assertOk(allowedImage.text.includes(hidden.receiptNo), 'manager authorized for the source still receives the original bytes');
     t.assertEqual(allowedImage.headers.get('cache-control'), 'private, no-store', 'signed transfer image is not retained in browser cache');
+    const fallback = await preview(incoming.id, 'GET', { 'If-None-Match': '*' });
+    t.assertEqual(fallback.status, 200, 'authorized corrupt-image fallback streams its original bytes');
+    t.assertEqual(fallback.headers.get('etag'), null, 'sensitive original fallback has no validator');
+    t.assertOk((await fallback.text()).includes(hidden.receiptNo), 'fallback yields the exact fixture content');
     await t.logout();
+    t.assertEqual((await preview(first.id, 'GET', { 'If-None-Match': etag })).status, 401,
+      'a warm preview and matching validator do not survive logout');
   } finally {
     await db.$disconnect();
   }

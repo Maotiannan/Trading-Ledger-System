@@ -18,6 +18,10 @@ describe('api-catalog consistency', () => {
     expect(findAction('/api/receipt', 'list-edit-requests')?.method).toBe('POST');
   });
 
+  it('should expose receipt image previews by receipt ID', () => {
+    expect(findAction('/api/receipt', 'preview-image')?.method).toBe('GET');
+  });
+
   it('should expose detail and swift edit approval actions', () => {
     expect(findAction('/api/detail', 'request-edit')?.method).toBe('POST');
     expect(findAction('/api/detail', 'review-edit')?.method).toBe('POST');

@@ -265,5 +265,19 @@ test.describe('mobile signed receipt flow', () => {
     await expect(receiptRow).toBeVisible();
     await expect(receiptRow.getByTitle(/查看图片|View image/i)).toBeVisible();
     await expect(receiptRow.getByTitle(/继续签名|Resume signing/i)).toHaveCount(0);
+    const originalRequests: string[] = [];
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === '/api/upload-image') originalRequests.push(request.url());
+    });
+    const previewResponse = page.waitForResponse(response =>
+      new URL(response.url()).searchParams.get('action') === 'preview-image' && response.status() === 200,
+    );
+    await receiptRow.getByTitle(/查看图片|View image/i).click();
+    expect((await previewResponse).headers()['content-type']).toBe('image/jpeg');
+    const preview = page.getByRole('img', { name: /收据图片|Receipt image/i });
+    await expect(preview).toBeVisible();
+    await expect.poll(() => preview.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+    await expect(page.getByRole('link', { name: /查看原图|View original/i })).toHaveAttribute('href', /^\/api\/upload-image\?/);
+    expect(originalRequests).toEqual([]);
   });
 });

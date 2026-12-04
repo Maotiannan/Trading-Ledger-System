@@ -506,6 +506,14 @@ export function getDisplayImageUrl(rawUrl: string): string {
   return rawUrl;
 }
 
+export function getReceiptImageUrls(receiptId: string | undefined, imageUrl: string) {
+  const originalUrl = getDisplayImageUrl(imageUrl);
+  const url = receiptId && imageUrl.startsWith('/upload/images/')
+    ? `/api/receipt?action=preview-image&receiptId=${encodeURIComponent(receiptId)}`
+    : originalUrl;
+  return { url, originalUrl };
+}
+
 export function toDateInputValue(value: string | null | undefined): string {
   if (!value) return '';
   const date = new Date(value);

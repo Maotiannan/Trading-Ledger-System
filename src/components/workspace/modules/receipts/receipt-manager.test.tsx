@@ -430,7 +430,8 @@ describe('ReceiptManager', () => {
     });
 
     expect(mockSetViewingImage).toHaveBeenCalledWith({
-      url: '/upload/images/receipts/ocr/ab.jpg',
+      url: '/api/receipt?action=preview-image&receiptId=receipt-990',
+      originalUrl: '/api/upload-image?path=%2Fupload%2Fimages%2Freceipts%2Focr%2Fab.jpg',
       alt: '收据图片',
       orderNo: 'AB-13B',
       invNo: 'Un_Associated',

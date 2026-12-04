@@ -38,12 +38,33 @@ try{
   await measure('ocr-first-12MP',recognize);
   await measure('ocr-overlap-2',()=>Promise.all([recognize(),recognize()]));
   assert.equal(fs.readFileSync(path.join(meta,'ocr.jsonl'),'utf8').trim().split('\n').length,3);
+  let receiptId;
   await measure('receipt-attach-and-download',async()=>{
     const r=await t.request('POST','/api/receipt',{json:{action:'confirm',imagePath:image.path,imageName:image.name,receiptNo:'PROFILE-OCR',
       orderNo:'PROFILEMARK-01',usd:10,customerMark:'PROFILEMARK',customerName:'PROFILEMARK'},expectedStatus:200});
-    assert(r.data?.success);const got=await fetch(t.baseUrl+'/api/upload-image?'+new URLSearchParams({path:image.path}),{headers:{cookie:t.cookieHeader()}});
+    assert(r.data?.success);receiptId=r.data.data?.id;
+    const got=await fetch(t.baseUrl+'/api/upload-image?'+new URLSearchParams({path:image.path}),{headers:{cookie:t.cookieHeader()}});
     assert.equal(got.status,200);assert.deepEqual(Buffer.from(await got.arrayBuffer()),jpeg);
   });
+  if (process.env.PROFILE_RECEIPT_PREVIEW === '1') {
+    assert(receiptId);
+    const url=t.baseUrl+'/api/receipt?'+new URLSearchParams({action:'preview-image',receiptId});
+    let etag, previewBytes;
+    await measure('receipt-preview-cold',async()=>{
+      const r=await fetch(url,{headers:{cookie:t.cookieHeader()}});
+      assert.equal(r.status,200);assert.equal(r.headers.get('content-type'),'image/jpeg');
+      const preview=Buffer.from(await r.arrayBuffer());previewBytes=preview.length;
+      const info=await sharp(preview).metadata();
+      assert.equal(info.width,960);assert(info.isProgressive);assert(previewBytes<jpeg.length);
+      etag=r.headers.get('etag');assert(etag);
+    });
+    await measure('receipt-preview-revalidate',async()=>{
+      const r=await fetch(url,{headers:{cookie:t.cookieHeader(),'if-none-match':etag}});
+      assert.equal(r.status,304);assert.equal((await r.arrayBuffer()).byteLength,0);
+    });
+    assert.equal((await fetch(url,{headers:{'if-none-match':etag}})).status,401);
+    console.log('RECEIPT_PREVIEW_BYTES '+JSON.stringify({original:jpeg.length,preview:previewBytes}));
+  }
   await measure('signed-receipt-finalize',()=>signedReceipt(t));
   await t.loginAdmin();
   const xlsx=path.join(folder,'orders.xlsx'), book=new ExcelJS.Workbook(), ws=book.addWorksheet('Orders');

@@ -50,13 +50,14 @@ describe('OrderHistoryDialog', () => {
           status: 'RECEIVED',
           date: '2026-08-03',
           createdAt: '2026-08-03T08:00:00.000Z',
-          imageUrl: '/upload/receipt-2.png',
+          imageUrl: '/upload/images/receipt-2.png',
         }]}
         onOpenChange={() => undefined}
       />,
     );
 
     fireEvent.click(screen.getByRole('button', { name: '0010002' }));
-    expect(screen.getByAltText('Receipt image')).toBeInTheDocument();
+    expect(screen.getByAltText('Receipt image')).toHaveAttribute('src', '/api/receipt?action=preview-image&receiptId=receipt-2');
+    expect(screen.getByRole('link', { name: 'View original' })).toHaveAttribute('href', '/api/upload-image?path=%2Fupload%2Fimages%2Freceipt-2.png');
   });
 });

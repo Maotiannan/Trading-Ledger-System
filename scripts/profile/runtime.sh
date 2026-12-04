@@ -70,7 +70,8 @@ rc=0; in_app_net node scripts/profile/queries.mjs || rc=$?
 if [[ $rc != 0 ]];then docker logs "$app" --tail 45;exit "$rc";fi
 sleep 20; printf 'PROFILE_COOLED ';cat "$METRICS_DIR/current";echo
 if [[ ${PROFILE_BUSINESS:-1} == 1 ]]; then
-  in_app_net node scripts/profile/business.mjs || { docker logs "$app" --tail 25; docker logs "$stub" --tail 5; exit 1; }
+  preview=0; [[ "$image" != ledger-profile:baseline ]] && preview=1
+  in_app_net env PROFILE_RECEIPT_PREVIEW="$preview" node scripts/profile/business.mjs || { docker logs "$app" --tail 25; docker logs "$stub" --tail 5; exit 1; }
 fi
 if [[ "$image" == ledger-profile:candidate ]];then
   node -e 'const s=JSON.parse(require("fs").readFileSync(process.env.METRICS_DIR+"/current","utf8")); if(s.created!==1)throw Error("Expected one PrismaClient, observed "+s.created)'

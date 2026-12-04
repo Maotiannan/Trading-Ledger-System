@@ -36,8 +36,8 @@ import { useReceiptCustomerLookup, useReceiptForms, useReceiptActions, useReceip
 import type { ReceiptEditablePatch } from '@/lib/receipt-edit-types';
 import { Plus, Upload, PenSquare } from 'lucide-react';
 
-const receiptStatusOptions = ['SIGNING_PENDING', 'SR_Received', 'Waiting_SWIFT', 'Bank_Transfer', 'RECEIVED', 'TRANSFERRED'] as const;
-const defaultReceiptStatuses = receiptStatusOptions.filter((status) => status !== 'RECEIVED' && status !== 'TRANSFERRED');
+const receiptStatusOptions = ['SIGNING_PENDING', 'SR_Received', 'Waiting_SWIFT', 'Bank_Transfer', 'RECEIVED', 'TRANSFERRED', 'VOIDED'] as const;
+const defaultReceiptStatuses = receiptStatusOptions.filter((status) => status !== 'RECEIVED' && status !== 'TRANSFERRED' && status !== 'VOIDED');
 
 type ReceiptFilterState = {
   search: string;
@@ -497,11 +497,11 @@ export function ReceiptManager() {
                     <Label key={status} className="flex items-center gap-2 text-sm font-normal">
                       <input
                         type="checkbox"
-                        aria-label={status}
+                        aria-label={status === 'VOIDED' ? tx('已作废', 'Voided') : status}
                         checked={statusFilter.includes(status)}
                         onChange={() => toggleStatusFilter(status)}
                       />
-                      <span>{status}</span>
+                      <span>{status === 'VOIDED' ? tx('已作废', 'Voided') : status}</span>
                     </Label>
                   ))}
                 </div>

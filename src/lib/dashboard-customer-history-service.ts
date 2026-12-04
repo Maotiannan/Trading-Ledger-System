@@ -101,7 +101,7 @@ export async function searchDashboardCustomers(
 
 export async function getDashboardCustomerHistory(
   currentUser: CurrentUser,
-  input: Omit<CustomerHistoryReadInput, 'orderName' | 'customerWhere' | 'orderWhere' | 'receiptWhere'>,
+  input: Omit<CustomerHistoryReadInput, 'orderName' | 'customerWhere' | 'orderWhere' | 'receiptWhere' | 'ownerIds'>,
 ) {
   const ownerIds = await getOwnerVisibleIds(currentUser);
   const customerWhere = buildCustomerVisibilityWhere(ownerIds);
@@ -113,6 +113,7 @@ export async function getDashboardCustomerHistory(
     customerWhere,
     orderWhere,
     receiptWhere,
+    ownerIds,
   });
   const customerOrderWhere: Prisma.OrderWhereInput = {
     AND: [orderWhere, { customerId: history.data.customer.id }],

@@ -11,7 +11,8 @@ import {
 } from '@/components/workspace/modules/receipts/components/receipt-image-preview-dialog';
 import { getDisplayImageUrl } from '@/components/workspace/api/client';
 import { formatAppDateTime } from '@/lib/app-time';
-import { formatUsdAmount } from '@/lib/display-format';
+import { formatReceiptHistoryAmount, receiptHistoryStatusLabel } from '@/lib/receipt-history-labels';
+import { HistoryPaymentSource } from '@/components/workspace/modules/shared/history-payment-source';
 import { useState } from 'react';
 
 export type OrderHistoryDialogProps = {
@@ -77,7 +78,8 @@ export function OrderHistoryDialog({
               <TableRow>
                 <TableHead>{tx('收据号', 'Receipt No.')}</TableHead>
                 <TableHead>{tx('付款人', 'Payer')}</TableHead>
-                <TableHead>{tx('本票付款', 'Applied to This Order')}</TableHead>
+                <TableHead>{tx('原票金额', 'Original Amount')}</TableHead>
+                <TableHead>{tx('有效抵扣', 'Applied to This Order')}</TableHead>
                 <TableHead>{tx('状态', 'Status')}</TableHead>
                 <TableHead>{tx('日期', 'Date')}</TableHead>
                 <TableHead>{tx('创建时间', 'Created At')}</TableHead>
@@ -98,31 +100,28 @@ export function OrderHistoryDialog({
                     ) : row.sourceRestricted ? tx('转入款项', 'Transferred payment') : (row.receiptNo as string) || '-'}
                   </TableCell>
                   <TableCell>{(row.payer as string) || '-'}</TableCell>
+                  <TableCell>{formatReceiptHistoryAmount(Object.hasOwn(row, 'originalReceiptAmount') ? row.originalReceiptAmount : row.usd)}</TableCell>
+                  <TableCell>{formatReceiptHistoryAmount(row.appliedToOrderAmount ?? row.usd)}</TableCell>
                   <TableCell>
-                    <div>{formatUsdAmount(row.appliedToOrderAmount ?? row.usd)}</div>
-                    {row.originalReceiptAmount != null && Number(row.originalReceiptAmount) !== Number(row.appliedToOrderAmount ?? row.usd) && (
-                      <div className="whitespace-nowrap text-xs text-muted-foreground">
-                        {tx('原收据', 'Original receipt')}: {formatUsdAmount(row.originalReceiptAmount)}
-                      </div>
-                    )}
+                    <Badge variant="outline">{receiptHistoryStatusLabel(String(row.displayStatus || row.status || ''), tx)}</Badge>
+                    <HistoryPaymentSource source={row.paymentSource} receiptNo={row.transferSourceReceiptNo} tx={tx} />
                   </TableCell>
-                  <TableCell><Badge>{String(row.status || '-')}</Badge></TableCell>
                   <TableCell>{row.date ? new Date(String(row.date)).toLocaleDateString() : '-'}</TableCell>
                   <TableCell>{formatAppDateTime(String(row.createdAt || ''))}</TableCell>
                 </TableRow>
               ))}
               {failed && (
-                <TableRow><TableCell colSpan={6} className="text-center">
+                <TableRow><TableCell colSpan={7} className="text-center">
                   <span role="alert">{tx('付款记录加载失败，不能确定是否有付款。', 'Payment records could not be loaded.')}</span>
                   <Button variant="outline" size="sm" className="ml-2" onClick={onRetry}>{tx('重试', 'Retry')}</Button>
                 </TableCell></TableRow>
               )}
-              {rows.length === 0 && loading && <TableRow><TableCell colSpan={6} className="text-center" role="status">
+              {rows.length === 0 && loading && <TableRow><TableCell colSpan={7} className="text-center" role="status">
                 {tx('正在加载付款记录…', 'Loading payment records…')}
               </TableCell></TableRow>}
               {rows.length === 0 && !loading && !failed && (
                 <TableRow>
-                  <TableCell colSpan={6} className="text-center text-gray-500">{tx('暂无付款记录', 'No payment records')}</TableCell>
+                  <TableCell colSpan={7} className="text-center text-gray-500">{tx('暂无付款记录', 'No payment records')}</TableCell>
                 </TableRow>
               )}
             </TableBody>

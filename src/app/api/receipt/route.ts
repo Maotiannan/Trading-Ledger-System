@@ -33,6 +33,7 @@ import {
 } from '@/lib/receipt-edit-request-service';
 import { reverseTransferReceipt } from '@/lib/balance-transfer-reversal-service';
 import { effectiveReceiptAmount } from '@/lib/order-balance';
+import { canReadReceiptHistoryImage, canReadTransferSource, voidedTransferReceiptWhere } from '@/lib/receipt-history-payment';
 import { receiptBalanceSelect } from '@/lib/prepayments/balance-select';
 import { detailReceiptTransferSelect, isBlockedForDetail } from '@/lib/signed-balance-transfer-guards';
 
@@ -83,7 +84,9 @@ function parseReceiptEditablePatch(data: Record<string, unknown>): ReceiptEditab
 export const GET = withAuth(async (request: NextRequest, currentUser) => {
   try {
     const { searchParams } = new URL(request.url);
-    const statuses = searchParams.getAll('status').map((value) => value.trim()).filter(Boolean) as ReceiptStatus[];
+    const requestedStatuses = searchParams.getAll('status').map((value) => value.trim()).filter(Boolean);
+    const includeVoided = requestedStatuses.includes('VOIDED');
+    const statuses = requestedStatuses.filter(status => status !== 'VOIDED') as ReceiptStatus[];
     if (statuses.some(status => !Object.values(ReceiptStatus).includes(status))) {
       throw createApiError({ code: 'BAD_REQUEST', status: 400, message: '无效的收据状态' });
     }
@@ -103,8 +106,11 @@ export const GET = withAuth(async (request: NextRequest, currentUser) => {
       buildReceiptVisibilityWhere(ownerIds),
     ];
 
-    if (statuses.length > 0) {
-      filters.push({ status: { in: statuses } });
+    if (requestedStatuses.length > 0) {
+      const activeStatuses = { status: { in: statuses }, NOT: voidedTransferReceiptWhere };
+      filters.push(includeVoided
+        ? { OR: [activeStatuses, voidedTransferReceiptWhere] }
+        : activeStatuses);
     }
     if (forDetail) filters.push({ status: 'SR_Received' });
     if (search) assertSearchLength(search);
@@ -197,16 +203,17 @@ export const GET = withAuth(async (request: NextRequest, currentUser) => {
       for (const [receiptId, value] of computed.entries()) balanceMap.set(receiptId, value);
     }
 
-    const canReadReference = (row: { createdBy: string; managedById: string | null } | null | undefined) =>
-      row && ownerIds.includes(row.managedById || row.createdBy);
     const enrichedReceipts = receipts.map((receipt) => {
       const { generatedByBalanceTransfer, outgoingBalanceTransfers, detailItems: _detailItems, ...row } = receipt;
       const completed = (outgoingBalanceTransfers || []).filter(item => item.state === 'COMPLETED');
       const reserved = (outgoingBalanceTransfers || []).filter(item => item.state === 'PENDING_SIGNATURE');
       const source = generatedByBalanceTransfer?.sourceReceipt;
-      const reference = canReadReference(source) ? (source?.receiptNo || source?.orderNo || null) : null;
+      const reference = canReadTransferSource(source, ownerIds) ? (source?.receiptNo || source?.orderNo || null) : null;
+      const visibleImage = canReadReceiptHistoryImage(generatedByBalanceTransfer, ownerIds);
       return {
         ...row,
+        imageUrl: visibleImage ? row.imageUrl : null,
+        imageName: visibleImage ? row.imageName : null,
         customerMark: row.customer?.mark ?? row.customerMark,
         order: row.order ? { ...row.order, customerMark: row.order.customer?.mark ?? row.order.customerMark } : null,
         isSystemTransfer: Boolean(generatedByBalanceTransfer),
@@ -217,7 +224,7 @@ export const GET = withAuth(async (request: NextRequest, currentUser) => {
           transferred: completed.reduce((sum, item) => sum.plus(item.amount), row.usd.times(0)).toFixed(2),
           reserved: reserved.reduce((sum, item) => sum.plus(item.amount), row.usd.times(0)).toFixed(2),
           remaining: effectiveReceiptAmount({ ...row, outgoingBalanceTransfers: completed }).toFixed(2),
-          targets: completed.flatMap(item => canReadReference(item.generatedReceipt) && item.generatedReceipt?.receiptNo
+          targets: completed.flatMap(item => canReadTransferSource(item.generatedReceipt, ownerIds) && item.generatedReceipt?.receiptNo
             ? [{ receiptNo: item.generatedReceipt.receiptNo, amount: item.amount.toFixed(2) }] : []),
         } : null,
         balanceAfter: balanceMap.get(receipt.id) ?? null,

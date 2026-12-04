@@ -11,6 +11,7 @@ import { enforceRateLimit } from '@/lib/rate-limit';
 import { createApiError } from '@/lib/api-error';
 import { saveUploadedImage, UploadValidationError } from '@/lib/upload';
 import { createApiSuccessResponse } from '@/lib/api-success-response';
+import { canReadReceiptHistoryImage, receiptHistoryTransferSelect } from '@/lib/receipt-history-payment';
 import { stageUploadedAsset } from '@/lib/uploaded-asset-service';
 import { logger } from '@/lib/logger';
 import { privateFileResponse } from '@/lib/private-file-response';
@@ -63,7 +64,7 @@ export async function GET(request: NextRequest) {
           imageUrl: rawPath,
           ...buildReceiptVisibilityWhere(ownerIds),
         },
-        select: { id: true },
+        select: { id: true, generatedByBalanceTransfer: receiptHistoryTransferSelect.generatedByBalanceTransfer },
       }),
       db.detail.findFirst({
         where: {
@@ -89,6 +90,10 @@ export async function GET(request: NextRequest) {
         select: { id: true },
       }),
     ]);
+    const transfer = receipt?.generatedByBalanceTransfer;
+    if (!canReadReceiptHistoryImage(transfer, ownerIds)) {
+      return createApiErrorResponse({ code: apiErrorCodes.FILE_ACCESS_DENIED, status: 403, message: '无权访问该图片' }, request);
+    }
     let customerFileAllowed = false;
     if (!receipt && !detail && !swift && !agentFile) {
       const customerFile = await db.uploadedAsset.findFirst({
@@ -119,7 +124,9 @@ export async function GET(request: NextRequest) {
 
     const uploadDir = process.env.UPLOAD_DIR || DEFAULT_UPLOAD_DIR;
     const absolutePath = path.join(uploadDir, relativePath);
-    return await privateFileResponse(request, absolutePath, { contentType: resolveImageMimeType(absolutePath), maxAgeSeconds: 3600 });
+    const response = await privateFileResponse(request, absolutePath, { contentType: resolveImageMimeType(absolutePath), maxAgeSeconds: 3600 });
+    if (transfer && transfer.state !== 'LEGACY') response.headers.set('Cache-Control', 'private, no-store');
+    return response;
   } catch (error) {
     logger.error('Read upload image error', error);
     return toApiErrorResponse(error, {

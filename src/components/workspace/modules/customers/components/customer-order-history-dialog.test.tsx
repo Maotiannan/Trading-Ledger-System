@@ -65,8 +65,9 @@ describe('CustomerOrderHistoryDialog', () => {
     expect(within(receiptsTable).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual([
       '创建时间',
       'ORDER',
-      'USD',
-      'Status',
+      '原票金额',
+      '有效抵扣',
+      '状态',
       'Receipt',
     ]);
 
@@ -82,15 +83,15 @@ describe('CustomerOrderHistoryDialog', () => {
     expect(within(ordersTable).getByText('L25MH090001').closest('td')).toHaveClass('whitespace-nowrap');
     expect(within(ordersTable).getByText('$1,000').closest('td')).toHaveClass('whitespace-nowrap');
     expect(within(ordersTable).getByText('$250').closest('td')).toHaveClass('whitespace-nowrap');
-    expect(within(receiptsTable).getByText('$750').closest('td')).toHaveClass('whitespace-nowrap');
-    expect(within(receiptsTable).getByText('RECEIVED').closest('td')).toHaveClass('whitespace-nowrap');
+    expect(within(receiptsTable).getByText('$750.00').closest('td')).toHaveClass('whitespace-nowrap');
+    expect(within(receiptsTable).getByText('已签收').closest('td')).toHaveClass('whitespace-nowrap');
     expect(within(receiptsTable).getByText('0001001').closest('td')).toHaveClass('whitespace-nowrap');
     expect(within(receiptsTable).getByText('08/05/2026').closest('td')).toHaveClass('whitespace-nowrap');
 
     expect(screen.getByText('$1,000')).toBeInTheDocument();
     expect(screen.getByText('$250')).toBeInTheDocument();
     expect(screen.getByText('0001001')).toBeInTheDocument();
-    expect(screen.getByText('RECEIVED')).toBeInTheDocument();
+    expect(screen.getByText('已签收')).toBeInTheDocument();
 
     const historicalOrders = screen.getByText('历史订单');
     const recentReceipts = screen.getByText('最近收据');

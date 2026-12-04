@@ -8,6 +8,7 @@ import { customerAccessWhere, splitPhoneCandidates } from '@/lib/customer-scope'
 import { normalizeOrderIdentifier } from '@/lib/order-name-kernel';
 import { filterRowsBySearch } from '@/lib/text-search';
 import { canSalesEditExtendedCustomerFields } from '@/lib/customer-service';
+import { buildReceiptVisibilityWhere, getOwnerVisibleIds } from '@/lib/resource-visibility';
 import { readCustomerHistory } from '@/lib/customer-history-service';
 
 function trimStr(value: unknown): string {
@@ -216,11 +217,14 @@ export async function getCustomerOrderNameHistory(
     throw createApiError({ code: apiErrorCodes.BAD_REQUEST, status: 400, message: '缺少客户或ORDER_NAME' });
   }
 
+  const ownerIds = await getOwnerVisibleIds(currentUser);
   const result = await readCustomerHistory({
     ...input,
     customerId,
     orderName,
     customerWhere: customerAccessWhere(currentUser),
+    receiptWhere: buildReceiptVisibilityWhere(ownerIds),
+    ownerIds,
   });
   return {
     ...result,

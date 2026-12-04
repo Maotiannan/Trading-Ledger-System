@@ -1,10 +1,13 @@
 import ExcelJS from 'exceljs';
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { PDFDocument, StandardFonts, rgb, type PDFFont } from 'pdf-lib';
 import { db } from '@/lib/db';
 import { recordAuditEvent } from '@/lib/audit';
 import { auditActions, auditTargetTypes } from '@/lib/audit-catalog';
-import { formatOrderNameDisplay, formatUsdAmount } from '@/lib/display-format';
+import { formatOrderNameDisplay } from '@/lib/display-format';
 import type { CurrentUser } from '@/lib/request-auth';
+import { addMoney, moneyToNumber } from '@/lib/money';
+import { formatReceiptHistoryAmount, receiptHistorySourceLabel, receiptHistoryStatusLabel } from '@/lib/receipt-history-labels';
+import { projectReceiptHistoryPayment, receiptHistoryPaymentSelect } from '@/lib/receipt-history-payment';
 import { computeOrderBalanceFromReceipts } from '@/lib/order-balance';
 import { receiptBalanceSelect, paymentAllocationsSelect } from '@/lib/prepayments/balance-select';
 import {
@@ -21,6 +24,31 @@ export type ReportExportFormat = 'excel' | 'pdf';
 export function buildReportFileName(ext: 'xlsx' | 'pdf'): string {
   const date = new Date().toISOString().slice(0, 10);
   return `trading-ledger-report-${date}.${ext}`;
+}
+
+const english = (_zh: string, en: string) => en;
+const reportReceiptSelect = { receiptNo: true, orderNo: true, date: true, createdAt: true, ...receiptHistoryPaymentSelect } as const;
+
+type ReportPayment = ReturnType<typeof projectReceiptHistoryPayment>;
+function receiptSummary(receipts: ReportPayment[]): Array<[string, number]> {
+  const counts = new Map<string, number>();
+  let effective = 0;
+  let internal = 0;
+  for (const row of receipts) {
+    counts.set(row.displayStatus, (counts.get(row.displayStatus) ?? 0) + 1);
+    if (row.appliedToOrderAmount > 0) effective++;
+    if (row.paymentSource === 'BALANCE_TRANSFER') internal++;
+  }
+  return [
+    ['Receipt records (all statuses)', receipts.length],
+    ['Receipts with effective order credit', effective],
+    ['Pending signature', counts.get('SIGNING_PENDING') ?? 0],
+    ['Voided', counts.get('VOIDED') ?? 0],
+    ['Partially transferred', counts.get('PARTIALLY_TRANSFERRED') ?? 0],
+    ['Fully transferred', counts.get('TRANSFERRED') ?? 0],
+    ['Internal transfer records (included above)', internal],
+    ['Actual incoming funds (USD, excludes internal transfers)', moneyToNumber(addMoney(receipts.map(row => row.cashInflowAmount)))],
+  ];
 }
 
 async function exportExcel(currentUser: CurrentUser) {
@@ -48,11 +76,12 @@ async function exportExcel(currentUser: CurrentUser) {
       },
       orderBy: { createdAt: 'desc' },
     }),
-    db.receipt.findMany({ where: receiptWhere, orderBy: { createdAt: 'desc' } }),
+    db.receipt.findMany({ where: receiptWhere, select: reportReceiptSelect, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }] }),
     db.detail.findMany({ where: detailWhere, orderBy: { createdAt: 'desc' } }),
     db.swift.findMany({ where: swiftWhere, orderBy: { createdAt: 'desc' } }),
   ]);
 
+  const payments = receipts.map(row => projectReceiptHistoryPayment(row, ownerIds));
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'Trading-Ledger-System';
   workbook.created = new Date();
@@ -60,9 +89,12 @@ async function exportExcel(currentUser: CurrentUser) {
   const summary = workbook.addWorksheet('Summary');
   summary.addRow(['Metric', 'Value']);
   summary.addRow(['Invoices', invoices.length]);
-  summary.addRow(['Receipts', receipts.length]);
+  for (const row of receiptSummary(payments)) summary.addRow(row);
   summary.addRow(['Details', details.length]);
   summary.addRow(['Swifts', swifts.length]);
+  summary.addRow(['Receipt credit columns apply only to the linked order. Invoice Received also includes qualifying allocations.']);
+  summary.getColumn(1).width = 61;
+  summary.getColumn(2).width = 18;
   summary.getRow(1).font = { bold: true };
 
   const invoiceSheet = workbook.addWorksheet('Invoices');
@@ -75,17 +107,26 @@ async function exportExcel(currentUser: CurrentUser) {
   }
 
   const receiptSheet = workbook.addWorksheet('Receipts');
-  receiptSheet.addRow(['Receipt No', 'Order No', 'Amount', 'Status', 'Date']);
+  receiptSheet.addRow([
+    'Receipt No', 'Order No', 'Original Amount (USD)', 'Applied Amount (USD)', 'Status', 'Payment Source', 'Source Receipt No', 'Date',
+  ]);
   receiptSheet.getRow(1).font = { bold: true };
-  for (const receipt of receipts) {
+  [25, 30, 24, 24, 24, 28, 25, 14].forEach((width, index) => { receiptSheet.getColumn(index + 1).width = width; });
+  receiptSheet.getColumn(3).numFmt = '#,##0.00';
+  receiptSheet.getColumn(4).numFmt = '#,##0.00';
+  receipts.forEach((receipt, index) => {
+    const row = payments[index];
     receiptSheet.addRow([
       receipt.receiptNo || '',
       formatOrderNameDisplay(receipt.orderNo, ''),
-      receipt.usd,
-      receipt.status,
+      row.originalReceiptAmount,
+      row.appliedToOrderAmount,
+      receiptHistoryStatusLabel(row.displayStatus, english),
+      receiptHistorySourceLabel(row.paymentSource, english),
+      row.transferSourceReceiptNo || '',
       receipt.date ? receipt.date.toISOString().slice(0, 10) : '',
     ]);
-  }
+  });
 
   const buffer = Buffer.from(await workbook.xlsx.writeBuffer());
   return {
@@ -100,69 +141,86 @@ async function exportExcel(currentUser: CurrentUser) {
   };
 }
 
+function fitPdfText(value: string, font: PDFFont, charset: Set<number>, size: number, width: number) {
+  const text = Array.from(value, char => (char.codePointAt(0) || 0) >= 32 && charset.has(char.codePointAt(0) || 0) ? char : '?');
+  if (font.widthOfTextAtSize(text.join(''), size) <= width) return text.join('');
+  let end = text.length;
+  while (end > 0 && font.widthOfTextAtSize(text.slice(0, end).join('') + '...', size) > width) end--;
+  return text.slice(0, end).join('') + '...';
+}
+
 async function exportPdf(currentUser: CurrentUser) {
   const ownerIds = await getOwnerVisibleIds(currentUser);
-  const invoiceWhere = buildInvoiceVisibilityWhere(ownerIds);
-  const receiptWhere = buildReceiptVisibilityWhere(ownerIds);
-  const detailWhere = buildDetailVisibilityWhere(ownerIds);
-  const swiftWhere = buildSwiftVisibilityWhere(ownerIds);
-  const [invoiceCount, receiptCount, detailCount, swiftCount] = await Promise.all([
-    db.invoice.count({ where: invoiceWhere }),
-    db.receipt.count({ where: receiptWhere }),
-    db.detail.count({ where: detailWhere }),
-    db.swift.count({ where: swiftWhere }),
+  const [invoiceCount, receipts, detailCount, swiftCount] = await Promise.all([
+    db.invoice.count({ where: buildInvoiceVisibilityWhere(ownerIds) }),
+    db.receipt.findMany({
+      where: buildReceiptVisibilityWhere(ownerIds), select: reportReceiptSelect,
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+    }),
+    db.detail.count({ where: buildDetailVisibilityWhere(ownerIds) }),
+    db.swift.count({ where: buildSwiftVisibilityWhere(ownerIds) }),
   ]);
-
-  const recentReceipts = await db.receipt.findMany({
-    where: receiptWhere,
-    take: 10,
-    orderBy: { createdAt: 'desc' },
-    select: { orderNo: true, usd: true, status: true, createdAt: true },
-  });
-
+  const payments = receipts.map(row => projectReceiptHistoryPayment(row, ownerIds));
   const pdfDoc = await PDFDocument.create();
   const page = pdfDoc.addPage([842, 595]);
   const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
   const bold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+  const charset = new Set(font.getCharacterSet());
 
   let y = 560;
   page.drawText('Trading Ledger Report', { x: 40, y, size: 22, font: bold, color: rgb(0.1, 0.1, 0.1) });
-  y -= 32;
-  page.drawText(`Generated: ${new Date().toISOString()}`, { x: 40, y, size: 10, font, color: rgb(0.35, 0.35, 0.35) });
-  y -= 28;
-
-  const summaryRows = [
-    ['Invoices', invoiceCount],
-    ['Receipts', receiptCount],
-    ['Details', detailCount],
-    ['Swifts', swiftCount],
-  ] as const;
+  y -= 26;
+  page.drawText("Generated: " + new Date().toISOString(), { x: 40, y, size: 10, font, color: rgb(0.35, 0.35, 0.35) });
+  y -= 24;
 
   page.drawText('Summary', { x: 40, y, size: 14, font: bold });
-  y -= 20;
-  for (const [label, value] of summaryRows) {
-    page.drawText(`${label}: ${value}`, { x: 52, y, size: 12, font });
-    y -= 16;
+  y -= 16;
+  const summary = [
+    ['Invoices', invoiceCount],
+    ['Details', detailCount],
+    ['Swifts', swiftCount],
+    ...receiptSummary(payments),
+  ] as const;
+  for (const [label, value] of summary) {
+    const shown = label.includes('(USD,') ? formatReceiptHistoryAmount(value) : String(value);
+    page.drawText(label + ": " + shown, { x: 40, y, size: 10, font });
+    y -= 13;
   }
+  page.drawText('Applied amount is for the linked order only. See Excel for the complete receipt history.', { x: 40, y, size: 9, font });
+  y -= 28;
 
-  y -= 10;
-  page.drawText('Recent Receipts (Top 10)', { x: 40, y, size: 14, font: bold });
-  y -= 20;
-
-  for (const receipt of recentReceipts) {
-    if (y < 40) break;
-    const date = receipt.createdAt.toISOString().slice(0, 10);
-    page.drawText(
-      `${date} | ${formatOrderNameDisplay(receipt.orderNo)} | ${receipt.status} | USD ${formatUsdAmount(receipt.usd)}`,
-      { x: 52, y, size: 10.5, font },
-    );
-    y -= 14;
+  page.drawText('Recent Receipts (Top 10, all statuses)', { x: 40, y, size: 13, font: bold });
+  y -= 18;
+  const columns = [
+    { title: 'Date', x: 40, width: 62 },
+    { title: 'Receipt / Order No', x: 105, width: 196 },
+    { title: 'Original USD', x: 304, width: 84 },
+    { title: 'Applied USD', x: 391, width: 84 },
+    { title: 'Status', x: 478, width: 103 },
+    { title: 'Payment Source / Source Receipt No', x: 584, width: 218 },
+  ];
+  for (const column of columns) page.drawText(column.title, { x: column.x, y, size: 9, font: bold });
+  y -= 16;
+  for (const [index, receipt] of receipts.slice(0, 10).entries()) {
+    const row = payments[index];
+    const values = [
+      (receipt.date || receipt.createdAt).toISOString().slice(0, 10),
+      [receipt.receiptNo, formatOrderNameDisplay(receipt.orderNo, '')].filter(Boolean).join(' / ') || '-',
+      formatReceiptHistoryAmount(row.originalReceiptAmount),
+      formatReceiptHistoryAmount(row.appliedToOrderAmount),
+      receiptHistoryStatusLabel(row.displayStatus, english),
+      [receiptHistorySourceLabel(row.paymentSource, english), row.transferSourceReceiptNo].filter(Boolean).join(' / '),
+    ];
+    for (const [index, column] of columns.entries()) {
+      page.drawText(fitPdfText(values[index], font, charset, 8.5, column.width), { x: column.x, y, size: 8.5, font });
+    }
+    y -= 15;
   }
 
   return {
     fileBuffer: Buffer.from(await pdfDoc.save()),
     contentType: 'application/pdf',
-    counts: { invoiceCount, receiptCount, detailCount, swiftCount },
+    counts: { invoiceCount, receiptCount: receipts.length, detailCount, swiftCount },
   };
 }
 

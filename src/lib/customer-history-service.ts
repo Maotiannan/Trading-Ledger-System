@@ -10,6 +10,7 @@ import {
   sortCustomerHistoryOrders,
 } from '@/lib/customer-order-history-pagination';
 import { buildCompositeOrderLookupCandidates, normalizeOrderIdentifier } from '@/lib/order-name-kernel';
+import { canReadReceiptHistoryImage, projectReceiptHistoryPayment, receiptHistoryPaymentSelect } from '@/lib/receipt-history-payment';
 import { customerBusinessNames } from '@/lib/customer-business-label';
 
 function trimStr(value: unknown): string {
@@ -48,6 +49,7 @@ export type CustomerHistoryReadInput = {
   customerWhere?: Prisma.CustomerWhereInput;
   orderWhere?: Prisma.OrderWhereInput;
   receiptWhere?: Prisma.ReceiptWhereInput;
+  ownerIds: string[];
 };
 
 export async function readCustomerHistory(input: CustomerHistoryReadInput) {
@@ -141,8 +143,7 @@ export async function readCustomerHistory(input: CustomerHistoryReadInput) {
       receiptNo: true,
       orderNo: true,
       invNo: true,
-      usd: true,
-      status: true,
+      ...receiptHistoryPaymentSelect,
       date: true,
       createdAt: true,
       imageUrl: true,
@@ -167,21 +168,25 @@ export async function readCustomerHistory(input: CustomerHistoryReadInput) {
       orderNames,
       orders: orders.map(({ shipDate: _shipDate, releaseDate: _releaseDate, createdAt: _createdAt, ...row }) => row),
       orderPagination,
-      receipts: receipts.map((row) => ({
-        id: row.id,
-        receiptNo: row.receiptNo,
-        orderNo: row.orderNo,
-        invNo: row.invNo,
-        boundInvNo: row.order?.invoice?.invNo || row.invNo || null,
-        usd: Number(row.usd),
-        status: row.status,
-        date: toDateText(row.date),
-        createdAt: row.createdAt.toISOString(),
-        imageUrl: row.imageUrl,
-        imageName: row.imageName,
-        creatorName: row.creator?.name || null,
-        creatorEmail: row.creator?.email || null,
-      })),
+      receipts: receipts.map((row) => {
+        const visibleImage = canReadReceiptHistoryImage(row.generatedByBalanceTransfer, input.ownerIds);
+        return {
+          id: row.id,
+          receiptNo: row.receiptNo,
+          orderNo: row.orderNo,
+          invNo: row.invNo,
+          boundInvNo: row.order?.invoice?.invNo || row.invNo || null,
+          usd: Number(row.usd),
+          status: row.status,
+          ...projectReceiptHistoryPayment(row, input.ownerIds),
+          date: toDateText(row.date),
+          createdAt: row.createdAt.toISOString(),
+          imageUrl: visibleImage ? row.imageUrl : null,
+          imageName: visibleImage ? row.imageName : null,
+          creatorName: row.creator?.name || null,
+          creatorEmail: row.creator?.email || null,
+        };
+      }),
       receiptPagination: {
         page: receiptPage,
         pageSize: receiptPaginationRequest.pageSize,

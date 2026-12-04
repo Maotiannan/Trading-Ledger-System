@@ -31,3 +31,16 @@ it('shows a restricted contribution without original receipt, payer, image or gr
   expect(rows[0]).toMatchObject({ id: 'allocation:funding', appliedToOrderAmount: 600, originalReceiptAmount: null,
     imageUrl: null, receiptNo: null, payer: null, sourceRestricted: true });
 });
+
+it.each([
+  { state: 'LEGACY', sourceReceipt: { receiptNo: 'A-PRIVATE', createdBy: 'branch-a', managedById: null } },
+  null,
+])('does not surface a legacy transfer payer or nested source record in an order history (%j)', generatedByBalanceTransfer => {
+  const row = projectOrderPaymentRecords('order', [receipt({
+    receiptNo: 'TRANSFER-123',
+    payer: 'historical source detail',
+    generatedByBalanceTransfer,
+  })], [], ['branch-b'])[0];
+  expect(row).toMatchObject({ paymentSource: 'BALANCE_TRANSFER', payer: null, transferSourceReceiptNo: null, appliedToOrderAmount: 3000 });
+  expect(row).not.toHaveProperty('generatedByBalanceTransfer');
+});

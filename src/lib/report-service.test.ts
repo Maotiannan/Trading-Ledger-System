@@ -107,7 +107,7 @@ describe('report-service', () => {
       metadata: expect.objectContaining({
         format: 'pdf',
         invoiceCount: 2,
-        receiptCount: 3,
+        receiptCount: 1,
         detailCount: 4,
         swiftCount: 5,
       }),

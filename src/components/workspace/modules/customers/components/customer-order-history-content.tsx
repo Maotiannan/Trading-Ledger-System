@@ -6,6 +6,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { ListPagination } from '@/components/workspace/modules/shared/list-pagination';
 import { formatAppDate } from '@/lib/app-time';
 import { formatOrderNameDisplay, formatUsdAmount } from '@/lib/display-format';
+import { formatReceiptHistoryAmount, receiptHistoryStatusLabel, type ReceiptHistorySource } from '@/lib/receipt-history-labels';
+import { HistoryPaymentSource } from '@/components/workspace/modules/shared/history-payment-source';
 import { Loader2 } from 'lucide-react';
 import { Fragment } from 'react';
 
@@ -24,6 +26,11 @@ export type CustomerOrderHistoryReceipt = {
   invNo: string | null;
   usd: number;
   status: string;
+  displayStatus?: string;
+  paymentSource?: ReceiptHistorySource;
+  transferSourceReceiptNo?: string | null;
+  originalReceiptAmount?: number;
+  appliedToOrderAmount?: number;
   date: string | null;
   createdAt: string;
   boundInvNo?: string | null;
@@ -179,8 +186,9 @@ function RecentReceiptsSection({
             <TableRow>
               <TableHead className="whitespace-nowrap">{tx('创建时间', 'Created At')}</TableHead>
               <TableHead className="min-w-[13ch]">ORDER</TableHead>
-              <TableHead className="whitespace-nowrap">USD</TableHead>
-              <TableHead className="whitespace-nowrap">Status</TableHead>
+              <TableHead className="whitespace-nowrap">{tx('原票金额', 'Original Amount')}</TableHead>
+              <TableHead className="whitespace-nowrap">{tx('有效抵扣', 'Applied Amount')}</TableHead>
+              <TableHead className="whitespace-nowrap">{tx('状态', 'Status')}</TableHead>
               <TableHead className="whitespace-nowrap">Receipt</TableHead>
             </TableRow>
           </TableHeader>
@@ -189,8 +197,12 @@ function RecentReceiptsSection({
               <TableRow key={receipt.id}>
                 <TableCell className="whitespace-nowrap">{formatAppDate(receipt.createdAt)}</TableCell>
                 <TableCell data-testid="customer-order-history-order-value" className="min-w-[13ch]"><OrderNoText value={receipt.orderNo} /></TableCell>
-                <TableCell className="whitespace-nowrap">{money(receipt.usd)}</TableCell>
-                <TableCell className="whitespace-nowrap"><Badge variant="outline">{receipt.status || '-'}</Badge></TableCell>
+                <TableCell className="whitespace-nowrap">{formatReceiptHistoryAmount(receipt.originalReceiptAmount ?? receipt.usd)}</TableCell>
+                <TableCell className="whitespace-nowrap">{formatReceiptHistoryAmount(receipt.appliedToOrderAmount)}</TableCell>
+                <TableCell className="whitespace-nowrap">
+                  <Badge variant="outline">{receiptHistoryStatusLabel(receipt.displayStatus || receipt.status, tx)}</Badge>
+                  <HistoryPaymentSource source={receipt.paymentSource} receiptNo={receipt.transferSourceReceiptNo} tx={tx} />
+                </TableCell>
                 <TableCell className="whitespace-nowrap font-medium">
                   {receipt.imageUrl && onOpenReceiptImage ? (
                     <button
@@ -206,7 +218,7 @@ function RecentReceiptsSection({
             ))}
             {history.receipts.length === 0 && (
               <TableRow>
-                <TableCell colSpan={5} className="py-6 text-center text-muted-foreground">
+                <TableCell colSpan={6} className="py-6 text-center text-muted-foreground">
                   {tx('暂无最近收据', 'No recent receipts')}
                 </TableCell>
               </TableRow>

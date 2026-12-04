@@ -6,6 +6,7 @@ import { ReceiptStatus } from '@prisma/client';
 import { db } from '@/lib/db';
 import { formatOrderNameDisplay } from '@/lib/display-format';
 import { orderMatchingWhere, receiptMatchingWhere } from '@/lib/ledger-matching-scope';
+import { voidedTransferReceiptWhere } from '@/lib/receipt-history-payment';
 import { findOrderIdByNoOrAlias } from '@/lib/order-alias-db';
 import {
   classifyPaymentType,
@@ -197,6 +198,7 @@ async function analyzeDetailItems(detail: DetailExportSource, ownerIds: string[]
         orderId: { in: orderRows.map(row => row.id) },
         ...receiptMatchingWhere(ownerIds),
         status: { not: ReceiptStatus.SIGNING_PENDING },
+        NOT: voidedTransferReceiptWhere,
       },
       select: {
         id: true,

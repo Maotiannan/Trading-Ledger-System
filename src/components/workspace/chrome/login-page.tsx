@@ -37,8 +37,8 @@ export function LoginPage() {
       });
 
       if (result.success && result.data) {
-        initializeClientUserPreferences(result.data.id, result.data.preferences);
         setUser(result.data);
+        initializeClientUserPreferences(result.data.id, result.data.preferences);
       } else {
         setError(getApiErrorMessage(result, t('loginFailed')));
       }

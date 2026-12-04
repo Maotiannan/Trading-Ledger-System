@@ -5,6 +5,7 @@ import { auditActions, auditTargetTypes } from '@/lib/audit-catalog';
 import { createApiError } from '@/lib/api-error';
 import type { CurrentUser } from '@/lib/request-auth';
 import { resolveCustomer } from '@/lib/customer-matching';
+import { getHierarchyScope } from '@/lib/user-hierarchy';
 import { managedOwnershipWhere } from '@/lib/resource-visibility';
 import { runFinancialTransaction } from '@/lib/transaction';
 
@@ -14,10 +15,10 @@ function ensureManager(currentUser: CurrentUser): void {
   }
 }
 
-function fixOwnerIds(currentUser: CurrentUser, createdBy: unknown): string[] | null {
+function fixOwnerIds(currentUser: CurrentUser, createdBy: unknown): string[] {
   if (currentUser.role === UserRole.SALES) return [currentUser.id];
   const ownerId = typeof createdBy === 'string' && createdBy.trim() ? createdBy.trim() : '';
-  return ownerId ? Array.from(new Set([ownerId, currentUser.id])) : null;
+  return ownerId ? Array.from(new Set([ownerId, currentUser.id])) : [currentUser.id];
 }
 
 async function repairResolvableCustomerFixes(
@@ -86,10 +87,12 @@ async function repairResolvableCustomerFixes(
 export async function listCustomerFixQueue(currentUser: CurrentUser) {
   ensureManager(currentUser);
 
+  const ownerIds = currentUser.role === UserRole.SALES
+    ? [currentUser.id] : [...(await getHierarchyScope(currentUser)).ownerVisibleIds];
   const buildOrderQuery = () => db.order.findMany({
     where: {
       needsCustomerFix: true,
-      ...(currentUser.role === UserRole.SALES ? managedOwnershipWhere([currentUser.id]) : {}),
+      ...managedOwnershipWhere(ownerIds),
     },
     include: {
       invoice: { select: { id: true, invNo: true } },
@@ -100,7 +103,7 @@ export async function listCustomerFixQueue(currentUser: CurrentUser) {
   const buildReceiptQuery = () => db.receipt.findMany({
     where: {
       needsCustomerFix: true,
-      ...(currentUser.role === UserRole.SALES ? managedOwnershipWhere([currentUser.id]) : {}),
+      ...managedOwnershipWhere(ownerIds),
     },
     select: {
       id: true,

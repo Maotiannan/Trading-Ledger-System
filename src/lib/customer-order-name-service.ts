@@ -62,7 +62,7 @@ export async function findCustomerOrderNameMatchesWithExecutor(
       normalizedOrderName: normalizedCandidates.length === 1
         ? normalizedCandidates[0]
         : { in: normalizedCandidates },
-      ...(Array.isArray(ownerIds) && ownerIds.length > 0
+      ...(Array.isArray(ownerIds)
         ? { customer: { ownerId: { in: ownerIds } } }
         : {}),
     },

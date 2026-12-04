@@ -124,8 +124,9 @@ export const GET = withAuth(async (request: NextRequest, currentUser) => {
         });
       }
 
+      const ownerIds = [...(await getHierarchyScope(currentUser)).ownerVisibleIds];
       const matchedReceiptId = Number.isFinite(amount) && amount > 0
-        ? await findMatchingReceipt(orderNo, amount, {
+        ? await findMatchingReceipt(orderNo, amount, ownerIds, {
             statuses: [ReceiptStatus.SR_Received, ReceiptStatus.Waiting_SWIFT, ReceiptStatus.Bank_Transfer],
             requireAmountTolerance: false,
           })
@@ -318,9 +319,10 @@ export const POST = withAuth(async (request: NextRequest, currentUser) => {
         const base64 = await toOcrDataUrl(file);
         const ocrResult = await recognizeDetail(base64);
 
+        const ownerIds = [...(await getHierarchyScope(currentUser)).ownerVisibleIds];
         const matchedItems: Array<(typeof ocrResult.items)[number] & { matchedReceiptId: string | null }> = [];
         for (const item of ocrResult.items) {
-          const matchedReceiptId = await findMatchingReceipt(item.orderNo, item.amount);
+          const matchedReceiptId = await findMatchingReceipt(item.orderNo, item.amount, ownerIds);
           matchedItems.push({ ...item, matchedReceiptId });
         }
 

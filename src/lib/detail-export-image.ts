@@ -5,6 +5,7 @@ import { Resvg } from '@resvg/resvg-js';
 import { ReceiptStatus } from '@prisma/client';
 import { db } from '@/lib/db';
 import { formatOrderNameDisplay } from '@/lib/display-format';
+import { orderMatchingWhere, receiptMatchingWhere } from '@/lib/ledger-matching-scope';
 import { findOrderIdByNoOrAlias } from '@/lib/order-alias-db';
 import {
   classifyPaymentType,
@@ -154,12 +155,13 @@ type ResolvedItemAnalysis = {
   isFirstPayment: boolean;
 };
 
-async function analyzeDetailItems(detail: DetailExportSource): Promise<ResolvedItemAnalysis[]> {
+async function analyzeDetailItems(detail: DetailExportSource, ownerIds: string[]): Promise<ResolvedItemAnalysis[]> {
+  const orderWhere = orderMatchingWhere(ownerIds);
   const resolvedOrderIds = await Promise.all(detail.items.map(async (item) => {
     if (item.receipt?.orderId) return item.receipt.orderId;
     const orderNo = item.orderNo || item.receipt?.orderNo || null;
     if (!orderNo) return null;
-    return findOrderIdByNoOrAlias(orderNo);
+    return findOrderIdByNoOrAlias(orderNo, orderWhere);
   }));
 
   const uniqueOrderIds = Array.from(new Set(resolvedOrderIds.filter((value): value is string => Boolean(value))));
@@ -170,7 +172,7 @@ async function analyzeDetailItems(detail: DetailExportSource): Promise<ResolvedI
 
   if (uniqueOrderIds.length > 0) {
     const orderRows = await db.order.findMany({
-      where: { id: { in: uniqueOrderIds } },
+      where: { id: { in: uniqueOrderIds }, ...orderWhere },
       select: {
         id: true,
         orderBalance: true,
@@ -192,7 +194,8 @@ async function analyzeDetailItems(detail: DetailExportSource): Promise<ResolvedI
 
     const receiptRows = await db.receipt.findMany({
       where: {
-        orderId: { in: uniqueOrderIds },
+        orderId: { in: orderRows.map(row => row.id) },
+        ...receiptMatchingWhere(ownerIds),
         status: { not: ReceiptStatus.SIGNING_PENDING },
       },
       select: {
@@ -225,8 +228,8 @@ async function analyzeDetailItems(detail: DetailExportSource): Promise<ResolvedI
   });
 }
 
-export async function buildDetailExportViewModel(detail: DetailExportSource): Promise<DetailExportViewModel> {
-  const rowsAnalysis = await analyzeDetailItems(detail);
+export async function buildDetailExportViewModel(detail: DetailExportSource, ownerIds: string[]): Promise<DetailExportViewModel> {
+  const rowsAnalysis = await analyzeDetailItems(detail, ownerIds);
   const rows = detail.items.map((item, index) => {
     const amount = toNumber(item.amount);
     const analysis = rowsAnalysis[index] ?? {

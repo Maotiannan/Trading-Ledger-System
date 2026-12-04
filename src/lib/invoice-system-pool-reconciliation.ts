@@ -13,6 +13,7 @@ import {
 } from '@/lib/order-alias-db';
 import { serializeOrderTokens } from '@/lib/tokenizer';
 import type { DbTransactionClient } from '@/lib/transaction';
+import { lockMatchingOrder, orderMatchingWhere, receiptMatchingWhere } from '@/lib/ledger-matching-scope';
 import { lockOrderSnapshots } from '@/lib/order-balance-lock';
 import { assertUnlinkedInvoice } from '@/lib/integrations/mucont-invoice-guard';
 
@@ -291,12 +292,15 @@ export async function migrateSystemPoolOrderForInvoiceRow(
     authoritativeAmount: number;
     targetOrderId: string | null;
     customer: SystemPoolCustomerSnapshot;
+    ownerIds: string[];
     operationSource: SystemPoolOperationSource;
   },
 ): Promise<SystemPoolMigrationResult | null> {
   if (SYSTEM_POOL_INVOICE_NOS.has(input.targetInvoice.invNo)) return null;
 
   const poolOrderId = await findOrderIdByNoOrAliasWithExecutor(tx, input.orderNo, {
+    ...orderMatchingWhere(input.ownerIds),
+    receipts: { every: receiptMatchingWhere(input.ownerIds) },
     invoice: { invNo: { in: Array.from(SYSTEM_POOL_INVOICE_NOS) } },
   });
   if (!poolOrderId) return null;
@@ -306,6 +310,8 @@ export async function migrateSystemPoolOrderForInvoiceRow(
     select: verifiedSystemPoolOrderSelect,
   });
   if (!source || !SYSTEM_POOL_INVOICE_NOS.has(source.invoice.invNo)) return null;
+  await lockMatchingOrder(tx, input.ownerIds, source.id);
+  if (!await tx.order.findFirst({ where: { id: source.id, receipts: { every: receiptMatchingWhere(input.ownerIds) } }, select: { id: true } })) return null;
 
   return applyVerifiedSystemPoolMove(tx, {
     source,

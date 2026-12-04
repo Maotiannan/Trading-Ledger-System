@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { resolveCustomer } from '@/lib/customer-matching';
 import {
@@ -16,6 +17,10 @@ import { serializeOrderTokens } from '@/lib/tokenizer';
 import { runFinancialTransaction as runInTransaction, type DbTransactionClient } from '@/lib/transaction';
 import { lockReceiptBalances } from '@/lib/order-balance-lock';
 import { assertUnlinkedInvoice, assertUnlinkedOrders } from '@/lib/integrations/mucont-invoice-guard';
+import { lockMatchingOrder, lockMatchingCustomer, orderMatchingWhere, receiptMatchingWhere } from '@/lib/ledger-matching-scope';
+import { managedOwnershipWhere } from '@/lib/resource-visibility';
+import { getHierarchyScope } from '@/lib/user-hierarchy';
+import type { CurrentUser } from '@/lib/request-auth';
 import { createApiError } from '@/lib/api-error';
 import {
   projectInvoiceEventsInTransaction,
@@ -36,51 +41,20 @@ type PreparedInvoiceOrderInput = {
   customerResolution: Awaited<ReturnType<typeof resolveCustomer>>;
 };
 
-function normalizeOrderNoLocal(value: string) {
-  return normalizeOrderNo(value);
-}
-
-async function prepareInvoiceOrders(orders: InvoiceOrderInput[], ownerIds?: string[]) {
-  const preparedOrders: PreparedInvoiceOrderInput[] = [];
-  let hasNeedsCustomerFix = false;
-
-  for (const rawOrder of orders) {
-    const rawOrderNo = typeof rawOrder.orderNo === 'string' ? rawOrder.orderNo.trim() : '';
-    const { canonicalOrderNo } = buildOrderNoWithAliases(rawOrderNo);
-    const amountNumber = Number(rawOrder.amount);
-    const rowCustomerMark = typeof rawOrder.customerMark === 'string' ? rawOrder.customerMark.trim() : '';
-    const rowCustomerName = typeof rawOrder.customerName === 'string' ? rawOrder.customerName.trim() : '';
-    const rowCustomerId = typeof rawOrder.customerId === 'string' ? rawOrder.customerId.trim() : '';
-
-    if (!canonicalOrderNo || !Number.isFinite(amountNumber) || amountNumber <= 0 || !rowCustomerMark) {
-      return {
-        ok: false as const,
-        status: 400,
-        error: '每一行订单都必须填写 ORDER、AMOUNT(>0)、MARK',
-      };
-    }
-
-    const customerResolution = await resolveCustomer({
-      customerMark: rowCustomerMark,
-      customerName: rowCustomerName || null,
-      customerId: rowCustomerId || null,
-      customerOrderNo: canonicalOrderNo,
-      ownerIds,
-    });
-    if (customerResolution.needsCustomerFix) hasNeedsCustomerFix = true;
-
-    preparedOrders.push({
-      canonicalOrderNo,
-      amountNumber,
-      customerResolution,
+function parseInvoiceOrders(orders: InvoiceOrderInput[]) {
+  const rows = [];
+  for (const row of orders) {
+    const { canonicalOrderNo } = buildOrderNoWithAliases(typeof row.orderNo === 'string' ? row.orderNo.trim() : '');
+    const amountNumber = Number(row.amount);
+    const customerMark = typeof row.customerMark === 'string' ? row.customerMark.trim() : '';
+    if (!canonicalOrderNo || !Number.isFinite(amountNumber) || amountNumber <= 0 || !customerMark) return null;
+    rows.push({
+      canonicalOrderNo, amountNumber, customerMark,
+      customerName: typeof row.customerName === 'string' ? row.customerName.trim() || null : null,
+      customerId: typeof row.customerId === 'string' ? row.customerId.trim() || null : null,
     });
   }
-
-  return {
-    ok: true as const,
-    preparedOrders,
-    hasNeedsCustomerFix,
-  };
+  return rows;
 }
 
 async function persistInvoiceWithOrders(
@@ -89,15 +63,22 @@ async function persistInvoiceWithOrders(
     normalizedInvNo: string;
     preparedOrders: PreparedInvoiceOrderInput[];
     createdBy: string;
+    ownerIds: string[];
     operationSource: SystemPoolOperationSource;
     shipDate?: Date | null;
     releaseDate?: Date | null;
   }
 ) {
+  const invoiceOwnership = managedOwnershipWhere(input.ownerIds);
+  const scopedOrders = orderMatchingWhere(input.ownerIds);
+  await tx.$queryRaw(Prisma.sql`SELECT id FROM Invoice WHERE invNo = ${input.normalizedInvNo} FOR UPDATE`);
   let targetInvoice = await tx.invoice.findFirst({
     where: { invNo: input.normalizedInvNo },
-    select: { id: true, invNo: true, shipDate: true, releaseDate: true },
+    select: { id: true, invNo: true, shipDate: true, releaseDate: true, createdBy: true, managedById: true },
   });
+  if (targetInvoice && !input.ownerIds.includes(targetInvoice.managedById || targetInvoice.createdBy)) {
+    throw createApiError({ code: 'CONFLICT', status: 409, message: '账单号不可用，请核对账单号' });
+  }
   const beforeShipDate = targetInvoice?.shipDate ?? null;
   const beforeReleaseDate = targetInvoice?.releaseDate ?? null;
   if (targetInvoice) await assertUnlinkedInvoice(tx, targetInvoice.id);
@@ -110,11 +91,11 @@ async function persistInvoiceWithOrders(
         shipDate: input.shipDate ?? null,
         releaseDate: input.releaseDate ?? null,
       },
-      select: { id: true, invNo: true, shipDate: true, releaseDate: true },
+      select: { id: true, invNo: true, shipDate: true, releaseDate: true, createdBy: true, managedById: true },
     });
   } else if (input.shipDate !== undefined || input.releaseDate !== undefined) {
     await tx.invoice.update({
-      where: { id: targetInvoice.id },
+      where: { id: targetInvoice.id, ...invoiceOwnership },
       data: {
         ...(input.shipDate !== undefined ? { shipDate: input.shipDate } : {}),
         ...(input.releaseDate !== undefined ? { releaseDate: input.releaseDate } : {}),
@@ -132,7 +113,7 @@ async function persistInvoiceWithOrders(
     const existingInTargetId = await findOrderIdByNoOrAliasWithExecutor(
       tx,
       canonicalOrderNo,
-      { invoiceId: targetInvoice.id }
+      { invoiceId: targetInvoice.id, ...scopedOrders }
     );
     const existingInTarget = existingInTargetId
       ? await tx.order.findUnique({
@@ -140,6 +121,9 @@ async function persistInvoiceWithOrders(
           select: { id: true, orderNo: true },
         })
       : null;
+
+    if (existingInTarget) await lockMatchingOrder(tx, input.ownerIds, existingInTarget.id);
+    await lockMatchingCustomer(tx, input.ownerIds, customerResolution.customerId);
 
     if (existingInTarget) {
       await tx.order.update({
@@ -167,6 +151,7 @@ async function persistInvoiceWithOrders(
     const migrated = await migrateSystemPoolOrderForInvoiceRow(tx, {
       orderNo: canonicalOrderNo,
       targetInvoice,
+      ownerIds: input.ownerIds,
       authoritativeAmount: amountNumber,
       targetOrderId: existingInTarget?.id ?? null,
       customer: customerResolution,
@@ -184,7 +169,7 @@ async function persistInvoiceWithOrders(
       continue;
     }
 
-    const existingGlobalId = await findOrderIdByNoOrAliasWithExecutor(tx, canonicalOrderNo);
+    const existingGlobalId = await findOrderIdByNoOrAliasWithExecutor(tx, canonicalOrderNo, scopedOrders);
     const existingGlobalOrder = existingGlobalId
       ? await tx.order.findUnique({
           where: { id: existingGlobalId },
@@ -192,6 +177,7 @@ async function persistInvoiceWithOrders(
         })
       : null;
     if (existingGlobalOrder) {
+      await lockMatchingOrder(tx, input.ownerIds, existingGlobalOrder.id);
       await assertUnlinkedOrders(tx, [existingGlobalOrder.id]);
       await tx.order.update({
         where: { id: existingGlobalOrder.id },
@@ -259,50 +245,45 @@ async function persistInvoiceWithOrders(
   };
 }
 
-async function reconcileTouchedOrders(orderIds: string[]): Promise<void> {
+async function reconcileTouchedOrders(orderIds: string[], actor: CurrentUser): Promise<void> {
   for (const orderId of orderIds) {
     await runInTransaction(async (tx) => {
-    const order = await tx.order.findUnique({
-      where: { id: orderId },
-      select: { id: true, orderNo: true },
-    });
-    if (!order) return;
-    await assertUnlinkedOrders(tx, [orderId]);
-
-    const allDeposits = await tx.receipt.findMany({
-      where: {
-        isDeposit: true,
-        isMerged: false,
-      },
-    });
-
-    const normalizedOrderNo = normalizeOrderNoLocal(order.orderNo);
-    const deposits = allDeposits.filter((deposit) =>
-      deposit.orderNo ? normalizeOrderNoLocal(deposit.orderNo).includes(normalizedOrderNo) : false
-    );
-
-    // Acquire all source and destination orders in one stable order, before receipts.
-    await lockReceiptBalances(tx, deposits.map((deposit) => deposit.id), [orderId]);
-    const lockedOrder = await tx.order.findUnique({ where: { id: orderId }, select: { id: true, orderNo: true } });
-    if (!lockedOrder || lockedOrder.orderNo !== order.orderNo) {
-      throw createApiError({ code: 'CONFLICT', status: 409, message: '订单已变化，请刷新后重试' });
-    }
-
-    for (const deposit of deposits) {
-      const current = await tx.receipt.findUnique({ where: { id: deposit.id } });
-      if (!current || current.isMerged || !current.isDeposit
-        || !current.orderNo || !normalizeOrderNoLocal(current.orderNo).includes(normalizedOrderNo)) continue;
-      await tx.receipt.update({
-        where: { id: deposit.id },
-        data: {
-          orderId: order.id,
-          isMerged: true,
-        },
+      const ownerIds = [...(await getHierarchyScope(actor, tx)).ownerVisibleIds];
+      const order = await tx.order.findFirst({
+        where: { id: orderId, ...orderMatchingWhere(ownerIds) },
+        select: { id: true, orderNo: true, customerId: true, aliases: { select: { aliasNo: true } } },
       });
-      if (current.orderId && current.orderId !== order.id) await updateOrderBalance(current.orderId, tx);
-    }
+      if (!order) return;
+      await assertUnlinkedOrders(tx, [orderId]);
 
-    await updateOrderBalance(order.id, tx);
+      const orderNos = [...new Set([order.orderNo, ...order.aliases.map(row => row.aliasNo)])];
+      const receiptScope = receiptMatchingWhere(ownerIds);
+      const deposits = await tx.receipt.findMany({
+        where: { AND: [
+          receiptScope,
+          { isDeposit: true, isMerged: false, orderNo: { in: orderNos } },
+          ...(order.customerId ? [{ OR: [{ customerId: null }, { customerId: order.customerId }] }] : []),
+        ] },
+        select: { id: true, orderNo: true, customerId: true },
+      });
+
+      await lockReceiptBalances(tx, deposits.map(deposit => deposit.id), [orderId]);
+      await lockMatchingOrder(tx, ownerIds, orderId);
+      const locked = await tx.order.findUnique({ where: { id: orderId }, select: { orderNo: true, customerId: true } });
+      if (!locked || locked.orderNo !== order.orderNo || locked.customerId !== order.customerId) {
+        throw createApiError({ code: 'CONFLICT', status: 409, message: '订单已变化，请刷新后重试' });
+      }
+      for (const deposit of deposits) {
+        const current = await tx.receipt.findFirst({ where: { id: deposit.id, ...receiptScope } });
+        if (!current || current.isMerged || !current.isDeposit
+          || current.orderNo !== deposit.orderNo || current.customerId !== deposit.customerId) continue;
+        if (current.orderId) await lockMatchingOrder(tx, ownerIds, current.orderId);
+        await lockMatchingCustomer(tx, ownerIds, current.customerId);
+        await tx.receipt.update({ where: { id: deposit.id }, data: { orderId, isMerged: true } });
+        if (current.orderId && current.orderId !== orderId) await updateOrderBalance(current.orderId, tx);
+      }
+
+      await updateOrderBalance(orderId, tx);
     });
   }
 }
@@ -314,7 +295,7 @@ export async function saveInvoiceWithOrders(input: {
   operationSource: SystemPoolOperationSource;
   shipDate?: Date | null;
   releaseDate?: Date | null;
-  ownerIds?: string[];
+  currentUser: CurrentUser;
 }) {
   const normalizedInvNo = String(input.invNo || '').trim();
   if (!normalizedInvNo) {
@@ -324,33 +305,46 @@ export async function saveInvoiceWithOrders(input: {
     return { ok: false as const, status: 400, error: '订单列表不能为空' };
   }
 
-  const prepared = await prepareInvoiceOrders(input.orders, input.ownerIds);
-  if (!prepared.ok) {
-    return prepared;
+  const parsed = parseInvoiceOrders(input.orders);
+  if (!parsed) {
+    return { ok: false as const, status: 400, error: '每一行订单都必须填写 ORDER、AMOUNT(>0)、MARK' };
   }
+  const { persisted, hasNeedsCustomerFix, ownerIds } = await runInTransaction(async (tx) => {
+    const ownerIds = [...(await getHierarchyScope(input.currentUser, tx)).ownerVisibleIds];
+    const preparedOrders: PreparedInvoiceOrderInput[] = [];
+    for (const { canonicalOrderNo, amountNumber, ...customer } of parsed) {
+      const customerResolution = await resolveCustomer({ ...customer, customerOrderNo: canonicalOrderNo, ownerIds }, tx);
+      preparedOrders.push({ canonicalOrderNo, amountNumber, customerResolution });
+    }
+    const hasNeedsCustomerFix = preparedOrders.some(row => row.customerResolution.needsCustomerFix);
+    const persisted = await persistInvoiceWithOrders(tx, {
+      normalizedInvNo,
+      preparedOrders,
+      createdBy: input.createdBy,
+      ownerIds,
+      operationSource: input.operationSource,
+      shipDate: input.shipDate,
+      releaseDate: input.releaseDate,
+    });
+    return { persisted, hasNeedsCustomerFix, ownerIds };
+  });
 
-  const persisted = await runInTransaction(async (tx) => persistInvoiceWithOrders(tx, {
-    normalizedInvNo,
-    preparedOrders: prepared.preparedOrders,
-    createdBy: input.createdBy,
-    operationSource: input.operationSource,
-    shipDate: input.shipDate,
-    releaseDate: input.releaseDate,
-  }));
-
-  await consolidateGroupedOrders({ invoiceIds: [persisted.targetInvoiceId] });
-  await reconcileTouchedOrders(persisted.touchedOrderIds);
+  await consolidateGroupedOrders({
+    invoiceIds: [persisted.targetInvoiceId],
+    orderWhere: { ...orderMatchingWhere(ownerIds), receipts: { every: receiptMatchingWhere(ownerIds) } },
+  });
+  await reconcileTouchedOrders(persisted.touchedOrderIds, input.currentUser);
 
   const invoice = await db.invoice.findUnique({
     where: { id: persisted.targetInvoiceId },
-    include: { orders: true },
+    include: { orders: { where: orderMatchingWhere(ownerIds) } },
   });
 
   const messageParts: string[] = [];
   if (persisted.mergedOrdersInfo.length > 0) {
     messageParts.push(`部分订单已合并: ${persisted.mergedOrdersInfo.join(', ')}`);
   }
-  if (prepared.hasNeedsCustomerFix) {
+  if (hasNeedsCustomerFix) {
     messageParts.push('请修复客户信息');
   }
 

@@ -4,7 +4,10 @@ import { findOrderIdByNoOrAlias } from '@/lib/order-alias-db';
 
 jest.mock('@/lib/db', () => ({
   db: {
+    invoice: { findFirst: jest.fn() },
     order: {
+      create: jest.fn(),
+      findFirst: jest.fn(),
       findMany: jest.fn(),
       findUnique: jest.fn(),
     },
@@ -75,72 +78,35 @@ describe('matching.calculateOrderBalance', () => {
   });
 });
 
-describe('matching.findOrCreateOrder', () => {
+describe('scoped receipt order matching', () => {
   beforeEach(() => {
-    mockedFindMany.mockReset();
-    mockedFindUnique.mockReset();
-    mockedFindOrderIdByNoOrAlias.mockReset();
+    jest.clearAllMocks();
   });
 
-  it('narrows fuzzy matching candidates instead of loading every order', async () => {
+  it('creates a pool order instead of selecting a similar order', async () => {
     mockedFindOrderIdByNoOrAlias.mockResolvedValueOnce(null);
-    mockedFindMany.mockResolvedValueOnce([
-      {
-        id: 'order-super-dt2',
-        orderNo: 'SUPER DT2-09',
-        tokens: '["super","dt2","09","superdt209"]',
-      },
-    ]);
-
-    await expect(findOrCreateOrder('SUPER DT2-09', 'admin-1')).resolves.toBe('order-super-dt2');
-
-    expect(mockedFindMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.any(Object),
-      take: expect.any(Number),
-    }));
-  });
-});
-
-describe('matching.findMatchingOrder', () => {
-  beforeEach(() => {
-    mockedFindMany.mockReset();
-    mockedFindUnique.mockReset();
-    mockedFindOrderIdByNoOrAlias.mockReset();
+    jest.mocked(db.invoice.findFirst).mockResolvedValueOnce({ id: 'pool-id' } as never);
+    jest.mocked(db.order.create).mockResolvedValueOnce({ id: 'new-order' } as never);
+    const scope = ['sales-1'];
+    await expect(findOrCreateOrder('PPM-09', 'sales-1', scope, db)).resolves.toBe('new-order');
+    expect(mockedFindOrderIdByNoOrAlias).toHaveBeenCalledWith('PPM-09', expect.objectContaining({ AND: expect.any(Array) }), db);
+    expect(db.order.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      invoiceId: 'pool-id', createdBy: 'sales-1', orderNo: 'PPM-09',
+    }) });
+    expect(mockedFindMany).not.toHaveBeenCalled();
   });
 
-  it('does not match an unregistered order to another order in the same prefix group', async () => {
-    mockedFindOrderIdByNoOrAlias.mockResolvedValueOnce(null);
-    mockedFindMany.mockResolvedValueOnce([
-      {
-        id: 'order-ab-07',
-        orderNo: 'AB-07',
-        amount: 110630,
-        orderBalance: 36058,
-        tokens: '["ab","07","ab07"]',
-      },
-    ]);
-
-    await expect(findMatchingOrder('AB-13B')).resolves.toBeNull();
-  });
-
-  it('still matches the same order number ignoring case', async () => {
-    mockedFindOrderIdByNoOrAlias.mockResolvedValueOnce(null);
-    mockedFindMany.mockResolvedValueOnce([
-      {
-        id: 'order-ab-13b',
-        orderNo: 'AB-13B',
-        amount: 4000,
-        orderBalance: 0,
-        tokens: '["ab","13b","ab13b"]',
-      },
-    ]);
-
-    await expect(findMatchingOrder('ab-13b')).resolves.toEqual({
-      orderId: 'order-ab-13b',
-      orderNo: 'AB-13B',
-      amount: 4000,
-      orderBalance: 0,
+  it('uses the registered alias selected within the actor scope', async () => {
+    mockedFindOrderIdByNoOrAlias.mockResolvedValueOnce('order-ab-13b');
+    jest.mocked(db.order.findFirst).mockResolvedValueOnce({
+      id: 'order-ab-13b', orderNo: 'AB-13B', amount: 4000, orderBalance: 0,
+    } as never);
+    await expect(findMatchingOrder('ab-13b', ['sales-1'])).resolves.toEqual({
+      orderId: 'order-ab-13b', orderNo: 'AB-13B', amount: 4000, orderBalance: 0,
     });
+    expect(db.order.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: 'order-ab-13b', AND: expect.any(Array) }),
+    }));
   });
 });
 

@@ -1,3 +1,7 @@
+jest.mock('@/lib/user-hierarchy', () => ({
+  getHierarchyScope: jest.fn(async (user) => ({ ownerVisibleIds: new Set([user.id]) })),
+}));
+
 import { stat, writeFile } from 'node:fs/promises';
 import { buildDetailPreviewImageFileName, regenerateDetailPreviewImage } from '@/lib/detail-image-assets';
 
@@ -99,7 +103,7 @@ describe('detail-image-assets', () => {
 
     expect(mockBuildDetailExportViewModel).toHaveBeenCalledWith(expect.objectContaining({
       items: [expect.objectContaining({ mark: 'LATEST' })],
-    }));
+    }), expect.any(Array));
 
     expect(mockWriteFile).toHaveBeenCalledWith(
       '/tmp/upload/details/ocr/payment-detail_500_2026-05-23_Mitty_Group.jpg',

@@ -49,6 +49,19 @@ describe('customer-matching', () => {
     }));
   });
 
+  it('does not search globally when the visible set is empty', async () => {
+    mockDb.customer.findMany.mockResolvedValueOnce([]);
+    mockDb.customerOrderName.findMany.mockResolvedValueOnce([]);
+    const result = await resolveCustomer({ customerMark: 'AB', customerOrderNo: 'AB-01', ownerIds: [] });
+    expect(result.customerId).toBeNull();
+    expect(mockDb.customer.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ ownerId: { in: [] } }),
+    }));
+    expect(mockDb.customerOrderName.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ customer: { ownerId: { in: [] } } }),
+    }));
+  });
+
   it('falls back to matched ORDER_NAME alias when mark does not match', async () => {
     mockDb.customer.findMany.mockResolvedValueOnce([]);
     mockDb.customerOrderName.findMany.mockResolvedValueOnce([

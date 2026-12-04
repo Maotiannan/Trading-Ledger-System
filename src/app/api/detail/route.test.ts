@@ -97,6 +97,15 @@ jest.mock('@/lib/invoice-read-service', () => ({
   lookupInvoiceOrderContext: jest.fn(),
 }));
 
+jest.mock('@/lib/ocr', () => ({ recognizeDetail: jest.fn() }));
+jest.mock('@/lib/ocr-input', () => ({ toOcrDataUrl: jest.fn().mockResolvedValue('synthetic-image') }));
+jest.mock('@/lib/rate-limit', () => ({ enforceRateLimit: jest.fn() }));
+jest.mock('@/lib/uploaded-asset-service', () => ({
+  ...jest.requireActual('@/lib/uploaded-asset-service'),
+  stageUploadedAsset: jest.fn().mockResolvedValue('/upload/images/details/ocr/synthetic.jpg'),
+}));
+
+import { recognizeDetail } from '@/lib/ocr';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -402,7 +411,7 @@ describe('detail route edit-approval actions', () => {
     const json = await response.json();
 
     expect(response.status).toBe(200);
-    expect(mockFindMatchingReceipt).toHaveBeenCalledWith('IBS-01', 2000, expect.objectContaining({
+    expect(mockFindMatchingReceipt).toHaveBeenCalledWith('IBS-01', 2000, ['admin-1', 'sales-1'], expect.objectContaining({
       statuses: ['SR_Received', 'Waiting_SWIFT', 'Bank_Transfer'],
       requireAmountTolerance: false,
     }));
@@ -412,6 +421,24 @@ describe('detail route edit-approval actions', () => {
       suggestedMark: 'IBS',
       willCreateReceipt: false,
     }));
+  });
+
+  it('uses the upload operator scope for each OCR result', async () => {
+    const items = [{ orderNo: 'BRANCH-01', mark: 'DEMO', amount: 125 }, { orderNo: 'BRANCH-02', mark: 'DEMO', amount: 250 }];
+    (recognizeDetail as jest.Mock).mockResolvedValueOnce({ items });
+    mockGetHierarchyScope.mockResolvedValueOnce({ ownerVisibleIds: new Set(['sales-2']) });
+    mockFindMatchingReceipt.mockResolvedValueOnce(null).mockResolvedValueOnce('local-receipt');
+    const form = new FormData();
+    form.set('action', 'recognize');
+    form.set('file', new File(['synthetic'], 'detail.png', { type: 'image/png' }));
+    const response = await POST(new Request('http://localhost/api/detail', { method: 'POST', body: form }) as never);
+    expect(response.status).toBe(200);
+    expect(mockFindMatchingReceipt.mock.calls).toEqual([
+      ['BRANCH-01', 125, ['sales-2']],
+      ['BRANCH-02', 250, ['sales-2']],
+    ]);
+    expect((await response.json()).data.ocrResult.items.map((row: { matchedReceiptId: string | null }) => row.matchedReceiptId))
+      .toEqual([null, 'local-receipt']);
   });
 
   it('regenerates and persists the preview image when exporting payment detail pictures', async () => {

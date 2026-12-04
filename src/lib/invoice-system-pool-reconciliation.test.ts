@@ -1,3 +1,9 @@
+jest.mock('@/lib/ledger-matching-scope', () => ({
+  ...jest.requireActual('@/lib/ledger-matching-scope'),
+  lockMatchingOrder: jest.fn(),
+  lockMatchingCustomer: jest.fn(),
+}));
+
 import {
   applySystemPoolRepairs,
   migrateSystemPoolOrderForInvoiceRow,
@@ -38,7 +44,7 @@ function makeTx() {
   return {
     mucontInvoiceSource: { findUnique: jest.fn().mockResolvedValue(null) },
     order: {
-      findFirst: jest.fn(),
+      findFirst: jest.fn().mockResolvedValue({ id: 'visible-order' }),
       findMany: jest.fn(),
       findUnique: jest.fn(),
       update: jest.fn(),
@@ -83,12 +89,14 @@ describe('system-pool invoice reconciliation', () => {
       authoritativeAmount: 20000,
       targetOrderId: null,
       customer,
+      ownerIds: ['sales-1'],
       operationSource: 'INVOICE_WRITE',
     });
 
-    expect(mockFindOrder).toHaveBeenCalledWith(tx, 'AB-13B', {
+    expect(mockFindOrder).toHaveBeenCalledWith(tx, 'AB-13B', expect.objectContaining({
       invoice: { invNo: { in: ['DEPOSIT_POOL', 'Un_Associated'] } },
-    });
+      AND: expect.any(Array),
+    }));
     expect(tx.order.update).toHaveBeenCalledWith({
       where: { id: 'deposit-order' },
       data: expect.objectContaining({
@@ -154,6 +162,7 @@ describe('system-pool invoice reconciliation', () => {
       authoritativeAmount: 20000,
       targetOrderId: 'formal-order',
       customer,
+      ownerIds: ['sales-1'],
       operationSource: 'BULK_IMPORT',
     });
 
@@ -200,6 +209,7 @@ describe('system-pool invoice reconciliation', () => {
       authoritativeAmount: 20000,
       targetOrderId: null,
       customer,
+      ownerIds: ['sales-1'],
       operationSource: 'INVOICE_WRITE',
     })).resolves.toBeNull();
 
@@ -216,6 +226,7 @@ describe('system-pool invoice reconciliation', () => {
       authoritativeAmount: 20000,
       targetOrderId: 'deposit-order',
       customer,
+      ownerIds: ['sales-1'],
       operationSource: 'INVOICE_WRITE',
     })).resolves.toBeNull();
 

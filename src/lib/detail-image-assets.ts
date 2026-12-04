@@ -6,6 +6,7 @@ import {
   UploadedAssetStatus,
 } from '@prisma/client';
 import { db } from '@/lib/db';
+import { getHierarchyScope } from '@/lib/user-hierarchy';
 import { createApiError } from '@/lib/api-error';
 import { buildDetailExportViewModel, renderDetailExportJpeg, type DetailExportSource } from '@/lib/detail-export-image';
 import { resolveUploadedAssetAbsolutePath } from '@/lib/uploaded-asset-service';
@@ -21,6 +22,7 @@ type DetailImageSource = DetailExportSource & {
   imageName?: string | null;
   totalAmount?: number | { toString(): string } | null;
   createdBy: string;
+  managedById?: string | null;
 };
 
 export type DetailPreviewImageAsset = {
@@ -251,7 +253,9 @@ async function generateDetailExportImage(
   includeBuffer: boolean,
   options: { overwriteGeneratedPreview?: boolean } = {},
 ): Promise<DetailPreviewImageAsset> {
-  const viewModel = await buildDetailExportViewModel(detail);
+  // The generated image is shared by everyone authorized for this detail.
+  const ownerIds = [...(await getHierarchyScope({ id: detail.managedById || detail.createdBy })).ownerVisibleIds];
+  const viewModel = await buildDetailExportViewModel(detail, ownerIds);
   const buffer = await renderDetailExportJpeg(viewModel);
   const target = options.overwriteGeneratedPreview
     ? await pickGeneratedPreviewTarget(detail)

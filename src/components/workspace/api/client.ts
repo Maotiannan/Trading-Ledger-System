@@ -25,6 +25,42 @@ type ApiPrefetchEntry = {
 const apiPrefetchCache = new Map<string, ApiPrefetchEntry>();
 const apiPrefetchInflight = new Map<string, Promise<unknown>>();
 
+let workspaceAccount: string | null = null;
+let workspaceGeneration = 0;
+
+export function setWorkspaceApiAccount(userId: string | null): boolean {
+  if (workspaceAccount === userId) return false;
+  workspaceAccount = userId;
+  workspaceGeneration += 1;
+  apiPrefetchCache.clear();
+  apiPrefetchInflight.clear();
+  customerMarkCache.clear();
+  customerMarkInflight.clear();
+  return true;
+}
+
+export function getWorkspaceApiGeneration(): number {
+  return workspaceGeneration;
+}
+
+function sessionChangedError() {
+  return createClientUploadError(
+    'WORKSPACE_SESSION_CHANGED',
+    '登录账号已变化，请重新操作',
+    'Your signed-in account changed. Please try again.',
+  );
+}
+
+async function parseWorkspaceResponse(response: Response, generation: number) {
+  try {
+    const result = await parseApiResponse(response);
+    if (generation === workspaceGeneration) return result;
+  } catch (error) {
+    if (generation === workspaceGeneration) throw error;
+  }
+  throw sessionChangedError();
+}
+
 type ApiErrorLike = {
   error?: unknown;
   message?: unknown;
@@ -196,17 +232,18 @@ export async function prefetchApiResult(endpoint: string, options: RequestInit =
     ...options.headers,
   };
 
+  const generation = workspaceGeneration;
   const promise = fetch(`/api/${key}`, {
     ...options,
     method,
     credentials: 'include',
     headers,
   })
-    .then(parseApiResponse)
-    .then((result) => rememberPrefetchedApiResult(key, result))
+    .then((response) => parseWorkspaceResponse(response, generation))
+    .then((result) => generation === workspaceGeneration ? rememberPrefetchedApiResult(key, result) : null)
     .catch(() => null)
     .finally(() => {
-      apiPrefetchInflight.delete(key);
+      if (generation === workspaceGeneration) apiPrefetchInflight.delete(key);
     });
 
   apiPrefetchInflight.set(key, promise);
@@ -214,21 +251,33 @@ export async function prefetchApiResult(endpoint: string, options: RequestInit =
 }
 
 export async function apiCall(endpoint: string, options: RequestInit = {}) {
+  const generation = workspaceGeneration;
   const headers = {
     'Content-Type': 'application/json',
     ...options.headers,
   };
 
-  const response = await fetch(`/api/${endpoint}`, {
-    ...options,
-    credentials: 'include',
-    headers,
-  });
-
-  return parseApiResponse(response);
+  try {
+    const response = await fetch(`/api/${endpoint}`, {
+      ...options,
+      credentials: 'include',
+      headers,
+    });
+    return await parseWorkspaceResponse(response, generation);
+  } catch (error) {
+    if (generation === workspaceGeneration) throw error;
+    const method = (options.method || 'GET').toUpperCase();
+    if (method === 'GET' || method === 'HEAD') {
+      // Background list readers may not attach a rejection handler. They must
+      // receive neither old payloads nor unhandled errors after a session change.
+      return { success: false, code: 'WORKSPACE_SESSION_CHANGED' };
+    }
+    throw sessionChangedError();
+  }
 }
 
 export async function apiUploadCall(endpoint: string, formData: FormData, options: ApiUploadOptions = {}) {
+  const generation = workspaceGeneration;
   const {
     method = 'POST',
     onUploadProgress,
@@ -243,7 +292,7 @@ export async function apiUploadCall(endpoint: string, formData: FormData, option
       body: formData,
       credentials: 'include',
     });
-    return parseApiResponse(response);
+    return parseWorkspaceResponse(response, generation);
   }
 
   return new Promise((resolve, reject) => {
@@ -289,14 +338,15 @@ export async function apiUploadCall(endpoint: string, formData: FormData, option
       if (settled) return;
       settled = true;
       clearTimers();
-      reject(error);
+      reject(generation === workspaceGeneration ? error : sessionChangedError());
     };
 
     const finalizeResolve = (value: unknown) => {
       if (settled) return;
       settled = true;
       clearTimers();
-      resolve(value);
+      if (generation === workspaceGeneration) resolve(value);
+      else reject(sessionChangedError());
     };
 
     xhr.open(method, `/api/${endpoint}`);
@@ -304,7 +354,7 @@ export async function apiUploadCall(endpoint: string, formData: FormData, option
     xhr.responseType = 'text';
 
     xhr.upload.addEventListener('loadstart', () => {
-      onUploadStageChange?.('uploading');
+      if (generation === workspaceGeneration) onUploadStageChange?.('uploading');
       refreshIdleTimer();
     });
 
@@ -312,7 +362,7 @@ export async function apiUploadCall(endpoint: string, formData: FormData, option
       refreshIdleTimer();
       const total = event.lengthComputable ? event.total : null;
       const percent = total && total > 0 ? Math.min(100, Math.round((event.loaded / total) * 100)) : null;
-      onUploadProgress?.({
+      if (generation === workspaceGeneration) onUploadProgress?.({
         loaded: event.loaded,
         total,
         percent,
@@ -321,6 +371,7 @@ export async function apiUploadCall(endpoint: string, formData: FormData, option
 
     xhr.upload.addEventListener('load', () => {
       clearIdleTimer();
+      if (generation !== workspaceGeneration) return;
       onUploadStageChange?.('saving');
       onUploadProgress?.({ loaded: 1, total: 1, percent: 100 });
     });
@@ -629,16 +680,17 @@ export async function fetchCustomerCandidatesByMark(mark: string): Promise<{ suc
   const inflight = customerMarkInflight.get(key);
   if (inflight) return inflight;
 
+  const generation = workspaceGeneration;
   const promise = (async () => {
     const result = await apiCall(`customer?mark=${encodeURIComponent(normalized)}`);
-    if (!result.success || !Array.isArray(result.data)) {
+    if (generation !== workspaceGeneration || !result.success || !Array.isArray(result.data)) {
       return { success: false, data: [] as CustomerMarkApiRow[] };
     }
     const rows = result.data as CustomerMarkApiRow[];
     customerMarkCache.set(key, { timestamp: Date.now(), data: rows });
     return { success: true, data: rows };
   })().finally(() => {
-    customerMarkInflight.delete(key);
+    if (generation === workspaceGeneration) customerMarkInflight.delete(key);
   });
 
   customerMarkInflight.set(key, promise);

@@ -62,7 +62,7 @@ wait_for_http() {
 
 wait_for_mysql() {
   for _ in $(seq 1 60); do
-    if compose exec -T mysql mariadb -uroot -prootpass trading_ledger_test -e 'SELECT 1' >/dev/null 2>&1; then
+    if compose exec -T mysql mariadb --protocol=TCP -h127.0.0.1 -uroot -prootpass trading_ledger_test -e 'SELECT 1' >/dev/null 2>&1; then
       return 0
     fi
     sleep 1
@@ -102,7 +102,7 @@ node tests/api/isolated/helpers/resend-server.mjs >"$RESEND_LOG" 2>&1 &
 RESEND_PID="$!"
 wait_for_http "$RESEND_FAKE_CONTROL_BASE_URL/__control/ready" || fail "fake Resend not ready"
 
-npx prisma migrate deploy >/dev/null
+npx prisma migrate deploy >/dev/null || fail "test database migration"
 rm -rf "$ROOT_DIR/$DIST_DIR"
 # Webpack supports isolated worktrees whose node_modules is shared by symlink.
 npx next dev --webpack -p "$APP_PORT" >"$APP_LOG" 2>&1 &

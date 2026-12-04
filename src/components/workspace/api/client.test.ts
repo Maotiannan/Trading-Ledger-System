@@ -348,3 +348,33 @@ describe('workspace api client', () => {
     expect(classifyApiUploadError(new Error('boom'))).toBe('unknown');
   });
 });
+
+it('keeps same-account prefetches but discards the previous session after a switch', async () => {
+  const { setWorkspaceApiAccount, apiCall } = await import('./client');
+  const originalFetch = globalThis.fetch;
+  const fetchMock = jest.fn();
+  Object.assign(globalThis, { fetch: fetchMock });
+  const response = (id: string) => ({ ok: true, json: async () => ({ success: true, data: [{ id }] }) } as Response);
+  let finishOld!: (value: Response) => void;
+  let finishList!: (value: Response) => void;
+  setWorkspaceApiAccount('branch-a');
+  rememberPrefetchedApiResult('customer', { success: true, data: [{ id: 'old-cached' }] });
+  fetchMock.mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }));
+  fetchMock.mockImplementationOnce(() => new Promise(resolve => { finishList = resolve; }));
+  const old = prefetchApiResult('customer/fixes');
+  const list = apiCall('customer');
+  setWorkspaceApiAccount(null);
+  setWorkspaceApiAccount('branch-b');
+  expect(peekPrefetchedApiResult('customer')).toBeNull();
+  fetchMock.mockResolvedValueOnce(response('branch-b-customer'));
+  const [first, second] = await Promise.all([prefetchApiResult('customer/fixes'), prefetchApiResult('customer/fixes')]);
+  expect(first).toEqual(second);
+  finishOld(response('branch-a-customer'));
+  finishList(response('branch-a-customer'));
+  await expect(old).resolves.toBeNull();
+  await expect(list).resolves.toEqual({ success: false, code: 'WORKSPACE_SESSION_CHANGED' });
+  expect(peekPrefetchedApiResult('customer/fixes')).toEqual({ success: true, data: [{ id: 'branch-b-customer' }] });
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  setWorkspaceApiAccount(null);
+  Object.assign(globalThis, { fetch: originalFetch });
+});

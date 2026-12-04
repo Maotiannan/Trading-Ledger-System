@@ -1,3 +1,9 @@
+jest.mock('@/lib/ledger-matching-scope', () => ({
+  ...jest.requireActual('@/lib/ledger-matching-scope'),
+  lockMatchingOrder: jest.fn(),
+  lockMatchingCustomer: jest.fn(),
+}));
+
 // Resource-lock concurrency is verified against real MySQL in tests/reliability.
 jest.mock('@/lib/order-balance-lock', () => ({
   lockOrderBalances: jest.fn(), lockReceiptBalances: jest.fn(),

@@ -26,7 +26,7 @@ function buildChildrenMap(nodes: UserNode[]): Map<string, string[]> {
   return childrenMap;
 }
 
-export async function getHierarchyScope(currentUser: CurrentUser, client: Pick<typeof db, 'user'> = db): Promise<HierarchyScope> {
+export async function getHierarchyScope(currentUser: Pick<CurrentUser, 'id'>, client: Pick<typeof db, 'user'> = db): Promise<HierarchyScope> {
   const nodes = await client.user.findMany({
     select: { id: true, parentId: true, level: true, role: true },
   });

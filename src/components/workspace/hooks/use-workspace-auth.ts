@@ -1,9 +1,10 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { getWorkspaceApiGeneration } from '@/components/workspace/api/client';
 import { useStore } from '@/lib/store';
 import { apiCall } from '@/components/workspace/shared';
-import { initializeClientUserPreferences, clearClientUserPreferences } from '@/components/workspace/modules/shared/user-preferences-cache';
+import { initializeClientUserPreferences } from '@/components/workspace/modules/shared/user-preferences-cache';
 
 export function useWorkspaceAuth() {
   const { user, setUser } = useStore();
@@ -13,21 +14,21 @@ export function useWorkspaceAuth() {
     let cancelled = false;
 
     const checkAuth = async () => {
+      const generation = getWorkspaceApiGeneration();
       try {
         const result = await apiCall('auth', {
           method: 'POST',
           body: JSON.stringify({ action: 'me' }),
         });
-        if (cancelled) return;
+        if (cancelled || generation !== getWorkspaceApiGeneration()) return;
         if (result.success && result.data) {
-          initializeClientUserPreferences(result.data.id, result.data.preferences);
           setUser(result.data);
+          initializeClientUserPreferences(result.data.id, result.data.preferences);
         } else {
-          clearClientUserPreferences();
           setUser(null);
         }
       } catch {
-        if (!cancelled) { clearClientUserPreferences(); setUser(null); }
+        if (!cancelled && generation === getWorkspaceApiGeneration()) setUser(null);
       } finally {
         if (!cancelled) setInitialized(true);
       }

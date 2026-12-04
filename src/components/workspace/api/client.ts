@@ -1,6 +1,7 @@
 'use client';
 
 import { translateApiErrorCode, translateApiErrorMessage } from '@/i18n/workspace/api-error-map';
+import { presentPaymentErrorMessage } from '@/lib/business-error-message-map';
 import { formatCustomerPayerLabel } from '@/lib/customer-display';
 import { invoiceListPreview } from '@/lib/invoice-list-preview';
 import { normalizeOrderIdentifier } from '@/lib/order-name-kernel';
@@ -131,7 +132,7 @@ function formatApiErrorDetail(detail: unknown): string {
 function extractApiErrorLike(input: unknown): { message: string; code?: string; detail?: unknown; status?: number } {
   if (input instanceof WorkspaceApiError) {
     return {
-      message: input.message,
+      message: presentPaymentErrorMessage(input.message, getCurrentLocale().startsWith('en') ? 'en' : 'zh'),
       code: input.code,
       detail: input.detail,
       status: input.status,
@@ -150,7 +151,7 @@ function extractApiErrorLike(input: unknown): { message: string; code?: string; 
       : (typeof value.message === 'string' ? value.message : '');
     const code = typeof value.code === 'string' ? value.code : undefined;
     const message = rawMessage
-      ? (locale.startsWith('en') ? translateApiErrorMessage(rawMessage) : rawMessage)
+      ? (locale.startsWith('en') ? translateApiErrorMessage(rawMessage) : presentPaymentErrorMessage(rawMessage, 'zh'))
       : (locale.startsWith('en') ? translateApiErrorCode(code, '') : '');
     return {
       message,
@@ -535,6 +536,7 @@ export async function fetchServerDate(): Promise<string> {
 }
 
 export type OrderContextLookupResult = {
+  receiptDestination?: import('@/lib/payment-type-classifier').ReceiptEntryDestination;
   matchedCustomer: { mark: string; name: string; customerId: string } | null;
   orderSuggestion: { orderNo: string } | null;
   invoiceSuggestion: { invNo: string; conflict: boolean; count: number } | null;
@@ -542,7 +544,10 @@ export type OrderContextLookupResult = {
   payerSuggestion: string | null;
 };
 
-export async function lookupOrderContextByOrderNo(orderNoInput: string): Promise<OrderContextLookupResult> {
+export async function lookupOrderContextByOrderNo(
+  orderNoInput: string,
+  options?: { receiptEntry: true; signal: AbortSignal },
+): Promise<OrderContextLookupResult> {
   const normalized = orderNoInput.trim();
   if (!normalized) {
     return {
@@ -554,7 +559,10 @@ export async function lookupOrderContextByOrderNo(orderNoInput: string): Promise
     };
   }
 
-  const result = await apiCall(`invoice?action=order-context&orderNo=${encodeURIComponent(normalized)}`);
+  const query = `invoice?action=order-context&orderNo=${encodeURIComponent(normalized)}`;
+  const result = options
+    ? await apiCall(`${query}&receiptEntry=1`, { signal: options.signal })
+    : await apiCall(query);
   if (!result.success || !result.data || typeof result.data !== 'object') {
     return {
       matchedCustomer: null,
@@ -566,6 +574,7 @@ export async function lookupOrderContextByOrderNo(orderNoInput: string): Promise
   }
 
   const payload = result.data as Record<string, unknown>;
+  const destination = payload.receiptDestination;
   const exactMatches = Array.isArray(payload.exactMatches) ? payload.exactMatches as Array<Record<string, unknown>> : [];
   const inferredCustomer = payload.inferredCustomer && typeof payload.inferredCustomer === 'object'
     ? payload.inferredCustomer as Record<string, unknown>
@@ -623,10 +632,12 @@ export async function lookupOrderContextByOrderNo(orderNoInput: string): Promise
   }
 
   return {
+    ...(destination === 'formal' || destination === 'unassociated' || destination === 'deposit-pool'
+      ? { receiptDestination: destination } : {}),
     matchedCustomer,
     phoneSuggestion,
     payerSuggestion,
-    orderSuggestion: latestInvoice?.orderNo
+    orderSuggestion: latestInvoice?.orderNo && (!options || destination === 'formal')
       ? { orderNo: latestInvoice.orderNo }
       : null,
     invoiceSuggestion: latestInvoice

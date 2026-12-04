@@ -93,6 +93,7 @@ export const GET = withAuth(async (request: NextRequest, currentUser) => {
     const maxAmount = searchParams.get('maxAmount');
     const hasError = searchParams.get('hasError');
     const statuses = parseSwiftStatuses(searchParams);
+    if (searchParams.get('statusSelection') === 'none') return NextResponse.json({ success: true, data: [] });
 
     const scope = await getHierarchyScope(currentUser);
     const ownerIds = Array.from(scope.ownerVisibleIds);

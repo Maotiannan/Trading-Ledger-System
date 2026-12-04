@@ -89,11 +89,12 @@ export async function findMatchingOrder(orderNo: string | null, ownerIds: string
   if (!id) return null;
   const order = await client.order.findFirst({
     where: { id, ...where },
-    select: { id: true, orderNo: true, amount: true, orderBalance: true },
+    select: { id: true, orderNo: true, amount: true, orderBalance: true, invoice: { select: { invNo: true } } },
   });
   return order ? {
     orderId: order.id,
     orderNo: order.orderNo,
+    invoiceNo: order.invoice.invNo,
     amount: Number(order.amount),
     orderBalance: Number(order.orderBalance),
   } : null;

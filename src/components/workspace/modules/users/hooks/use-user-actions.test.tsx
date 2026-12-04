@@ -165,7 +165,7 @@ describe('useUserActions', () => {
     const { result } = renderHook(() => useUserActions(createDeps()));
 
     await act(async () => {
-      await result.current.handleResetPassword('user-1');
+      await result.current.handleResetPassword('user-1', 'Reset@2026!');
     });
 
     expect(mockApiCall).toHaveBeenCalledWith('auth', expect.objectContaining({

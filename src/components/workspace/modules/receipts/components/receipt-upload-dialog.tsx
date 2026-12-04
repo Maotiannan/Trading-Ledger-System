@@ -1,5 +1,8 @@
 'use client';
 
+import type { ReceiptDestinationStatus } from '../hooks/use-receipt-forms';
+import { ReceiptDestinationHint } from './receipt-destination-hint';
+
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -25,6 +28,7 @@ export type ReceiptUploadDialogProps = {
   ocrCustomerCandidates: CustomerCandidate[];
   ocrInvConflict: boolean;
   ocrInvConflictCount: number;
+  destinationStatus?: ReceiptDestinationStatus;
   ocrUploadStatus: ReceiptOcrUploadStatus;
   ocrUploadMessage: string | null;
   ocrUploadProgress: number | null;
@@ -49,6 +53,7 @@ export function ReceiptUploadDialog({
   ocrCustomerCandidates,
   ocrInvConflict,
   ocrInvConflictCount,
+  destinationStatus,
   ocrUploadStatus,
   ocrUploadMessage,
   ocrUploadProgress,
@@ -161,6 +166,7 @@ export function ReceiptUploadDialog({
                     />
                     {tx('这是定金 (DEPOSIT)', 'This is a deposit (DEPOSIT)')}
                   </Label>
+                  <ReceiptDestinationHint status={destinationStatus} tx={tx} />
                 </div>
               </div>
             </div>
@@ -169,7 +175,7 @@ export function ReceiptUploadDialog({
           </div>
           <DialogFooter className="shrink-0 border-t px-4 py-4 sm:px-6">
             <Button variant="outline" onClick={() => onOpenChange(false)} disabled={submitting}>{tx('取消', 'Cancel')}</Button>
-            <Button onClick={onConfirm} disabled={!ocrResult || submitting || uploading}>
+            <Button onClick={onConfirm} disabled={!ocrResult || submitting || uploading || destinationStatus === 'checking'}>
               {submitting ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin mr-2" />

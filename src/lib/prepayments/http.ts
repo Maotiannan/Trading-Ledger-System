@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { ZodError } from 'zod';
 import { authenticateInvoiceDelivery, invoiceErrorResponse } from '@/lib/integrations/mucont-invoice-http';
 import { PrepaymentError } from './contract';
+import { resolveRequestLocale } from '@/lib/api-response-locale';
+import { translateApiErrorMessage } from '@/lib/api-error-catalog';
 
 export async function prepaymentEndpoint(request: Request, operation: () => Promise<unknown>) {
   try {
@@ -20,9 +22,10 @@ export function prepaymentErrorResponse(error: unknown) {
     return invoiceErrorResponse(error);
 }
 
-export async function prepaymentUiErrorResponse(error: unknown) {
+export async function prepaymentUiErrorResponse(error: unknown, request?: Request) {
   const response = prepaymentErrorResponse(error);
   const body = await response.json();
-  return NextResponse.json({ success: false, error: body.error.message, code: body.error.code },
+  const message = request ? translateApiErrorMessage(body.error.message, resolveRequestLocale(request)) : body.error.message;
+  return NextResponse.json({ success: false, error: message, code: body.error.code },
     { status: response.status, headers: { 'Cache-Control': 'no-store' } });
 }

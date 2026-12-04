@@ -99,10 +99,10 @@ describe('scoped receipt order matching', () => {
   it('uses the registered alias selected within the actor scope', async () => {
     mockedFindOrderIdByNoOrAlias.mockResolvedValueOnce('order-ab-13b');
     jest.mocked(db.order.findFirst).mockResolvedValueOnce({
-      id: 'order-ab-13b', orderNo: 'AB-13B', amount: 4000, orderBalance: 0,
+      id: 'order-ab-13b', orderNo: 'AB-13B', amount: 4000, orderBalance: 0, invoice: { invNo: 'INV-13' },
     } as never);
     await expect(findMatchingOrder('ab-13b', ['sales-1'])).resolves.toEqual({
-      orderId: 'order-ab-13b', orderNo: 'AB-13B', amount: 4000, orderBalance: 0,
+      orderId: 'order-ab-13b', orderNo: 'AB-13B', amount: 4000, orderBalance: 0, invoiceNo: 'INV-13',
     });
     expect(db.order.findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ id: 'order-ab-13b', AND: expect.any(Array) }),

@@ -12,6 +12,8 @@ import { formatOrderNameDisplay } from '@/lib/display-format';
 import { Check, Upload } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { DirectImageUploadStatus, ReceiptDirectForm } from '../types';
+import type { ReceiptDestinationStatus } from '../hooks/use-receipt-forms';
+import { ReceiptDestinationHint } from './receipt-destination-hint';
 
 export type ReceiptDirectCreateDialogProps = {
   open: boolean;
@@ -26,6 +28,8 @@ export type ReceiptDirectCreateDialogProps = {
   directUploadProgress: number | null;
   invConflict: boolean;
   invConflictCount: number;
+  destinationStatus?: ReceiptDestinationStatus;
+  error?: string | null;
   onOpenChange: (open: boolean) => void;
   onFormChange: (value: ReceiptDirectForm) => void;
   onCustomerMarkChange: (value: string) => void;
@@ -47,6 +51,8 @@ export function ReceiptDirectCreateDialog({
   directUploadProgress,
   invConflict,
   invConflictCount,
+  destinationStatus,
+  error,
   onOpenChange,
   onFormChange,
   onCustomerMarkChange,
@@ -59,7 +65,7 @@ export function ReceiptDirectCreateDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-[calc(100vw-1rem)] sm:max-w-lg">
+      <DialogContent className="max-h-[90dvh] w-[calc(100vw-1rem)] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{tx('直接创建收据', 'Create Receipt Directly')}</DialogTitle>
           <DialogDescription>{tx('跳过AI识别，手动录入收据信息', 'Skip AI and enter receipt information manually')}</DialogDescription>
@@ -148,10 +154,12 @@ export function ReceiptDirectCreateDialog({
             <input type="checkbox" checked={form.isDeposit} onChange={(e) => onFormChange({ ...form, isDeposit: e.target.checked })} />
             {tx('定金', 'Deposit')}
           </Label>
+          <ReceiptDestinationHint status={destinationStatus} tx={tx} />
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>{tx('取消', 'Cancel')}</Button>
-          <Button onClick={onSubmit}>
+          <Button onClick={onSubmit} disabled={destinationStatus === 'checking'}>
             <Check className="h-4 w-4 mr-2" />
             {tx('创建', 'Create')}
           </Button>

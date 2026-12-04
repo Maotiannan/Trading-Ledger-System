@@ -9,6 +9,6 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
   const { id } = await context.params;
   return withRole('ADMIN', async (req, user) => {
     try { return createApiSuccessResponse({ data: await reversePrepaymentTransfer(user, id, await parseJsonRequest(req)) }, req); }
-    catch (error) { return prepaymentUiErrorResponse(error); }
+    catch (error) { return prepaymentUiErrorResponse(error, req); }
   })(request);
 }

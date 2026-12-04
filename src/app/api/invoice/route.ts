@@ -128,7 +128,9 @@ export const GET = withAuth(async (request: NextRequest, currentUser) => {
     }
 
     if (action === 'order-context') {
-      const result = await lookupInvoiceOrderContext(currentUser, orderNo);
+      const result = searchParams.get('receiptEntry') === '1'
+        ? await lookupInvoiceOrderContext(currentUser, orderNo, true)
+        : await lookupInvoiceOrderContext(currentUser, orderNo);
       return createApiSuccessResponse(result, request);
     }
 

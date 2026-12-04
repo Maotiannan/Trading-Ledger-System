@@ -21,6 +21,8 @@ import { invoiceRevision } from '@/lib/integrations/mucont-invoice-service';
 import { loadOrderPaymentRecords } from '@/lib/prepayments/order-payment-records';
 import { loadDepositPool } from '@/lib/prepayments/pool-read-service';
 import { customerBusinessSelect, customerOrderName } from '@/lib/customer-business-label';
+import { findMatchingOrder } from '@/lib/matching';
+import { receiptEntryDestination } from '@/lib/payment-type-classifier';
 
 function rankInvoice(invNo: string) {
   if (invNo === 'DEPOSIT_POOL') return 0;
@@ -185,7 +187,7 @@ export async function listOrderMatchCandidates(currentUser: CurrentUser, orderNo
   })), message: `订单匹配候选已加载，共 ${matched.length} 条` };
 }
 
-export async function lookupInvoiceOrderContext(currentUser: CurrentUser, orderNo: string) {
+export async function lookupInvoiceOrderContext(currentUser: CurrentUser, orderNo: string, previewReceiptEntry = false) {
   const scope = await getHierarchyScope(currentUser);
   const ownerIds = Array.from(scope.ownerVisibleIds);
   const visibilityWhere = buildOrderVisibilityWhere(ownerIds);
@@ -393,6 +395,9 @@ export async function lookupInvoiceOrderContext(currentUser: CurrentUser, orderN
         exactMatches: exactContextMatches,
         inferredCustomer,
         derivedOrderName,
+        ...(previewReceiptEntry ? {
+          receiptDestination: receiptEntryDestination((await findMatchingOrder(rawOrderNo, ownerIds))?.invoiceNo),
+        } : {}),
       },
       message: `订单上下文已加载，共 ${exactContextMatches.length} 条`,
     };

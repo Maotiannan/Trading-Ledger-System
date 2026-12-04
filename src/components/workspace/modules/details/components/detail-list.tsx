@@ -3,6 +3,7 @@
 import { canEditPaymentDetailStatus, canDeletePaymentDetailStatus } from '@/lib/ledger-action-policy';
 import type { Detail } from '@/lib/store';
 import { Badge } from '@/components/ui/badge';
+import { ledgerStatusLabel } from '@/lib/ledger-status-label';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -90,7 +91,7 @@ export function DetailList({
                       </TooltipTrigger>
                       <TooltipContent>
                         {detail.transferSummary?.swiftStatuses.length
-                          ? detail.transferSummary.swiftStatuses.map((status, index) => <div key={index}>SWIFT {index + 1}: {status}</div>)
+                          ? detail.transferSummary.swiftStatuses.map((status, index) => <div key={index}>SWIFT {index + 1}: {ledgerStatusLabel(status, tx)}</div>)
                           : tx('尚无有效SWIFT', 'No valid SWIFT')}
                       </TooltipContent>
                     </Tooltip>
@@ -108,7 +109,7 @@ export function DetailList({
                     {detail.agent.companyName}
                   </Badge>
                 )}
-                <Badge variant={detail.status === 'ERROR' ? 'destructive' : 'default'}>{detail.status}</Badge>
+                <Badge variant={detail.status === 'ERROR' ? 'destructive' : 'default'}>{ledgerStatusLabel(detail.status, tx)}</Badge>
                 <Button
                   size="sm"
                   variant="ghost"

@@ -8,11 +8,13 @@ import { UserPlus } from 'lucide-react';
 import { CreateUserDialog, UserList } from './components';
 import { useUserActions, useUserForms } from './hooks';
 import { HandoverDialog } from './components/handover-dialog';
+import { ResetPasswordDialog } from './components/reset-password-dialog';
 
 export function UserManager() {
   const tx = useUiText();
   const { users, setUsers, user } = useStore();
   const [handoverSource, setHandoverSource] = useState<User | null>(null);
+  const [passwordTarget, setPasswordTarget] = useState<User | null>(null);
   const isAdmin = user?.role === 'ADMIN';
   const {
     showCreate,
@@ -90,13 +92,23 @@ export function UserManager() {
         canManageTarget={canManageTarget}
         isProtectedPrimaryAdmin={isProtectedPrimaryAdmin}
         onChangeRole={(userId, role) => { void handleChangeRole(userId, role); }}
-        onResetPassword={(userId) => { void handleResetPassword(userId); }}
+        onResetPassword={(userId) => {
+          const target = usersById.get(userId);
+          if (target && canManageTarget(target)) setPasswordTarget(target);
+        }}
         onDelete={(userId) => { void handleDelete(userId); }}
         onReactivate={(userId) => { void handleReactivate(userId); }}
         onHandover={setHandoverSource}
       />
 
       {handoverSource && <HandoverDialog key={handoverSource.id} source={handoverSource} users={users} tx={tx} onClose={() => setHandoverSource(null)} onSuccess={loadUsers} />}
+
+      {passwordTarget && (
+        <ResetPasswordDialog key={passwordTarget.id} email={passwordTarget.email} tx={tx}
+          onClose={() => setPasswordTarget(null)}
+          onReset={(password) => handleResetPassword(passwordTarget.id, password)}
+        />
+      )}
 
       <CreateUserDialog
         open={showCreate}

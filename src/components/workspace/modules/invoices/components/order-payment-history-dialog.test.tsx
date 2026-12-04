@@ -40,3 +40,23 @@ it('can reach payment 31 and resets the requested page when page size changes', 
   await waitFor(() => expect(screen.getByText('1 / 2 (31)')).toBeInTheDocument());
   expect(screen.getByText('R-1')).toBeInTheDocument();
 });
+
+it('renders the face value, zero credit, void and transfer origin independently', async () => {
+  request.mockReset().mockResolvedValue({
+    success: true, data: [
+      { id: 'voided', receiptNo: 'R-VOID', usd: 24.35, originalReceiptAmount: 24.35, appliedToOrderAmount: 0,
+        status: 'SR_Received', displayStatus: 'VOIDED', paymentSource: 'BALANCE_TRANSFER', transferSourceReceiptNo: 'R-SOURCE' },
+      { id: 'restricted', receiptNo: 'R-IN', usd: 12, originalReceiptAmount: 12, appliedToOrderAmount: 12,
+        status: 'SR_Received', paymentSource: 'BALANCE_TRANSFER', transferSourceReceiptNo: null },
+    ], pagination: { page: 1, pageSize: 10, totalItems: 2, totalPages: 1 },
+  });
+  render(<OrderPaymentHistoryDialog {...props} />);
+  const voided = (await screen.findByText('R-VOID')).closest('tr');
+  const restricted = screen.getByText('R-IN').closest('tr');
+  expect(voided).toHaveTextContent('$24.35');
+  expect(voided).toHaveTextContent('$0.00');
+  expect(voided).toHaveTextContent('Voided');
+  expect(voided).toHaveTextContent('Transferred from R-SOURCE');
+  expect(restricted).toHaveTextContent('Internal balance transfer');
+  expect(restricted).not.toHaveTextContent('Transferred from');
+});

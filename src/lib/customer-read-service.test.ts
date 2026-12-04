@@ -70,6 +70,7 @@ describe('customer-read-service', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockCanSalesEditExtendedCustomerFields.mockResolvedValue(true);
+    mockDb.user.findMany.mockResolvedValue([]);
     mockDb.receipt.count.mockResolvedValue(0);
   });
 

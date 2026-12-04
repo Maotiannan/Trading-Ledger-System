@@ -48,3 +48,17 @@ test('never serves cached or partial content without current authorization', asy
   (db.receipt.findFirst as jest.Mock).mockResolvedValue(null);
   expect((await GET(req({ 'If-None-Match': '*', Range: 'bytes=0-1' }))).status).toBe(403);
 });
+
+test('checks the source of a signed transfer before returning even cached metadata', async () => {
+  const sourceReceipt = { receiptNo: 'source', createdBy: 'another-owner', managedById: null };
+  const mockReceipt = db.receipt.findFirst as jest.Mock;
+  mockReceipt.mockResolvedValue({ id: 'target', generatedByBalanceTransfer: { state: 'VOIDED', sourceReceipt } });
+  expect((await HEAD(req({ 'If-None-Match': '*' }, 'HEAD'))).status).toBe(403);
+
+  mockReceipt.mockResolvedValue({ id: 'target', generatedByBalanceTransfer: {
+    state: 'COMPLETED', sourceReceipt: { ...sourceReceipt, managedById: 'owner' },
+  } });
+  const allowed = await GET(req());
+  expect(await allowed.text()).toBe('0123456789');
+  expect(allowed.headers.get('Cache-Control')).toBe('private, no-store');
+});

@@ -229,7 +229,7 @@ test('invoice, dashboard, history, email, WhatsApp, report and analytics use all
   expect((await listInvoiceRecords(admin, plan.snapshot.invoiceNo)).data[0].invBalance).toBe(0);
   const dashboard = await getDashboardSummary(admin);
   expect(dashboard.customerOutstanding.some(row => row.customerId === customer.id)).toBe(false);
-  const history = await readCustomerHistory({ customerId: customer.id });
+  const history = await readCustomerHistory({ customerId: customer.id, ownerIds: [admin.id] });
   expect(history.data.orders.find(row => row.id === original.order.id)!.outstanding).toBe(0);
   expect(history.data.receipts).toHaveLength(1); expect(history.data.receipts[0].usd).toBe(3000);
   await runFinancialTransaction(tx => projectPaymentReceiptInTransaction(tx, { receiptId: original.receipt.id, actorId: admin.id }));

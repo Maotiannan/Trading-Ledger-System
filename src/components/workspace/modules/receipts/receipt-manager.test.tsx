@@ -226,8 +226,10 @@ describe('ReceiptManager', () => {
     expect(screen.getByLabelText('Waiting_SWIFT')).toBeChecked();
     expect(screen.getByLabelText('Bank_Transfer')).toBeChecked();
     expect(screen.getByLabelText('RECEIVED')).not.toBeChecked();
+    expect(screen.getByLabelText('已作废')).not.toBeChecked();
 
     fireEvent.click(screen.getByLabelText('RECEIVED'));
+    fireEvent.click(screen.getByLabelText('已作废'));
     expect(mockApiCall).not.toHaveBeenCalled();
 
     const queryButtons = screen.getAllByRole('button', { name: /查询/ });
@@ -235,6 +237,7 @@ describe('ReceiptManager', () => {
 
     await waitFor(() => {
       expect(mockApiCall).toHaveBeenCalledWith(expect.stringContaining('status=RECEIVED'));
+      expect(mockApiCall).toHaveBeenCalledWith(expect.stringContaining('status=VOIDED'));
     });
   });
 

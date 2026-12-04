@@ -86,6 +86,8 @@ describe('readCustomerHistory', () => {
     ]);
 
     const result = await readCustomerHistory({
+      ownerIds: [],
+
       customerId: 'customer-1',
       orderName: null,
       orderPage: 1,
@@ -139,6 +141,8 @@ describe('readCustomerHistory', () => {
     ]);
 
     const result = await readCustomerHistory({
+      ownerIds: [],
+
       customerId: 'customer-1',
       orderName: 'MAB-1',
       orderPage: 1,

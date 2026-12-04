@@ -377,7 +377,7 @@ describe('receipt route edit-approval actions', () => {
       where: expect.objectContaining({
         AND: expect.arrayContaining([
           { createdById: { in: ['admin-1'] } },
-          { status: { in: ['SR_Received', 'Waiting_SWIFT'] } },
+          { status: { in: ['SR_Received', 'Waiting_SWIFT'] }, NOT: { generatedByBalanceTransfer: { is: { state: 'VOIDED' } } } },
         ]),
       }),
     }));

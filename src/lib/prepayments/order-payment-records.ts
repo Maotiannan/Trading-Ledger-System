@@ -1,24 +1,24 @@
 import { db } from '@/lib/db';
 import { buildReceiptVisibilityWhere } from '@/lib/resource-visibility';
 import { addMoney, moneyToNumber, type MoneyInput } from '@/lib/money';
-import { effectiveReceiptAmount, isReceiptIncludedInOrderBalance, type OrderBalanceReceiptInput } from '@/lib/order-balance';
-import { receiptTransferAmountSelect } from './balance-select';
+import { isReceiptIncludedInOrderBalance } from '@/lib/order-balance';
+import { canReadReceiptHistoryImage, projectReceiptHistoryPayment, receiptHistoryTransferSelect, type ReceiptHistoryPaymentInput } from '@/lib/receipt-history-payment';
 
 type ReceiptRow = {
   id: string; receiptNo: string | null; orderId: string | null; usd: MoneyInput; status: string;
   date: Date | null; createdAt: Date; payer: string | null; invNo: string | null; orderNo: string | null;
   imageUrl: string | null; imageName: string | null; funding: { id: string } | null;
-} & Pick<OrderBalanceReceiptInput, 'outgoingBalanceTransfers' | 'generatedByBalanceTransfer'>;
+} & Pick<ReceiptHistoryPaymentInput, 'outgoingBalanceTransfers' | 'generatedByBalanceTransfer'>;
 type AllocationRow = {
   orderId: string | null; state: string; amount: MoneyInput; appliedAt: Date | null;
   funding: { id: string; active: boolean; originalReceiptId: string; receipt: { status: string } | null };
 };
-type OrderPaymentRecord = Omit<ReceiptRow, 'funding' | 'orderId' | 'usd' | 'createdAt'> & {
-  usd: number; createdAt: Date | null; originalReceiptAmount: number | null; appliedToOrderAmount: number;
-  paymentSource: string; sourceRestricted: boolean;
-};
+type OrderPaymentRecord = Omit<ReceiptRow, 'funding' | 'orderId' | 'usd' | 'createdAt' | 'outgoingBalanceTransfers' | 'generatedByBalanceTransfer'>
+  & Omit<ReturnType<typeof projectReceiptHistoryPayment>, 'originalReceiptAmount'> & {
+    usd: number; createdAt: Date | null; originalReceiptAmount: number | null; sourceRestricted: boolean;
+  };
 
-export function projectOrderPaymentRecords(orderId: string, receipts: ReceiptRow[], allocations: AllocationRow[]) {
+export function projectOrderPaymentRecords(orderId: string, receipts: ReceiptRow[], allocations: AllocationRow[], ownerIds: readonly string[] = []) {
   const applied = new Map<string, { amount: number; fundingId: string; appliedAt: Date | null }>();
   for (const row of allocations) {
     if (row.orderId !== orderId || row.state !== 'APPLIED' || !row.funding.active || !row.funding.receipt
@@ -28,19 +28,24 @@ export function projectOrderPaymentRecords(orderId: string, receipts: ReceiptRow
     applied.set(id, { amount: moneyToNumber(addMoney([prior?.amount || 0, row.amount])), fundingId: row.funding.id,
       appliedAt: prior?.appliedAt && (!row.appliedAt || prior.appliedAt > row.appliedAt) ? prior.appliedAt : row.appliedAt });
   }
-  const rows: OrderPaymentRecord[] = receipts.map(({ funding, orderId: receiptOrderId, usd, outgoingBalanceTransfers, generatedByBalanceTransfer, ...receipt }) => {
-    const allocated = applied.get(receipt.id);
-    applied.delete(receipt.id);
-    return { ...receipt, usd: moneyToNumber(usd), originalReceiptAmount: moneyToNumber(usd),
-      appliedToOrderAmount: allocated?.amount ?? (!funding && receiptOrderId === orderId
-        ? effectiveReceiptAmount({ ...receipt, usd, outgoingBalanceTransfers, generatedByBalanceTransfer }).toNumber() : 0),
-      paymentSource: funding ? 'ALLOCATION' : 'DIRECT', sourceRestricted: false };
+  const rows: OrderPaymentRecord[] = receipts.map((row) => {
+    const allocated = applied.get(row.id);
+    applied.delete(row.id);
+    const payment = projectReceiptHistoryPayment(row, ownerIds, orderId, allocated?.amount);
+    const { funding: _funding, orderId: _boundOrder, usd: _usd, outgoingBalanceTransfers: _outgoing,
+      generatedByBalanceTransfer: transfer, ...receipt } = row;
+    const visibleImage = canReadReceiptHistoryImage(transfer, ownerIds);
+    return {
+      ...receipt, ...payment, usd: payment.originalReceiptAmount, sourceRestricted: false,
+      imageUrl: visibleImage ? receipt.imageUrl : null, imageName: visibleImage ? receipt.imageName : null,
+      payer: transfer?.state === 'LEGACY' ? null : receipt.payer,
+    };
   });
   // Target visibility permits its contribution, not the source payer, receipt or image.
   for (const row of applied.values()) rows.push({ id: `allocation:${row.fundingId}`, receiptNo: null, payer: null,
     usd: row.amount, originalReceiptAmount: null, appliedToOrderAmount: row.amount,
     status: 'APPLIED', date: null, createdAt: row.appliedAt, invNo: null, orderNo: null, imageUrl: null, imageName: null,
-    paymentSource: 'ALLOCATION', sourceRestricted: true });
+    paymentSource: 'ALLOCATION', displayStatus: 'APPLIED', cashInflowAmount: 0, transferSourceReceiptNo: null, sourceRestricted: true });
   return rows.sort((a, b) => new Date(b.date || b.createdAt || 0).getTime() - new Date(a.date || a.createdAt || 0).getTime()
     || a.id.localeCompare(b.id));
 }
@@ -53,6 +58,6 @@ export async function loadOrderPaymentRecords(orderId: string, ownerIds: string[
   const receipts = await db.receipt.findMany({ where: { AND: [buildReceiptVisibilityWhere(ownerIds),
     { OR: [{ orderId }, { id: { in: [...new Set(allocations.map(row => row.funding.originalReceiptId))] } }] }],
   }, select: { id: true, receiptNo: true, orderId: true, usd: true, status: true, date: true, createdAt: true,
-    payer: true, invNo: true, orderNo: true, imageUrl: true, imageName: true, funding: { select: { id: true } }, ...receiptTransferAmountSelect } });
-  return projectOrderPaymentRecords(orderId, receipts, allocations);
+    payer: true, invNo: true, orderNo: true, imageUrl: true, imageName: true, funding: { select: { id: true } }, ...receiptHistoryTransferSelect } });
+  return projectOrderPaymentRecords(orderId, receipts, allocations, ownerIds);
 }

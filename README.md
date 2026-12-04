@@ -11,6 +11,7 @@
 | 开票、核对来源金额、查定金抵扣和多付余额 | [账单、预付款与刷新操作](docs/page-action-contract.md#开票与同步) |
 | 开签名收据、断网后找回原票、确认是否已入账 | [签名收据](docs/page-action-contract.md#签名收据) |
 | 处理修改冲突，或了解付款明细、水单及客户资料能否修改 | [审批与其他页面](docs/page-action-contract.md#审批冲突) |
+| 对照原票、订单有效抵扣、内部转移与导出 | [付款历史与报表](docs/page-action-contract.md#付款历史与报表) |
 | 查客户欠款、在途日期、下载最新提单 | [日期与提单](docs/page-action-contract.md#日期与提单) |
 | 查两套系统的客户编码、唛头和 PI 同步 | [客户身份读取](docs/integrations/mucont-customers-v1.md) · [数据与接口](docs/data-and-integrations.md) |
 | 管理通知、审核发送、检查投递 | [邮件](docs/email-notification-operations.md) · [WhatsApp](docs/whatsapp-notification-operations.md) |

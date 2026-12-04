@@ -323,7 +323,7 @@ describe('invoice-write', () => {
     }, mockDb);
   });
 
-  it('uses the transactional system-pool migration before generic global merging', async () => {
+  it('uses the transactional system-pool migration and reconciles deposits by a registered alias', async () => {
     mockResolveCustomer.mockResolvedValueOnce({
       customerId: 'customer-2',
       customerMark: 'UA',
@@ -352,10 +352,13 @@ describe('invoice-write', () => {
       },
     });
     mockDb.order.findUnique.mockResolvedValue({ id: 'order-old', orderNo: 'UA-01' });
+    mockDb.order.findFirst.mockResolvedValueOnce({
+      id: 'order-old', orderNo: 'UA-01', aliases: [{ aliasNo: 'ua-old-01' }],
+    });
     mockDb.receipt.findMany.mockResolvedValueOnce([
-      { id: 'deposit-1', orderNo: 'UA-01' },
+      { id: 'deposit-1', orderNo: 'ua-old-01' },
     ]);
-    mockDb.receipt.findUnique.mockResolvedValueOnce({ id: 'deposit-1', orderNo: 'UA-01', isDeposit: true, isMerged: false });
+    mockDb.receipt.findUnique.mockResolvedValueOnce({ id: 'deposit-1', orderNo: 'ua-old-01', isDeposit: true, isMerged: false });
     mockDb.invoice.findUnique.mockResolvedValueOnce({
       id: 'inv-2',
       orders: [{ id: 'order-new', orderNo: 'UA-01' }],
@@ -387,6 +390,11 @@ describe('invoice-write', () => {
     });
     expect(mockFindOrderIdByNoOrAliasWithExecutor).toHaveBeenCalledTimes(1);
     expect(mockDb.order.create).not.toHaveBeenCalled();
+    expect(mockDb.receipt.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { AND: expect.arrayContaining([
+        expect.objectContaining({ orderNo: { in: ['UA-01', 'ua-old-01'] } }),
+      ]) },
+    }));
     expect(mockDb.receipt.update).toHaveBeenCalledWith({
       where: { id: 'deposit-1' },
       data: {

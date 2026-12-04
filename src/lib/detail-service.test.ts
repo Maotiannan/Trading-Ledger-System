@@ -17,6 +17,7 @@ import { projectPaymentReceiptInTransaction } from '@/lib/email/email-notificati
 
 jest.mock('@/lib/db', () => ({
   db: {
+    balanceTransfer: { findFirst: jest.fn().mockResolvedValue(null) },
     mucontInvoiceGroup: { findUnique: jest.fn() },
     uploadedAsset: {
       updateMany: jest.fn(),
@@ -317,7 +318,7 @@ describe('detail-service', () => {
     });
 
     expect(mockDb.receipt.updateMany).toHaveBeenCalledWith({
-      where: { id: { in: ['receipt-bank'] } },
+      where: { id: { in: ['receipt-bank'] }, status: { notIn: ['SIGNING_PENDING', 'TRANSFERRED'] } },
       data: { status: ReceiptStatus.Bank_Transfer },
     });
     expect(mockResolveAccessiblePaymentAgentId).toHaveBeenCalledWith(expect.objectContaining({ id: 'sales-1' }), 'agent-2');
@@ -366,7 +367,7 @@ describe('detail-service', () => {
       data: { imageUrl: '/new.png', imageName: 'new.png' },
     });
     expect(mockDb.receipt.updateMany).toHaveBeenCalledWith({
-      where: { id: { in: ['receipt-existing'] } },
+      where: { id: { in: ['receipt-existing'] }, status: { notIn: ['SIGNING_PENDING', 'TRANSFERRED'] } },
       data: { status: ReceiptStatus.Waiting_SWIFT },
     });
     expect(result.data.id).toBe('detail-edit');

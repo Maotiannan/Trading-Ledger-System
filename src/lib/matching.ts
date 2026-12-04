@@ -7,6 +7,8 @@ import { formatUsdAmount } from '@/lib/display-format';
 import type { DbTransactionClient } from '@/lib/transaction';
 import { calculateLiveOrderBalance, updateOrderBalance as persistOrderBalance } from '@/lib/order-balance-service';
 import { runInTransaction } from '@/lib/transaction';
+import { effectiveReceiptAmount } from '@/lib/order-balance';
+import { receiptTransferAmountSelect } from '@/lib/prepayments/balance-select';
 
 type MatchingWriteClient = Pick<DbTransactionClient, 'invoice' | 'order' | 'receipt' | 'systemSetting'>;
 const ORDER_MATCH_CANDIDATE_LIMIT = 250;
@@ -318,7 +320,10 @@ export async function findMatchingReceipt(
   const candidates = await db.receipt.findMany({
     where: {
       status: { in: statuses },
-      ...(requireAmountTolerance ? { usd: { gte: minAmount, lte: maxAmount } } : {}),
+      ...(requireAmountTolerance ? { OR: [
+        { usd: { gte: minAmount, lte: maxAmount } },
+        { outgoingBalanceTransfers: { some: { state: 'COMPLETED' } } },
+      ] } : {}),
       orderNo: { not: null },
     },
     orderBy: { createdAt: 'asc' },
@@ -327,12 +332,16 @@ export async function findMatchingReceipt(
       orderNo: true,
       createdAt: true,
       usd: true,
+      ...receiptTransferAmountSelect,
     },
   });
 
   const targetOrderId = await findOrderIdByNoOrAlias(orderNo);
   const orderNoMap = await mapOrderIdsByOrderNos(candidates.map((candidate) => candidate.orderNo));
   const matchedCandidates = candidates.filter((candidate) => {
+    const effective = effectiveReceiptAmount(candidate).toNumber();
+    if (requireAmountTolerance && (effective < minAmount || effective > maxAmount)
+      && !(candidate.outgoingBalanceTransfers?.length && Math.abs(Number(candidate.usd) - amount) <= effectiveTolerance)) return false;
     const candidateNormalized = normalizeOrderNo(candidate.orderNo);
     if (!candidateNormalized) return false;
     if (targetOrderId) {
@@ -345,8 +354,8 @@ export async function findMatchingReceipt(
 
   // 同客组内优先金额最接近，若并列取最早创建
   matchedCandidates.sort((a, b) => {
-    const diffA = Math.abs(Number(a.usd) - amount);
-    const diffB = Math.abs(Number(b.usd) - amount);
+    const diffA = Math.abs(effectiveReceiptAmount(a).toNumber() - amount);
+    const diffB = Math.abs(effectiveReceiptAmount(b).toNumber() - amount);
     if (diffA !== diffB) return diffA - diffB;
     return a.createdAt.getTime() - b.createdAt.getTime();
   });

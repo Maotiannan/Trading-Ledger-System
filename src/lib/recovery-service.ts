@@ -10,6 +10,7 @@ import { resolveUploadedAssetAbsolutePath } from '@/lib/uploaded-asset-service';
 import { getNumericSystemSetting, getUploadedAssetCleanupSettings } from '@/lib/system-settings';
 import { logger } from '@/lib/logger';
 import { getHierarchyScope } from '@/lib/user-hierarchy';
+import { reserveRestoredTransfer } from '@/lib/signed-balance-transfer';
 
 export function recoveryDeadline(now: Date, days: number): Date {
   if (!Number.isInteger(days) || days < 1 || days > 15) throw new Error('Recovery retention must be 1–15 days');
@@ -74,6 +75,9 @@ export async function restoreRecoveryEntry(user: CurrentUser, id: string, now = 
         throw createApiError({ code: 'CONFLICT', status: 409, message: '原订单已不存在，无法恢复原关联' });
       }
       await tx.receipt.create({ data: receipt });
+      if (typeof snapshot.balanceTransferId === 'string') {
+        await reserveRestoredTransfer(tx, user, snapshot.balanceTransferId, receipt.id!);
+      }
       const histories = (snapshot.histories || []) as unknown as Prisma.ReceiptHistoryCreateManyInput[];
       const editRequests = (snapshot.editRequests || []) as unknown as Prisma.ReceiptEditRequestCreateManyInput[];
       if (histories.length) await tx.receiptHistory.createMany({ data: histories });

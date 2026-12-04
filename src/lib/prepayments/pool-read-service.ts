@@ -2,7 +2,8 @@ import { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import type { CurrentUser } from '@/lib/request-auth';
 import { buildOrderVisibilityWhere, buildReceiptVisibilityWhere } from '@/lib/resource-visibility';
-import { computeOrderBalanceFromReceipts } from '@/lib/order-balance';
+import { computeOrderBalanceFromReceipts, effectiveReceiptAmount } from '@/lib/order-balance';
+import { receiptTransferAmountSelect } from './balance-select';
 import { listPrepaymentCredits } from './transfers';
 import type { DepositPool, DepositPoolRow } from './pool-types';
 
@@ -14,7 +15,8 @@ export async function loadDepositPool(user: CurrentUser, ownerIds: string[]): Pr
     { invoice: { invNo: 'DEPOSIT_POOL' } }],
   }, select: { id: true, orderNo: true, amount: true, customerMark: true, customer: { select: { mark: true } },
     receipts: { where: { AND: [buildReceiptVisibilityWhere(ownerIds), { funding: null }] },
-      select: { id: true, usd: true, status: true } } } });
+      select: { id: true, usd: true, status: true, ...receiptTransferAmountSelect },
+    }, balanceTransfersFrom: { where: { state: 'PENDING_SIGNATURE' }, select: { amount: true, sourceReceiptId: true } } } });
   const pending = new Set((await db.deletionRequest.findMany({ where: { targetType: 'RECEIPT', status: 'PENDING',
     targetId: { in: legacy.flatMap(o => o.receipts.map(r => r.id)) },
   }, select: { targetId: true } })).map(r => r.targetId));
@@ -27,13 +29,14 @@ export async function loadDepositPool(user: CurrentUser, ownerIds: string[]): Pr
     if (!order.receipts.length) continue;
     const balance = computeOrderBalanceFromReceipts({ amount: order.amount, receipts: order.receipts });
     const remaining = Prisma.Decimal.max(0, -balance);
-    const blocked = sum(order.receipts.filter(r => pending.has(r.id) && r.status !== 'SIGNING_PENDING').map(r => r.usd));
-    const held = Prisma.Decimal.min(remaining, blocked);
+    const reserved = Prisma.Decimal.min(remaining, sum((order.balanceTransfersFrom || []).map(row => row.amount)));
+    const blocked = sum(order.receipts.filter(r => pending.has(r.id) && r.status !== 'SIGNING_PENDING').map(effectiveReceiptAmount));
+    const held = Prisma.Decimal.min(remaining.minus(reserved), blocked);
     rows.push({ id: `legacy:${order.id}`, kind: 'LEGACY', orderId: order.id, orderNo: order.orderNo,
       customerLabel: (order.customer ? order.customer.mark : order.customerMark) || '-', creditId: null, receiptNo: null,
-      availableAmount: remaining.minus(held).toFixed(2), usedAmount: Prisma.Decimal.max(0, order.amount).toFixed(2),
-      reservedAmount: '0.00', held: held.gt(0), heldAmount: held.toFixed(2),
-      pendingSignature: order.receipts.some(r => r.status === 'SIGNING_PENDING'), active: true, legacyBalance: balance });
+      availableAmount: remaining.minus(held).minus(reserved).toFixed(2), usedAmount: Prisma.Decimal.max(0, order.amount).toFixed(2),
+      reservedAmount: reserved.toFixed(2), held: held.gt(0), heldAmount: held.toFixed(2),
+      pendingSignature: reserved.gt(0) || order.receipts.some(r => r.status === 'SIGNING_PENDING'), active: true, legacyBalance: balance });
   }
   return { rows, availableTotal: sum(rows.map(r => r.availableAmount)).toFixed(2),
     reservedTotal: sum(rows.map(r => r.reservedAmount)).toFixed(2), heldTotal: sum(rows.map(r => r.heldAmount)).toFixed(2) };

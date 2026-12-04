@@ -1,3 +1,4 @@
+import { receiptBalanceSelect } from '@/lib/prepayments/balance-select';
 import { db } from '@/lib/db';
 import { recordAuditEvent } from '@/lib/audit';
 import { getOwnerVisibleIds } from '@/lib/resource-visibility';
@@ -149,7 +150,7 @@ describe('report-service', () => {
         orders: expect.objectContaining({
           include: expect.objectContaining({
             receipts: expect.objectContaining({
-              select: { usd: true, status: true, funding: { select: { id: true } } },
+              select: receiptBalanceSelect,
             }),
           }),
         }),

@@ -20,6 +20,8 @@ import { addMoney, moneyToNumber } from '@/lib/money';
 import { cancelSourceNotificationsInTransaction } from '@/lib/email/email-notification-projector';
 import { pauseWhatsAppForDeletion } from '@/lib/whatsapp/whatsapp-deletion';
 import { getSwiftFeePerCopy, lockSwiftDetail, syncSwiftTransferState } from '@/lib/swift-transfer-service';
+import { protectTransferDetail, protectTransferReceipt } from '@/lib/signed-balance-transfer-guards';
+import { releaseSignedTransfer } from '@/lib/signed-balance-transfer';
 
 const AUTO_DETAIL_RECEIPT_NOTES = new Set(['由付款明细自动创建', '由付款明细直接创建']);
 
@@ -164,6 +166,8 @@ async function approveReceiptDeletion(
   if (!receipt) {
     return { affectedOrderId: null };
   }
+  await protectTransferReceipt(tx, targetId, true);
+  if (receipt.status === 'SIGNING_PENDING') await releaseSignedTransfer(tx, receipt.id, actorId, 'CANCELLED');
 
   const affectedDetailItems = await tx.detailItem.findMany({
     where: { receiptId: targetId },
@@ -242,6 +246,7 @@ async function approveDetailDeletion(
   );
   await lockReceiptBalances(tx, receiptIds);
   await lockSwiftDetail(tx, targetId);
+  await protectTransferDetail(tx, targetId);
   const currentDetail = await tx.detail.findUnique({ where: { id: targetId }, include: { items: true } });
   if (!currentDetail) return;
   const currentReceiptIds = [...new Set(currentDetail.items.map((item) => item.receiptId).filter(Boolean))].sort();
@@ -396,6 +401,14 @@ export async function createDeletionRequest({
   await assertDeletionRequestableTarget(currentUser, normalizedTargetType, targetId);
 
   const deletionRequest = await runInTransaction(async tx => {
+    if (normalizedTargetType === DeletionTargetType.RECEIPT) {
+      await lockReceiptBalances(tx, [targetId]);
+      await protectTransferReceipt(tx, targetId, true);
+    }
+    if (normalizedTargetType === DeletionTargetType.DETAIL) {
+      await lockSwiftDetail(tx, targetId);
+      await protectTransferDetail(tx, targetId);
+    }
     const request = await tx.deletionRequest.create({
       data: {
         targetType: normalizedTargetType,

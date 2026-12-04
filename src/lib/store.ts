@@ -17,7 +17,7 @@ export type WorkspaceView =
   | 'users'
   | 'customers'
   | 'settings';
-export type ReceiptStatus = 'SIGNING_PENDING' | 'SR_Received' | 'Waiting_SWIFT' | 'Bank_Transfer' | 'RECEIVED';
+export type ReceiptStatus = 'SIGNING_PENDING' | 'SR_Received' | 'Waiting_SWIFT' | 'Bank_Transfer' | 'RECEIVED' | 'TRANSFERRED';
 export type DetailStatus = 'Waiting_SWIFT' | 'Bank_Transfer' | 'RECEIVED' | 'ERROR';
 export type SwiftStatus = 'Bank_Transfer' | 'RECEIVED' | 'ERROR';
 
@@ -87,6 +87,10 @@ export interface Receipt {
   note: string | null;
   balanceAfter?: number | null;
   isSystemTransfer?: boolean;
+  transferReference?: string | null;
+  signedTransferState?: string | null;
+  inheritedDetail?: boolean;
+  transferSummary?: { transferred: string; reserved: string; remaining: string; targets: { receiptNo: string; amount: string }[] } | null;
   createdAt: string;
   creator: { id: string; name: string | null; email: string };
   order?: Order | null;

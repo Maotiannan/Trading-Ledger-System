@@ -4,4 +4,4 @@ export const canDeletePaymentDetailStatus = (status: string) =>
   canEditPaymentDetailStatus(status) && status !== 'Bank_Transfer';
 export const canEditSwiftStatus = (status: string, detailStatus?: string) =>
   status !== 'RECEIVED' && detailStatus !== 'RECEIVED';
-export const canEditReceiptStatus = (status: string) => status !== 'Bank_Transfer';
+export const canEditReceiptStatus = (status: string) => status !== 'Bank_Transfer' && status !== 'TRANSFERRED';

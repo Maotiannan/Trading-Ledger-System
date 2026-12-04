@@ -5,9 +5,6 @@ import { recordAuditEvent, recordAuditEventInTransaction } from '@/lib/audit';
 import { auditActions, auditTargetTypes } from '@/lib/audit-catalog';
 import { updateOrderBalance } from '@/lib/matching';
 import { updateOrderBalance as updateOrderBalanceCache } from '@/lib/order-balance-service';
-import { computeOrderBalanceFromReceipts } from '@/lib/order-balance';
-import { executeMutationIntent } from '@/lib/mutation-intent';
-import { randomUUID } from 'crypto';
 import { lockOrderBalances, lockOrderSnapshots } from '@/lib/order-balance-lock';
 import { editSourceInvoiceOrder } from '@/lib/integrations/mucont-invoice-service';
 import { assertUnlinkedInvoice, assertUnlinkedOrders } from '@/lib/integrations/mucont-invoice-guard';
@@ -25,7 +22,6 @@ import { canonicalizeOrderNo, normalizeOrderNo, splitCompositeOrderNo } from '@/
 import { consolidateGroupedOrders, findOrderIdByNoOrAlias, syncOrderAliases } from '@/lib/order-alias-db';
 import { customerAccessWhere } from '@/lib/customer-scope';
 import { extractOrderNamePrefix, normalizeOrderIdentifier } from '@/lib/order-name-kernel';
-import { formatUsdAmount } from '@/lib/display-format';
 import { SYSTEM_POOL_INVOICE_NOS } from '@/lib/payment-type-classifier';
 import type { CurrentUser } from '@/lib/request-auth';
 import {
@@ -1632,139 +1628,4 @@ export async function deleteInvoiceRecord(currentUser: CurrentUser, invoiceId: s
     targetId: invoiceId,
   });
   return { message: '账单已删除' };
-}
-
-export async function transferInvoiceBalance(currentUser: CurrentUser, payload: {
-  fromOrderId: string;
-  toOrderNo: string;
-  transferAmount: number;
-  requestId?: string;
-}) {
-  const { fromOrderId } = payload;
-  const canonicalToOrderNo = canonicalizeOrderNo(typeof payload.toOrderNo === 'string' ? payload.toOrderNo : '');
-  const transferAmount = Number(payload.transferAmount);
-
-  if (!fromOrderId || !canonicalToOrderNo || !Number.isFinite(transferAmount) || transferAmount <= 0 || Math.abs(transferAmount * 100 - Math.round(transferAmount * 100)) > 1e-6) {
-    throw badRequest('缺少必要参数或金额无效');
-  }
-
-  const scope = await getHierarchyScope(currentUser);
-  const ownerIds = Array.from(scope.ownerVisibleIds);
-  return runInTransaction(async (tx) => executeMutationIntent(tx, {
-    actorId: currentUser.id, kind: 'balance-transfer', requestId: payload.requestId || '',
-    payload: { fromOrderId, toOrderNo: canonicalToOrderNo, transferAmount },
-  }, async () => {
-  const matchedToOrderId = await findOrderIdByNoOrAlias(canonicalToOrderNo, buildOrderVisibilityWhere(ownerIds), tx);
-  if (matchedToOrderId === fromOrderId) throw badRequest('不能转移到同一订单');
-  await lockOrderBalances(tx, [fromOrderId, matchedToOrderId]);
-  const fromOrder = await tx.order.findFirst({
-    where: {
-      id: fromOrderId,
-      ...buildOrderVisibilityWhere(ownerIds),
-    },
-  });
-  if (!fromOrder) {
-    throw notFound('源订单不存在', { fromOrderId });
-  }
-
-  const fromReceipts = await tx.receipt.findMany({ where: { orderId: fromOrderId } });
-  const fromBalance = computeOrderBalanceFromReceipts({ amount: fromOrder.amount, receipts: fromReceipts });
-  if (fromBalance >= 0) {
-    throw badRequest('该订单没有多付余额可转移', { fromOrderId, fromBalance });
-  }
-  if (transferAmount > Math.abs(fromBalance)) {
-    throw badRequest(`转移金额不能超过多付金额 ${formatUsdAmount(Math.abs(fromBalance))}`, {
-      fromOrderId,
-      transferAmount,
-      available: Math.abs(fromBalance),
-    });
-  }
-
-  let targetOrderId = matchedToOrderId;
-
-    let toOrder = targetOrderId
-      ? await tx.order.findUnique({ where: { id: targetOrderId } })
-      : null;
-
-    if (!toOrder) {
-      let unAssociated = await tx.invoice.findFirst({
-        where: { invNo: 'Un_Associated' },
-      });
-      if (!unAssociated) {
-        unAssociated = await tx.invoice.create({
-          data: {
-            invNo: 'Un_Associated',
-            createdBy: currentUser.id,
-          },
-        });
-      }
-      toOrder = await tx.order.create({
-        data: {
-          invoiceId: unAssociated.id,
-          orderNo: canonicalToOrderNo,
-          tokens: serializeOrderTokens(canonicalToOrderNo),
-          amount: 0,
-          orderBalance: 0,
-          createdBy: currentUser.id,
-          needsCustomerFix: true,
-        },
-      });
-      await syncOrderAliases(tx, toOrder.id, canonicalToOrderNo);
-      targetOrderId = toOrder.id;
-    }
-
-    const generatedReceipt = await tx.receipt.create({
-      data: {
-        receiptNo: `TRANSFER-${randomUUID()}`,
-        usd: transferAmount,
-        orderNo: canonicalToOrderNo,
-        payer: `余额转移自 ${fromOrder.orderNo}`,
-        status: 'Bank_Transfer',
-        orderId: toOrder.id,
-        needsCustomerFix: true,
-        note: `从订单 ${fromOrder.orderNo} 转移的余额`,
-        createdBy: currentUser.id,
-      },
-    });
-
-    const transfer = await tx.balanceTransfer.create({
-      data: {
-        fromOrderId,
-        toOrderId: toOrder.id,
-        generatedReceiptId: generatedReceipt.id,
-        amount: transferAmount,
-        createdBy: currentUser.id,
-      },
-    });
-
-    await tx.order.update({
-      where: { id: fromOrderId },
-      data: { amount: { increment: transferAmount } },
-    });
-
-    await updateOrderBalanceCache(fromOrderId, tx, {
-      actorId: currentUser.id,
-      source: 'INVOICE_BALANCE_TRANSFER',
-    });
-    await updateOrderBalanceCache(toOrder.id, tx, {
-      actorId: currentUser.id,
-      source: 'INVOICE_BALANCE_TRANSFER',
-    });
-
-    await recordAuditEventInTransaction(tx, {
-      action: auditActions.ORDER_TRANSFER_BALANCE,
-      actorId: currentUser.id,
-      targetType: auditTargetTypes.ORDER,
-      targetId: fromOrderId,
-      metadata: {
-        balanceTransferId: transfer.id,
-        generatedReceiptId: generatedReceipt.id,
-        fromOrderId,
-        toOrderNo: canonicalToOrderNo,
-        toOrderId: toOrder.id,
-        transferAmount,
-      },
-    });
-  return { message: `成功转移 ${formatUsdAmount(transferAmount)} 到订单 ${canonicalToOrderNo}` };
-  }));
 }

@@ -19,6 +19,7 @@ import { projectPaymentReceiptInTransaction } from '@/lib/email/email-notificati
 
 jest.mock('@/lib/db', () => ({
   db: {
+    balanceTransfer: { findMany: jest.fn().mockResolvedValue([]) },
     mucontInvoiceGroup: { findUnique: jest.fn() },
     uploadedAsset: {
       updateMany: jest.fn(),
@@ -26,6 +27,8 @@ jest.mock('@/lib/db', () => ({
     receipt: {
       findFirst: jest.fn(),
       findUnique: jest.fn(),
+      findUniqueOrThrow: jest.fn().mockResolvedValue({ id: "receipt-1", status: "RECEIVED" }),
+      updateMany: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
     },

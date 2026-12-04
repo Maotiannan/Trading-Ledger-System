@@ -30,6 +30,16 @@ enum ReceiptStatus {
   Waiting_SWIFT  // 等待SWIFT
   Bank_Transfer  // 银行已转账
   RECEIVED       // 已签收
+  TRANSFERRED
+}
+
+enum BalanceTransferState {
+  LEGACY
+  PENDING_SIGNATURE
+  COMPLETED
+  ARCHIVED
+  CANCELLED
+  VOIDED
 }
 
 enum ReceiptGeneratorSessionStatus {
@@ -668,6 +678,7 @@ model Receipt {
   order            Order?           @relation("ReceiptOrder", fields: [orderId], references: [id])
   generatorSession ReceiptGeneratorSession?
   generatedByBalanceTransfer BalanceTransfer? @relation("BalanceTransferGeneratedReceipt")
+  outgoingBalanceTransfers BalanceTransfer[] @relation("BalanceTransferSourceReceipt")
   emailNotifications EmailNotification[]
   orderId          String?
   funding          ReceiptFunding?
@@ -1386,6 +1397,12 @@ model BalanceTransfer {
   fromOrderId     String
   toOrderId       String
   generatedReceiptId String? @unique
+  sourceReceiptId String?
+  sourceDetailId String?
+  sourceStatus ReceiptStatus?
+  state BalanceTransferState @default(LEGACY)
+  completedAt DateTime?
+  voidedAt DateTime?
   amount          Decimal  @db.Decimal(18, 2) // 转移金额
   note            String?  @db.Text // 转移备注
   createdBy       String
@@ -1395,9 +1412,13 @@ model BalanceTransfer {
   fromOrder Order @relation("TransferFrom", fields: [fromOrderId], references: [id])
   toOrder   Order @relation("TransferTo", fields: [toOrderId], references: [id])
   generatedReceipt Receipt? @relation("BalanceTransferGeneratedReceipt", fields: [generatedReceiptId], references: [id], onDelete: Restrict)
+  sourceReceipt Receipt? @relation("BalanceTransferSourceReceipt", fields: [sourceReceiptId], references: [id], onDelete: SetNull)
 
   @@index([fromOrderId])
   @@index([toOrderId])
+  @@index([sourceReceiptId, state])
+  @@index([sourceDetailId, state])
+  @@index([fromOrderId, state])
 }
 
 // ==================== 审计日志表 ====================

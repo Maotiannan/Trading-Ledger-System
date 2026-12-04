@@ -15,7 +15,6 @@ import {
   previewInvoiceRematch,
   processInvoiceImportRows,
   rematchInvoices,
-  transferInvoiceBalance,
   updateInvoiceDates,
   updateInvoiceOrder,
   type InvoiceImportInputRow,
@@ -32,6 +31,7 @@ import { logger } from '@/lib/logger';
 import { MucontInvoiceError } from '@/lib/integrations/mucont-invoice-contract';
 import { invoiceErrorResponse } from '@/lib/integrations/mucont-invoice-http';
 import { renameInvoiceRecord } from '@/lib/invoice-rename-service';
+import { beginSignedBalanceTransfer, listSignedBalanceTransferSources } from '@/lib/signed-balance-transfer';
 
 function mapInvoiceImportRows(rowsInput: unknown[]): InvoiceImportInputRow[] {
   return rowsInput.map((row, index) => {
@@ -87,6 +87,10 @@ export const GET = withAuth(async (request: NextRequest, currentUser) => {
     const hasReceiptPagination = searchParams.has('page') || searchParams.has('pageSize');
     const page = Number(searchParams.get('page') || 1);
     const pageSize = Number(searchParams.get('pageSize') || 30);
+
+    if (action === 'transfer-balance-sources') {
+      return createApiSuccessResponse({ data: await listSignedBalanceTransferSources(currentUser, orderId || '') }, request);
+    }
 
     if (action === 'import-template') {
       const workbook = new ExcelJS.Workbook();
@@ -377,13 +381,15 @@ export const PUT = withRole(UserRole.ADMIN, async (request: NextRequest, current
     }
 
     if (action === 'transferBalance') {
-      const result = await transferInvoiceBalance(currentUser, {
+      const result = await beginSignedBalanceTransfer(currentUser, {
         fromOrderId: typeof body.fromOrderId === 'string' ? body.fromOrderId : '',
         toOrderNo: typeof body.toOrderNo === 'string' ? body.toOrderNo : '',
         transferAmount: Number(body.transferAmount),
         requestId: typeof body.requestId === 'string' ? body.requestId : '',
+        sourceReceiptId: typeof body.sourceReceiptId === 'string' ? body.sourceReceiptId : undefined,
+        receivedBy: typeof body.receivedBy === 'string' ? body.receivedBy : undefined,
       });
-      return createApiSuccessResponse({ message: result.message }, request);
+      return createApiSuccessResponse({ data: result, message: '余额转移已登记，签名后入账' }, request);
     }
 
     throw createApiError({

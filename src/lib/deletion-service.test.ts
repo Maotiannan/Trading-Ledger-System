@@ -48,7 +48,7 @@ function makeUser(overrides: Partial<{
 jest.mock('@/lib/db', () => ({
   db: {
     $queryRaw: jest.fn(),
-    balanceTransfer: { count: jest.fn().mockResolvedValue(0) },
+    balanceTransfer: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]) },
     deletionRequest: {
       findMany: jest.fn(),
       findFirst: jest.fn(),
@@ -439,7 +439,7 @@ describe('deletion-service', () => {
     });
 
     const tx = {
-      balanceTransfer: { count: jest.fn().mockResolvedValue(0) },
+      balanceTransfer: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]) },
       $queryRaw: jest.fn(),
       deletionRequest: {
         findUnique: jest.fn().mockResolvedValue({
@@ -483,7 +483,7 @@ describe('deletion-service', () => {
       data: { status: DetailStatus.Waiting_SWIFT },
     });
     expect(tx.receipt.updateMany).toHaveBeenCalledWith({
-      where: { id: { in: ['receipt-5'] }, status: { not: 'SIGNING_PENDING' } },
+      where: { id: { in: ['receipt-5'] }, status: { notIn: ['SIGNING_PENDING', 'TRANSFERRED'] } },
       data: { status: ReceiptStatus.Waiting_SWIFT },
     });
     expect(tx.swift.delete).toHaveBeenCalledWith({ where: { id: 'swift-5' } });
@@ -509,7 +509,7 @@ describe('deletion-service', () => {
     });
 
     const tx = {
-      balanceTransfer: { count: jest.fn().mockResolvedValue(0) },
+      balanceTransfer: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]) },
       $queryRaw: jest.fn(),
       deletionRequest: {
         findUnique: jest.fn().mockResolvedValue({
@@ -585,7 +585,7 @@ describe('deletion-service', () => {
       targetId: 'detail-1',
     });
     const tx = {
-      balanceTransfer: { count: jest.fn().mockResolvedValue(0) },
+      balanceTransfer: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]) },
       $queryRaw: jest.fn(),
       deletionRequest: {
         findUnique: jest.fn().mockResolvedValue({

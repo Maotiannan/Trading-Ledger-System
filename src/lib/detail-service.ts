@@ -18,7 +18,9 @@ import { projectPaymentReceiptInTransaction } from '@/lib/email/email-notificati
 import { getSwiftFeePerCopy, lockSwiftDetail, syncSwiftTransferState } from '@/lib/swift-transfer-service';
 import { calculateSwiftTransferSummary } from '@/lib/swift-transfer-summary';
 import { addMoney } from '@/lib/money';
-import { lockOrderBalances } from '@/lib/order-balance-lock';
+import { lockOrderBalances, lockReceiptBalances } from '@/lib/order-balance-lock';
+import { detailReceiptTransferSelect, isBlockedForDetail, protectTransferDetail } from '@/lib/signed-balance-transfer-guards';
+import { effectiveReceiptAmount } from '@/lib/order-balance';
 import { sourceReceiptCustomer } from '@/lib/integrations/mucont-invoice-customer';
 
 type DetailProcessedItem = {
@@ -63,10 +65,11 @@ async function getAccessibleReceipt(
   receiptId: string,
   currentUser: CurrentUser,
   client: DbTransactionClient | typeof db = db,
+  editingDetailId?: string,
 ) {
   const receipt = await client.receipt.findUnique({
     where: { id: receiptId },
-    select: { id: true, createdBy: true, managedById: true, imageUrl: true, imageName: true, status: true },
+    select: { id: true, usd: true, createdBy: true, managedById: true, imageUrl: true, imageName: true, status: true, ...detailReceiptTransferSelect },
   });
   if (!receipt) {
     throw createApiError({
@@ -84,6 +87,9 @@ async function getAccessibleReceipt(
   }
   if (receipt.status === ReceiptStatus.SIGNING_PENDING) {
     throw badRequest('签名未完成的收据不能进入付款明细流程', { receiptId, status: receipt.status });
+  }
+  if (isBlockedForDetail(receipt, editingDetailId)) {
+    throw badRequest('该收据有余额转移、已随原明细汇出或已作废，不能再次归集', { receiptId });
   }
   return receipt;
 }
@@ -118,6 +124,7 @@ async function processDetailItems(params: {
   autoCreateNote: string;
   receiptMatchOptions?: FindMatchingReceiptOptions;
   requiredExplicitReceiptStatus?: ReceiptStatus;
+  editingDetailId?: string;
   tx: DbTransactionClient;
 }): Promise<{ items: DetailProcessedItem[]; touchedOrderIds: string[]; createdReceiptIds: string[] }> {
   const processedItems: DetailProcessedItem[] = [];
@@ -128,12 +135,22 @@ async function processDetailItems(params: {
   for (const item of params.items) {
     let receiptId = item.receiptId;
 
+    let requiredEffectiveAmount: number | null = null;
+    const verify = async (id: string) => {
+      await lockReceiptBalances(params.tx, [id]);
+      const receipt = await getAccessibleReceipt(id, params.currentUser, params.tx, params.editingDetailId);
+      const completed = (receipt.outgoingBalanceTransfers || []).filter(edge => edge.state === 'COMPLETED');
+      if (completed.length || receipt.generatedByBalanceTransfer?.sourceReceiptId) {
+        requiredEffectiveAmount = effectiveReceiptAmount({ ...receipt, outgoingBalanceTransfers: completed }).toNumber();
+      }
+      return receipt;
+    };
     if (receiptId) {
       if (usedReceiptIds.has(receiptId)) {
         throw badRequest('同一张收据不能重复加入付款明细', { receiptId });
       }
       try {
-        const receipt = await getAccessibleReceipt(receiptId, params.currentUser, params.tx);
+        const receipt = await verify(receiptId);
         if (params.requiredExplicitReceiptStatus && receipt.status !== params.requiredExplicitReceiptStatus) {
           throw badRequest('只有SR_Received状态的收据可以加入新建付款明细', {
             receiptId,
@@ -156,7 +173,7 @@ async function processDetailItems(params: {
         if (usedReceiptIds.has(autoMatchedReceiptId)) {
           throw badRequest('同一张收据不能重复加入付款明细，请删除重复手动行', { receiptId: autoMatchedReceiptId });
         }
-        const matchedReceipt = await getAccessibleReceipt(autoMatchedReceiptId, params.currentUser, params.tx);
+        const matchedReceipt = await verify(autoMatchedReceiptId);
         receiptId = autoMatchedReceiptId;
         await maybeAttachReceiptImage(params.tx, receiptId, matchedReceipt, params.imagePath, params.imageName);
       }
@@ -202,6 +219,9 @@ async function processDetailItems(params: {
       });
     }
 
+    if (requiredEffectiveAmount !== null && !addMoney([item.amount]).equals(requiredEffectiveAmount)) {
+      throw badRequest('付款明细金额必须等于原收据剩余有效金额，请刷新后重选收据', { receiptId, amount: requiredEffectiveAmount });
+    }
     processedItems.push({
       mark: item.mark,
       orderNo: item.orderNo,
@@ -236,7 +256,7 @@ async function setReceiptsWaitingSwift(tx: DbTransactionClient, receiptIds: stri
 async function setReceiptsStatus(tx: DbTransactionClient, receiptIds: string[], status: ReceiptStatus) {
   if (receiptIds.length === 0) return;
   await tx.receipt.updateMany({
-    where: { id: { in: receiptIds } },
+    where: { id: { in: receiptIds }, status: { notIn: ['SIGNING_PENDING', 'TRANSFERRED'] } },
     data: { status },
   });
 }
@@ -259,6 +279,7 @@ async function applyDetailUpdate(params: {
   const { tx, currentUser, detailId, payload, imagePath, imageName, historyNote } = params;
 
   await lockSwiftDetail(tx, detailId);
+  await protectTransferDetail(tx, detailId);
 
   const existingDetail = await tx.detail.findUnique({
     where: { id: detailId },
@@ -298,6 +319,7 @@ async function applyDetailUpdate(params: {
       statuses: [ReceiptStatus.SR_Received, ReceiptStatus.Waiting_SWIFT, ReceiptStatus.Bank_Transfer],
       requireAmountTolerance: false,
     },
+    editingDetailId: detailId,
     tx,
   });
   await tx.detailHistory.create({

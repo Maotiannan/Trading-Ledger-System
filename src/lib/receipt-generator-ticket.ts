@@ -14,6 +14,8 @@ export function mapSessionForClient(session: TicketSession, operatorId = session
   const snapshot = session.layoutSnapshot && typeof session.layoutSnapshot === 'object'
     ? session.layoutSnapshot as Record<string, unknown>
     : null;
+  const origin = snapshot?.transferOrigin as { reference?: unknown } | undefined;
+  const transferOrigin = typeof origin?.reference === 'string' ? { reference: origin.reference } : undefined;
   const layout = buildReceiptGeneratorLayout({
     receiptNo: receipt?.receiptNo ?? session.receiptNo,
     orderNo: receipt?.orderNo ?? session.orderNo,
@@ -28,9 +30,11 @@ export function mapSessionForClient(session: TicketSession, operatorId = session
     paymentMode: normalizeReceiptGeneratorPaymentMode(snapshot?.paymentMode),
     fraisStatus: normalizeReceiptGeneratorFraisStatus(snapshot?.fraisStatus),
     paymentType: normalizeReceiptGeneratorPaymentType(snapshot?.paymentType),
-    receivedBy: normalizeReceiptGeneratorReceivedBy(snapshot?.receivedBy),
+    receivedBy: transferOrigin && typeof snapshot?.receivedBy === 'string'
+      ? snapshot.receivedBy : normalizeReceiptGeneratorReceivedBy(snapshot?.receivedBy),
     generatedAt: receipt?.date ?? session.createdAt,
     dateText: !receipt?.date && typeof snapshot?.dateText === 'string' ? snapshot.dateText : null,
+    transferOrigin,
   });
 
   return {

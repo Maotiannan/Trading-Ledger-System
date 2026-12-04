@@ -140,7 +140,7 @@ export function DetailManager() {
     const requestToken = directReceiptRequestGuard.nextToken();
     setDirectSelectableReceiptsLoading(true);
     try {
-      const result = await apiCall('receipt?status=SR_Received');
+      const result = await apiCall('receipt?status=SR_Received&forDetail=true');
       if (!directReceiptRequestGuard.isLatest(requestToken)) return;
       if (result.success && Array.isArray(result.data)) {
         setDirectSelectableReceipts(

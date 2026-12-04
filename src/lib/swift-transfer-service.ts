@@ -3,6 +3,7 @@ import type { DbTransactionClient } from '@/lib/transaction';
 import { calculateSwiftTransferSummary } from '@/lib/swift-transfer-summary';
 import { getNumericSystemSetting } from '@/lib/system-settings';
 import { createApiError } from '@/lib/api-error';
+import { syncDetailReceiptStatuses } from '@/lib/signed-balance-transfer-guards';
 
 export function getSwiftFeePerCopy() {
   return getNumericSystemSetting('SWIFT_MAX_FEE_PER_COPY', 40, { min: 0 });
@@ -24,11 +25,6 @@ export async function syncSwiftTransferState(tx: DbTransactionClient, detailId: 
   const receiptIds = detail.items.map((item) => item.receiptId).filter((id): id is string => Boolean(id));
   const receiptStatus = summary.status === DetailStatus.RECEIVED ? ReceiptStatus.RECEIVED
     : summary.status === DetailStatus.Bank_Transfer ? ReceiptStatus.Bank_Transfer : ReceiptStatus.Waiting_SWIFT;
-  if (receiptIds.length) {
-    await tx.receipt.updateMany({
-      where: { id: { in: receiptIds }, status: { not: ReceiptStatus.SIGNING_PENDING } },
-      data: { status: receiptStatus },
-    });
-  }
+  await syncDetailReceiptStatuses(tx, detailId, receiptIds, receiptStatus);
   return summary;
 }

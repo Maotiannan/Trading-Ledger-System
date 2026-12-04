@@ -155,7 +155,7 @@ export async function assertReceiptRemovalDoesNotStrandTransfer(
   tx: DbTransactionClient, orderId: string | null, amount: MoneyInput, status: string,
 ) {
   if (!orderId || status === 'SIGNING_PENDING') return;
-  const outgoing = await tx.balanceTransfer.count({ where: { fromOrderId: orderId } });
+  const outgoing = await tx.balanceTransfer.count({ where: { fromOrderId: orderId, state: { in: ['LEGACY', 'PENDING_SIGNATURE', 'COMPLETED'] } } });
   if (outgoing && (await calculateLiveOrderBalance(orderId, tx)) + Number(amount) > 0.005) {
     throw createApiError({ code: 'CONFLICT', status: 409, message: '该收款已用于余额转移，请先撤销关联转移再修改或删除收据' });
   }

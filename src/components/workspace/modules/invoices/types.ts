@@ -75,3 +75,4 @@ export type RematchTargetInvoice = {
   id: string;
   invNo: string;
 };
+export type TransferSourceReceipt = { id: string; receiptNo: string | null; status: string; available: string };

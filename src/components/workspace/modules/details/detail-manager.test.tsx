@@ -404,7 +404,7 @@ describe('DetailManager', () => {
       resetDirectForm: jest.fn(),
     });
     mockApiCall.mockImplementation(async (endpoint: string) => {
-      if (endpoint === 'receipt?status=SR_Received') {
+      if (endpoint === 'receipt?status=SR_Received&forDetail=true') {
         return {
           success: true,
           data: [
@@ -440,7 +440,7 @@ describe('DetailManager', () => {
     });
 
     await waitFor(() => {
-      expect(mockApiCall).toHaveBeenCalledWith('receipt?status=SR_Received');
+      expect(mockApiCall).toHaveBeenCalledWith('receipt?status=SR_Received&forDetail=true');
     });
 
     const directCreateProps = (globalThis as { __detailDirectCreateDialogProps?: DetailDirectCreateDialogProps }).__detailDirectCreateDialogProps;

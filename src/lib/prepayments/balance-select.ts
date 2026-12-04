@@ -1,7 +1,11 @@
 // Reused by every balance reader; original receipt amounts remain intact for
 // income/history views while only applied contributions affect an invoice.
+export const receiptTransferAmountSelect = {
+  outgoingBalanceTransfers: { where: { state: 'COMPLETED' }, select: { amount: true } },
+  generatedByBalanceTransfer: { select: { state: true } },
+} as const;
 export const receiptBalanceSelect = {
-  usd: true, status: true, funding: { select: { id: true } },
+  usd: true, status: true, funding: { select: { id: true } }, ...receiptTransferAmountSelect,
 } as const;
 export const paymentAllocationsSelect = {
   where: { state: 'APPLIED' },

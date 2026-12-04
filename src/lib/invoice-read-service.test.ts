@@ -1,3 +1,4 @@
+import { receiptBalanceSelect } from '@/lib/prepayments/balance-select';
 import { db } from '@/lib/db';
 import { recordAuditEvent } from '@/lib/audit';
 import { getHierarchyScope } from '@/lib/user-hierarchy';
@@ -373,7 +374,7 @@ describe('invoice-read-service', () => {
         amount: true,
         receipts: {
           where: { status: { not: 'SIGNING_PENDING' } },
-          select: { usd: true, status: true, funding: { select: { id: true } } },
+          select: receiptBalanceSelect,
         },
       }),
     }));

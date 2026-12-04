@@ -1,3 +1,4 @@
+import { receiptBalanceSelect } from '@/lib/prepayments/balance-select';
 import { UserRole } from '@prisma/client';
 import { db } from '@/lib/db';
 import { recordAuditEvent } from '@/lib/audit';
@@ -582,7 +583,7 @@ describe('customer-read-service', () => {
     expect(mockDb.order.findMany).toHaveBeenCalledWith(expect.objectContaining({
       include: expect.objectContaining({
         receipts: {
-          select: { usd: true, status: true, funding: { select: { id: true } } },
+          select: receiptBalanceSelect,
         },
       }),
     }));

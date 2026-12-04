@@ -3,6 +3,7 @@
 import { canEditReceiptStatus } from '@/lib/ledger-action-policy';
 import type { Receipt } from '@/lib/store';
 import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ListPagination } from '@/components/workspace/modules/shared/list-pagination';
@@ -78,12 +79,15 @@ export function ReceiptList({
           <TableBody>
             {paginatedReceipts.map((receipt) => {
               const canEditThisReceipt = !receipt.isSystemTransfer
+                && !receipt.transferSummary
                 && canEditReceiptStatus(receipt.status)
                 && canEdit
                 && (receipt.status !== 'RECEIVED' || isAdmin);
               const isSigningPendingCreator = receipt.status === 'SIGNING_PENDING' && (receipt.managedById || receipt.creator?.id) === currentUserId;
               const canDeleteThisReceipt =
-                !receipt.isSystemTransfer
+                (!receipt.isSystemTransfer || receipt.signedTransferState === 'PENDING_SIGNATURE')
+                && receipt.status !== 'TRANSFERRED'
+                && !receipt.transferSummary
                 && receipt.status !== 'Bank_Transfer'
                 && (receipt.status !== 'RECEIVED' || isAdmin)
                 && (receipt.status !== 'SIGNING_PENDING' || isAdmin || isSigningPendingCreator);
@@ -99,8 +103,29 @@ export function ReceiptList({
                 <TableCell className="font-medium">
                   {typeof receipt.balanceAfter === 'number' ? formatUsdAmount(receipt.balanceAfter) : '-'}
                 </TableCell>
-                <TableCell>{receipt.payer || '-'}</TableCell>
-                <TableCell>{getStatusBadge(receipt.status)}</TableCell>
+                <TableCell>{receipt.transferReference ? `Transferred from ${receipt.transferReference}` : receipt.payer || '-'}</TableCell>
+                <TableCell>
+                  {receipt.signedTransferState === 'VOIDED' ? <Badge variant="outline">{tx('已作废', 'Voided')}</Badge>
+                    : receipt.status === 'TRANSFERRED' ? <Badge variant="outline">{tx('已转移', 'Transferred')}</Badge>
+                      : getStatusBadge(receipt.status)}
+                  {receipt.transferSummary && (
+                    <details className="mt-1 min-w-32 text-xs">
+                      <summary className="cursor-pointer text-blue-700">
+                        {Number(receipt.transferSummary.reserved) > 0
+                          ? tx('转移待签名', 'Transfer pending')
+                          : receipt.status === 'TRANSFERRED' ? tx('转移明细', 'Transfer details') : tx('部分已转移', 'Partially transferred')}
+                      </summary>
+                      <div className="space-y-1 py-1">
+                        <div>{tx('已转', 'Transferred')} {formatUsdAmount(Number(receipt.transferSummary.transferred))}</div>
+                        <div>{tx('已冻结', 'Reserved')} {formatUsdAmount(Number(receipt.transferSummary.reserved))}</div>
+                        <div>{tx('剩余有效金额', 'Effective remainder')} {formatUsdAmount(Number(receipt.transferSummary.remaining))}</div>
+                        {receipt.transferSummary.targets.map(target => <div key={target.receiptNo}>
+                          {target.receiptNo} · {formatUsdAmount(Number(target.amount))}
+                        </div>)}
+                      </div>
+                    </details>
+                  )}
+                </TableCell>
                 <TableCell>{formatAppDate(receipt.createdAt)}</TableCell>
                 <TableCell>
                   <div className="flex items-center gap-1">
@@ -125,7 +150,8 @@ export function ReceiptList({
                         <PenSquare className="h-4 w-4" />
                       </Button>
                     )}
-                    {receipt.status !== 'RECEIVED' && receipt.status !== 'SIGNING_PENDING' && isAdmin && (
+                    {receipt.status !== 'RECEIVED' && receipt.status !== 'SIGNING_PENDING' && receipt.status !== 'TRANSFERRED'
+                      && receipt.signedTransferState !== 'VOIDED' && isAdmin && (
                       <Button
                         size="sm"
                         variant="ghost"
@@ -141,7 +167,7 @@ export function ReceiptList({
                         <Trash2 className="h-4 w-4 text-red-500" />
                       </Button>
                     )}
-                    {isAdmin && receipt.isSystemTransfer && onReverseTransfer && (
+                    {isAdmin && receipt.isSystemTransfer && (!receipt.signedTransferState || receipt.signedTransferState === 'COMPLETED') && onReverseTransfer && (
                       <Button
                         size="sm"
                         variant="ghost"

@@ -1,5 +1,6 @@
 'use client';
 
+import { useRequestText } from '@/components/workspace/hooks/use-request-text';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useStore } from '@/lib/store';
 import { Button } from '@/components/ui/button';
@@ -68,6 +69,7 @@ export function DeletionManager() {
     swiftEdits: 1,
   });
 
+  const requestText = useRequestText(tx);
   const loadApprovalData = useCallback(async () => {
     setConflicts([]);
     setLoading(true);
@@ -87,11 +89,11 @@ export function DeletionManager() {
       setDetailEditRequests(detailResult.data as DetailEditRequestRow[]);
       setSwiftEditRequests(swiftResult.data as SwiftEditRequestRow[]);
     } catch (cause) {
-      setError(getApiErrorMessage(cause, tx('审批记录加载失败', 'Could not load approval records.')));
+      setError(getApiErrorMessage(cause, requestText('审批记录加载失败', 'Could not load approval records.')));
     } finally {
       setLoading(false);
     }
-  }, [setDeletionRequests, tx]);
+  }, [setDeletionRequests, requestText]);
 
   useEffect(() => {
     const timeoutId = window.setTimeout(() => {

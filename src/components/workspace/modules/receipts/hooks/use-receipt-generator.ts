@@ -1,5 +1,6 @@
 'use client';
 
+import { useRequestText } from '@/components/workspace/hooks/use-request-text';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { apiCall, getErrorMessage } from '@/components/workspace/shared';
 import {
@@ -151,6 +152,7 @@ export function useReceiptGenerator(params: {
     if (prefetch) void loadReceiptNoSuggestion(suggestionAccount);
   }, [suggestionAccount]);
 
+  const requestText = useRequestText(tx);
   useEffect(() => {
     const orderNo = generatorOrderNo.trim();
     const usdAmount = generatorUsdAmount.trim();
@@ -185,7 +187,7 @@ export function useReceiptGenerator(params: {
       } catch (error) {
         if (lastLookupToken.current !== token) return;
         setGeneratorContext(null);
-        setGeneratorError(getErrorMessage(error, tx('订单匹配失败，请检查订单号', 'Order lookup failed. Check the order number.')));
+        setGeneratorError(getErrorMessage(error, requestText('订单匹配失败，请检查订单号', 'Order lookup failed. Check the order number.')));
       } finally {
         if (lastLookupToken.current === token) {
           setGeneratorContextLoading(false);
@@ -194,7 +196,7 @@ export function useReceiptGenerator(params: {
     }, 250);
 
     return () => window.clearTimeout(timer);
-  }, [generatorOrderNo, generatorUsdAmount, showGeneratorLaunch, tx]);
+  }, [generatorOrderNo, generatorUsdAmount, showGeneratorLaunch, requestText]);
 
   const resetGeneratorState = useCallback(() => {
     setShowGeneratorLaunch(false);

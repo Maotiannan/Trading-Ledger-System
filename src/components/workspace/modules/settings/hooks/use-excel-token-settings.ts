@@ -1,5 +1,6 @@
 'use client';
 
+import { useRequestText } from '@/components/workspace/hooks/use-request-text';
 import { useCallback, useState } from 'react';
 import { apiCall, getApiErrorMessage } from '@/components/workspace/shared';
 import type { ExcelApiTokenSummary } from '../types';
@@ -40,6 +41,7 @@ export function useExcelTokenSettings(tx: ExcelTokenText) {
   const [excelTokenError, setExcelTokenError] = useState<string | null>(null);
   const [excelTokenMessage, setExcelTokenMessage] = useState<string | null>(null);
 
+  const requestText = useRequestText(tx);
   const loadExcelTokens = useCallback(async () => {
     setExcelTokenLoading(true);
     setExcelTokenError(null);
@@ -49,11 +51,11 @@ export function useExcelTokenSettings(tx: ExcelTokenText) {
         setExcelTokens(normalizeTokenList(result.data));
       }
     } catch (err) {
-      setExcelTokenError(getApiErrorMessage(err, tx('加载Excel令牌失败', 'Failed to load Excel tokens')));
+      setExcelTokenError(getApiErrorMessage(err, requestText('加载Excel令牌失败', 'Failed to load Excel tokens')));
     } finally {
       setExcelTokenLoading(false);
     }
-  }, [tx]);
+  }, [requestText]);
 
   const generateExcelToken = useCallback(async () => {
     setExcelTokenSaving(true);

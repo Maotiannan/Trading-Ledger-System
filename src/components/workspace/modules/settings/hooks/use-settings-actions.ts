@@ -1,5 +1,6 @@
 'use client';
 
+import { useRequestText } from '@/components/workspace/hooks/use-request-text';
 import { useCallback } from 'react';
 import { clearClientUserPreferences, rememberClientUserPreferences } from '@/components/workspace/modules/shared/user-preferences-cache';
 import { useStore } from '@/lib/store';
@@ -262,6 +263,7 @@ export function useSettingsActions({
     }));
   }, [setBranchPurgeTargets, setCanEditConfig, setCanPurgeBranch, setCanViewAudit, setConfig, setPurgeForm, setPurgeModuleKeys, setSettingsAuditCursor, setSettingsAuditEntries, setSettingsAuditExportHistoryCursor, setSettingsAuditExportHistoryEntries, setSettingsAuditExportHistoryHasMore, setSettingsAuditFilters, setSettingsAuditHasMore, setSettingsAuditMeta]);
 
+  const requestText = useRequestText(tx);
   const loadUserPreferences = useCallback(async () => {
     setUserPreferencesLoading(true);
     setError(null);
@@ -271,11 +273,11 @@ export function useSettingsActions({
         setUserPreferences(normalizeUserPreferences(result.data));
       }
     } catch (err) {
-      setError(getApiErrorMessage(err, tx('加载个人图片压缩偏好失败', 'Failed to load personal image compression preferences')));
+      setError(getApiErrorMessage(err, requestText('加载个人图片压缩偏好失败', 'Failed to load personal image compression preferences')));
     } finally {
       setUserPreferencesLoading(false);
     }
-  }, [normalizeUserPreferences, setError, setUserPreferences, setUserPreferencesLoading, tx]);
+  }, [normalizeUserPreferences, setError, setUserPreferences, setUserPreferencesLoading, requestText]);
 
   const loadSettings = useCallback(async () => {
     setLoading(true);
@@ -293,11 +295,11 @@ export function useSettingsActions({
         rememberPrefetchedApiResult(endpoint, result);
       }
     } catch (err) {
-      setError(getApiErrorMessage(err, tx('加载设置失败', 'Failed to load settings')));
+      setError(getApiErrorMessage(err, requestText('加载设置失败', 'Failed to load settings')));
     } finally {
       setLoading(false);
     }
-  }, [applySettingsBootstrap, setError, setLoading, tx]);
+  }, [applySettingsBootstrap, setError, setLoading, requestText]);
 
   const loadSettingsAudit = useCallback(async (options: { append?: boolean; filters?: SettingsAuditFilterState } = {}) => {
     if (!canViewAudit) {

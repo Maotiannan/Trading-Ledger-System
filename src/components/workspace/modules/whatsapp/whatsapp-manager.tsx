@@ -1,4 +1,5 @@
 'use client';
+import { useRequestText } from '@/components/workspace/hooks/use-request-text';
 import { useCallback, useEffect, useState } from 'react';
 import { useStore } from '@/lib/store';
 import { apiCall, useUiText } from '@/components/workspace/shared';
@@ -37,6 +38,7 @@ export function WhatsAppManager() {
   const [preview, setPreview] = useState<Row | null>(null);
   const selectedCustomer = customers.find(customer => customer.id === customerId);
   const subscribed = Boolean(selectedCustomer?.whatsappContacts.some(contact => contact.optedInAt && !contact.optedOutAt));
+  const requestText = useRequestText(tx);
   const load = useCallback(async () => {
     if (user?.role !== 'ADMIN') return;
     setBusy(true);
@@ -45,9 +47,9 @@ export function WhatsAppManager() {
       setRows(list.data.items); setTotal(list.data.total);
       setSettings(config.data.settings); setTemplates(config.data.templates);
       setDeploymentEnabled(config.data.deploymentEnabled === true); setError('');
-    } catch { setError(tx('加载失败，请重试', 'Unable to load. Please retry.')); }
+    } catch { setError(requestText('加载失败，请重试', 'Unable to load. Please retry.')); }
     finally { setBusy(false); }
-  }, [page, pageSize, tx, user?.role]);
+  }, [page, pageSize, requestText, user?.role]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
     if (user?.role !== 'ADMIN') return;

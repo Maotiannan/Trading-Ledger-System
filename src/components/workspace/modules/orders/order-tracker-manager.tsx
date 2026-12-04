@@ -1,5 +1,6 @@
 'use client';
 
+import { useRequestText } from '@/components/workspace/hooks/use-request-text';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -93,7 +94,8 @@ export function OrderTrackerManager() {
   const [editingOrder, setEditingOrder] = useState<OrderTrackerRow | null>(null);
   const [form, setForm] = useState(emptyForm(defaultStatus));
   const [customerLookupLoading, setCustomerLookupLoading] = useState(false);
-  const [customerLookupHint, setCustomerLookupHint] = useState('');
+  const [customerLookupHint, setCustomerLookupHint] = useState<string | [string, string]>('');
+  const lookupHintText = typeof customerLookupHint === 'string' ? customerLookupHint : tx(...customerLookupHint);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const pendingRowsRef = useRef(new Set<string>());
@@ -156,6 +158,7 @@ export function OrderTrackerManager() {
     }
   };
 
+  const requestText = useRequestText(tx);
   const loadOrders = useCallback(async (searchOverride?: string) => {
     const token = requestGuard.nextToken();
     setLoading(true);
@@ -177,12 +180,12 @@ export function OrderTrackerManager() {
       }
     } catch (err) {
       if (requestGuard.isLatest(token)) {
-        setError(err instanceof Error ? err.message : tx('Orders加载失败', 'Failed to load Orders'));
+        setError(err instanceof Error ? err.message : requestText('Orders加载失败', 'Failed to load Orders'));
       }
     } finally {
       if (requestGuard.isLatest(token)) setLoading(false);
     }
-  }, [requestGuard, search, statusFilter, tx]);
+  }, [requestGuard, search, statusFilter, requestText]);
 
   const loadCustomers = useCallback(async (customerSearch = ''): Promise<OrderTrackerCustomerOption[]> => {
     try {
@@ -195,10 +198,10 @@ export function OrderTrackerManager() {
         return rows;
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : tx('客户候选加载失败', 'Failed to load customer options'));
+      setError(err instanceof Error ? err.message : requestText('客户候选加载失败', 'Failed to load customer options'));
     }
     return [];
-  }, [tx]);
+  }, [requestText]);
 
   useEffect(() => {
     void loadOrders();
@@ -283,7 +286,7 @@ export function OrderTrackerManager() {
           if (orderLookupSequenceRef.current !== sequence) return;
           const matched = context.matchedCustomer;
           if (!matched?.customerId) {
-            setCustomerLookupHint(tx('未匹配到客户，请手动选择。', 'No customer matched. Please select manually.'));
+            setCustomerLookupHint(['未匹配到客户，请手动选择。', 'No customer matched. Please select manually.']);
             return;
           }
 
@@ -308,10 +311,10 @@ export function OrderTrackerManager() {
               ? { ...prev, customerId: matched.customerId }
               : prev
           ));
-          setCustomerLookupHint(tx(`已匹配客户：${matchedOption.label}`, `Matched customer: ${matchedOption.label}`));
+          setCustomerLookupHint([`已匹配客户：${matchedOption.label}`, `Matched customer: ${matchedOption.label}`]);
         } catch (err) {
           if (orderLookupSequenceRef.current !== sequence) return;
-          setCustomerLookupHint(err instanceof Error ? err.message : tx('客户匹配失败，请手动选择。', 'Customer match failed. Please select manually.'));
+          setCustomerLookupHint(err instanceof Error ? err.message : ['客户匹配失败，请手动选择。', 'Customer match failed. Please select manually.']);
         } finally {
           if (orderLookupSequenceRef.current === sequence) setCustomerLookupLoading(false);
         }
@@ -319,7 +322,7 @@ export function OrderTrackerManager() {
     }, 260);
 
     return () => clearTimeout(timer);
-  }, [dialogMode, dialogOpen, form.orderNo, loadCustomers, tx]);
+  }, [dialogMode, dialogOpen, form.orderNo, loadCustomers]);
 
   const hasCustomerResolutionChange = Boolean(
     editingOrder?.canResolveSourceCustomer
@@ -616,9 +619,9 @@ export function OrderTrackerManager() {
                 disabled={dialogMode === 'edit'}
                 placeholder="PIKIN-23"
               />
-              {dialogMode === 'create' && (customerLookupLoading || customerLookupHint) && (
+              {dialogMode === 'create' && (customerLookupLoading || lookupHintText) && (
                 <p className="text-xs text-muted-foreground">
-                  {customerLookupLoading ? tx('正在匹配客户...', 'Matching customer...') : customerLookupHint}
+                  {customerLookupLoading ? tx('正在匹配客户...', 'Matching customer...') : lookupHintText}
                 </p>
               )}
             </div>

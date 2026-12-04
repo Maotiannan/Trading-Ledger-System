@@ -1,5 +1,6 @@
 'use client';
 
+import { useRequestText } from '@/components/workspace/hooks/use-request-text';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import {
@@ -125,6 +126,7 @@ export function EmailManager() {
     [rows, selectedIds],
   );
 
+  const requestText = useRequestText(t);
   const loadRows = useCallback(async () => {
     const sequence = requestSequence.current + 1;
     requestSequence.current = sequence;
@@ -138,12 +140,12 @@ export function EmailManager() {
       setSelectedIds(new Set());
     } catch (loadError) {
       if (requestSequence.current === sequence) {
-        setError(getApiErrorMessage(loadError, t('loadFailed')));
+        setError(getApiErrorMessage(loadError, requestText('loadFailed')));
       }
     } finally {
       if (requestSequence.current === sequence) setLoading(false);
     }
-  }, [appliedFilters, page, pageSize, t]);
+  }, [appliedFilters, page, pageSize, requestText]);
 
   useEffect(() => {
     void loadRows();

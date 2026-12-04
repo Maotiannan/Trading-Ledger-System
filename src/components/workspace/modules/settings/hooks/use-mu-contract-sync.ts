@@ -1,5 +1,6 @@
 'use client';
 
+import { useRequestText } from '@/components/workspace/hooks/use-request-text';
 import { useCallback, useState } from 'react';
 
 import { apiCall, getApiErrorMessage } from '@/components/workspace/shared';
@@ -43,6 +44,7 @@ export function useMuContractSync({ enabled, tx, setMessage, setError }: Props) 
   const [status, setStatus] = useState<MuContractSyncStatus | null>(null);
   const [preview, setPreview] = useState<MuContractReconcilePreview | null>(null);
 
+  const requestText = useRequestText(tx);
   const loadStatus = useCallback(async () => {
     if (!enabled) {
       setStatus(null);
@@ -54,11 +56,11 @@ export function useMuContractSync({ enabled, tx, setMessage, setError }: Props) 
       const result = await apiCall('integrations/mu-contract/status');
       if (result.success) setStatus(normalizeStatus(result.data));
     } catch (error) {
-      setError(getApiErrorMessage(error, tx('同步状态加载失败', 'Failed to load synchronization status')));
+      setError(getApiErrorMessage(error, requestText('同步状态加载失败', 'Failed to load synchronization status')));
     } finally {
       setLoading(false);
     }
-  }, [enabled, setError, tx]);
+  }, [enabled, setError, requestText]);
 
   const postAction = useCallback(async (
     nextAction: Exclude<MuContractSyncAction, null>,

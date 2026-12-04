@@ -105,6 +105,20 @@ describe('CustomerAnalyticsCard', () => {
     expect(mockApiCall).toHaveBeenCalledTimes(2);
   });
 
+  it('translates the current ranking without repeating its requests or resetting its active tab', async () => {
+    const view = render(<CustomerAnalyticsCard initialYear={2026} />);
+    await screen.findByText('MARK-1');
+    selectTab('Payment Capacity');
+    await screen.findByText('MARK-1');
+    expect(mockApiCall).toHaveBeenCalledTimes(2);
+
+    mockUseUiText.mockReturnValue((zh: string) => zh);
+    view.rerender(<CustomerAnalyticsCard initialYear={2026} />);
+    expect(screen.getByRole('tab', { name: '付款能力' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('MARK-1')).toBeInTheDocument();
+    expect(mockApiCall).toHaveBeenCalledTimes(2);
+  });
+
   it('lets the server choose the default annual year and adopts the response period', async () => {
     render(<CustomerAnalyticsCard />);
 

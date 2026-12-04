@@ -1,5 +1,6 @@
 'use client';
 
+import { useRequestText } from '@/components/workspace/hooks/use-request-text';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useStore, type Detail } from '@/lib/store';
 import { useLocale } from 'next-intl';
@@ -134,6 +135,7 @@ export function DetailManager() {
     }
   }, []);
 
+  const requestText = useRequestText(tx);
   const loadDirectSelectableReceipts = useCallback(async () => {
     const requestToken = directReceiptRequestGuard.nextToken();
     setDirectSelectableReceiptsLoading(true);
@@ -146,18 +148,18 @@ export function DetailManager() {
         );
       } else {
         setDirectSelectableReceipts([]);
-        setError(getErrorMessage(result, tx('加载可加入收据失败', 'Failed to load selectable receipts')));
+        setError(getErrorMessage(result, requestText('加载可加入收据失败', 'Failed to load selectable receipts')));
       }
     } catch (error) {
       if (!directReceiptRequestGuard.isLatest(requestToken)) return;
       setDirectSelectableReceipts([]);
-      setError(getErrorMessage(error, tx('加载可加入收据失败', 'Failed to load selectable receipts')));
+      setError(getErrorMessage(error, requestText('加载可加入收据失败', 'Failed to load selectable receipts')));
     } finally {
       if (directReceiptRequestGuard.isLatest(requestToken)) {
         setDirectSelectableReceiptsLoading(false);
       }
     }
-  }, [directReceiptRequestGuard, tx, setError]);
+  }, [directReceiptRequestGuard, requestText, setError]);
 
   const loadDetails = useCallback(async () => {
     const requestToken = detailRequestGuard.nextToken();

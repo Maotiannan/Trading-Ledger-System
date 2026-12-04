@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { ExternalLink, FileText, Loader2 } from 'lucide-react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
+import { useRequestText } from '@/components/workspace/hooks/use-request-text';
 import { mountPdfPages } from './pdf-page-renderer';
 
 type PdfStatus = 'idle' | 'loading' | 'ready' | 'error';
@@ -46,6 +47,8 @@ export function isPdfPreviewSource(src: string | null | undefined, fileName?: st
 export function PdfPreview({ src, fileName, className = 'max-h-[70dvh]', tx = defaultTx }: PdfPreviewProps) {
   const pagesRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const rendererRef = useRef<ReturnType<typeof mountPdfPages> | null>(null);
+  const requestText = useRequestText(tx);
   const [status, setStatus] = useState<PdfStatus>('idle');
   const [pageCount, setPageCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -56,9 +59,10 @@ export function PdfPreview({ src, fileName, className = 'max-h-[70dvh]', tx = de
     let pdfDocument: PDFDocumentProxy | null = null;
     let renderer: ReturnType<typeof mountPdfPages> | null = null;
 
+    const pagesContainer = pagesRef.current;
+    const scrollRoot = scrollRef.current;
+    if (!src || !pagesContainer || !scrollRoot) return;
     const renderPdf = async () => {
-      const pagesContainer = pagesRef.current;
-      if (!src || !pagesContainer) return;
       setStatus('loading');
       setError(null);
       setPageCount(0);
@@ -66,6 +70,7 @@ export function PdfPreview({ src, fileName, className = 'max-h-[70dvh]', tx = de
 
       try {
         const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+        if (cancelled) return;
         pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/legacy/build/pdf.worker.mjs', import.meta.url).toString();
 
         const documentSource = src.startsWith('data:application/pdf')
@@ -77,21 +82,22 @@ export function PdfPreview({ src, fileName, className = 'max-h-[70dvh]', tx = de
 
         setPageCount(pdfDocument.numPages);
 
-        renderer = mountPdfPages(pdfDocument, pagesContainer, scrollRef.current!, {
-          page: number => tx(`第 ${number} 页`, `Page ${number}`),
+        renderer = mountPdfPages(pdfDocument, pagesContainer, scrollRoot, {
+          page: number => requestText(`第 ${number} 页`, `Page ${number}`),
           onError: renderError => {
             if (cancelled) return;
             setError(renderError instanceof Error ? renderError.message : String(renderError));
             setStatus('error');
           },
         });
+        rendererRef.current = renderer;
         await renderer.ready;
 
         if (!cancelled) setStatus('ready');
       } catch (renderError) {
         if (cancelled) return;
         const message = renderError instanceof Error ? renderError.message : String(renderError);
-        setError(message || tx('PDF预览失败', 'PDF preview failed'));
+        setError(message || requestText('PDF预览失败', 'PDF preview failed'));
         setStatus('error');
       }
     };
@@ -100,12 +106,17 @@ export function PdfPreview({ src, fileName, className = 'max-h-[70dvh]', tx = de
 
     return () => {
       cancelled = true;
+      rendererRef.current = null;
       renderer?.dispose();
       void loadingTask?.destroy?.();
 
-      pagesRef.current?.replaceChildren();
+      pagesContainer.replaceChildren();
     };
-  }, [src, tx]);
+  }, [src, requestText]);
+
+  useEffect(() => {
+    rendererRef.current?.updatePageLabels(number => tx(`第 ${number} 页`, `Page ${number}`));
+  }, [tx]);
 
   return (
     <div

@@ -1,5 +1,6 @@
 'use client';
 
+import { useRequestText } from '@/components/workspace/hooks/use-request-text';
 import { useCallback, useState, useRef } from 'react';
 import { apiCall, getErrorMessage, toDateInputValue } from '@/components/workspace/shared';
 import type { User } from '@/lib/store';
@@ -65,6 +66,7 @@ export function useInvoiceTools(tx: InvoiceToolText, loadInvoices: () => Promise
   const [assigningInvoiceId, setAssigningInvoiceId] = useState<string | null>(null);
   const [invoiceBranchAdminSelections, setInvoiceBranchAdminSelections] = useState<Record<string, string>>({});
 
+  const requestText = useRequestText(tx);
   const loadBranchAdminOptions = useCallback(async () => {
     if (currentUser?.role !== 'ADMIN') {
       setBranchAdminOptions([]);
@@ -77,7 +79,7 @@ export function useInvoiceTools(tx: InvoiceToolText, loadInvoices: () => Promise
         body: JSON.stringify({ action: 'list' }),
       });
       if (!result.success) {
-        throw new Error(getErrorMessage(result, tx('加载分支管理员失败', 'Failed to load branch admin options')));
+        throw new Error(getErrorMessage(result, requestText('加载分支管理员失败', 'Failed to load branch admin options')));
       }
       const rows = (Array.isArray(result.data) ? result.data : []) as AuthUserOptionRow[];
       const adminRows = rows
@@ -96,7 +98,7 @@ export function useInvoiceTools(tx: InvoiceToolText, loadInvoices: () => Promise
     } finally {
       setBranchAdminLoading(false);
     }
-  }, [currentUser?.id, currentUser?.role, tx]);
+  }, [currentUser?.id, currentUser?.role, requestText]);
 
   const selectInvoiceBranchAdmin = (invoiceId: string, targetAdminId: string) => {
     setInvoiceBranchAdminSelections((prev) => ({

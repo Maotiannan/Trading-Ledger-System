@@ -34,6 +34,7 @@ describe('Sidebar', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockRole = 'ADMIN';
+    window.localStorage.removeItem('muledger-sidebar-collapsed');
   });
 
   it('stays pinned to the left viewport while the main workspace scrolls', () => {
@@ -45,6 +46,17 @@ describe('Sidebar', () => {
     expect(sidebar).toHaveClass('h-dvh');
     expect(sidebar).toHaveClass('shrink-0');
     expect(screen.getByTestId('workspace-sidebar-nav')).toHaveClass('overflow-y-auto');
+  });
+
+  it('preserves the collapsed preference on remount', () => {
+    const view = render(<Sidebar />);
+    fireEvent.click(screen.getByTitle('Collapse Sidebar'));
+    expect(screen.getByText('MU')).toBeInTheDocument();
+    view.unmount();
+    render(<Sidebar />);
+    expect(screen.getByText('MU')).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle('Expand Sidebar'));
+    expect(screen.queryByText('MU')).not.toBeInTheDocument();
   });
 
   it('shows and opens Notification Management for ADMIN', () => {

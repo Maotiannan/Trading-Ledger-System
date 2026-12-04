@@ -1,5 +1,6 @@
 'use client';
 
+import { useRequestText } from '@/components/workspace/hooks/use-request-text';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CircleHelp, Loader2, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -90,6 +91,7 @@ export function CustomerAnalyticsCard({
     'payment-cycle': 0,
   });
 
+  const requestText = useRequestText(tx);
   const loadMetric = useCallback(async (
     metric: CustomerAnalyticsMetric,
     year?: number,
@@ -130,12 +132,12 @@ export function CustomerAnalyticsCard({
           loading: false,
           error: getErrorMessage(
             error,
-            tx('客户分析加载失败。', 'Customer analytics could not be loaded.'),
+            requestText('客户分析加载失败。', 'Customer analytics could not be loaded.'),
           ),
         },
       }));
     }
-  }, [tx]);
+  }, [requestText]);
 
   useEffect(() => {
     const element = cardRef.current;

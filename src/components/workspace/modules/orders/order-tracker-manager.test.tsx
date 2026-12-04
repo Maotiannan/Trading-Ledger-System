@@ -69,6 +69,20 @@ describe('OrderTrackerManager', () => {
     jest.useRealTimers();
   });
 
+  it('changes translated labels without reloading the list or resetting the search', async () => {
+    const view = render(<OrderTrackerManager />);
+    const input = screen.getByPlaceholderText(/搜索/);
+    fireEvent.change(input, { target: { value: 'MARK-01' } });
+    await act(async () => {});
+    expect(mockApiCall).toHaveBeenCalledWith('orders?search=MARK-01');
+    const requests = mockApiCall.mock.calls.length;
+    mockUseUiText.mockReturnValue((_zh: string, en: string) => en);
+    view.rerender(<OrderTrackerManager />);
+    await act(async () => {});
+    expect(screen.getByPlaceholderText(/search/i)).toHaveValue('MARK-01');
+    expect(mockApiCall).toHaveBeenCalledTimes(requests);
+  });
+
   function mockActionRow(admin = true) {
     const row = {
       id: 'tracker-actions', orderNo: 'AB-12', status: 'In progress', piStatus: false,

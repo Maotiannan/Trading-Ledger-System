@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState, useTransition } from 'react';
+import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore, useTransition } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useStore } from '@/lib/store';
-import { useLocale, useTranslations } from 'next-intl';
+import { useTranslations } from 'next-intl';
+import { useLocaleSwitch } from '@/components/providers/locale-provider';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { apiCall, useUiText } from '@/components/workspace/shared';
@@ -19,18 +20,21 @@ import {
 } from 'lucide-react';
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'muledger-sidebar-collapsed';
+const subscribeToSidebarStorage = () => () => {};
+const readCollapsedFromStorage = () => window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === '1';
+const expandedOnServer = () => false;
 
 export function Sidebar() {
   const t = useTranslations('sidebar');
   const tCommon = useTranslations('common');
   const tx = useUiText();
-  const locale = useLocale();
+  const { locale, switchLocale } = useLocaleSwitch();
   const pathname = usePathname();
   const router = useRouter();
-  const { user, setCurrentView, setNavigationPendingView, setUser } = useStore();
-  const [switchingLocale, setSwitchingLocale] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
-  const [pendingView, setPendingView] = useState<ReturnType<typeof getWorkspaceViewFromPath> | null>(null);
+  const { user, setCurrentView, navigationPendingView, setNavigationPendingView, setUser } = useStore();
+  const storedCollapsed = useSyncExternalStore(subscribeToSidebarStorage, readCollapsedFromStorage, expandedOnServer);
+  const [collapsedOverride, setCollapsedOverride] = useState<boolean | null>(null);
+  const collapsed = collapsedOverride ?? storedCollapsed;
   const [, startNavigationTransition] = useTransition();
   const activeView = getWorkspaceViewFromPath(pathname);
 
@@ -39,17 +43,6 @@ export function Sidebar() {
   }, [activeView, setCurrentView]);
 
   useEffect(() => {
-    const stored = typeof window !== 'undefined' ? window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) : null;
-    setCollapsed(stored === '1');
-  }, []);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, collapsed ? '1' : '0');
-  }, [collapsed]);
-
-  useEffect(() => {
-    setPendingView(null);
     setNavigationPendingView(null);
   }, [pathname, setNavigationPendingView]);
 
@@ -91,30 +84,12 @@ export function Sidebar() {
     prefetchWorkspaceView(router, view, { isManager, isAdmin });
   }, [isAdmin, isManager, router]);
 
-  const switchLocale = async (nextLocale: 'zh' | 'en') => {
-    if (nextLocale === locale) return;
-    try {
-      setSwitchingLocale(true);
-      await fetch('/api/locale', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ locale: nextLocale }),
-      });
-      window.location.reload();
-    } finally {
-      setSwitchingLocale(false);
-    }
-  };
-
   const handleNavigate = useCallback((view: ReturnType<typeof getWorkspaceViewFromPath>) => {
     const targetPath = getWorkspacePath(view);
     if (view === activeView || targetPath === pathname) {
-      setPendingView(null);
       setNavigationPendingView(null);
       return;
     }
-    setPendingView(view);
     setNavigationPendingView(view);
     prefetchMenuItem(view);
     startNavigationTransition(() => {
@@ -147,7 +122,10 @@ export function Sidebar() {
           <Button
             size="icon"
             variant="ghost"
-            onClick={() => setCollapsed((prev) => !prev)}
+            onClick={() => {
+              window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, collapsed ? '0' : '1');
+              setCollapsedOverride(!collapsed);
+            }}
             title={collapsed ? tx('展开侧边栏', 'Expand Sidebar') : tx('收起侧边栏', 'Collapse Sidebar')}
           >
             {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
@@ -158,10 +136,10 @@ export function Sidebar() {
         <div className="px-4 py-2 border-b">
           <p className="text-xs text-gray-500 mb-2">{t('language')}</p>
           <div className="grid grid-cols-2 gap-2">
-            <Button size="sm" variant={locale === 'zh' ? 'default' : 'outline'} onClick={() => switchLocale('zh')} disabled={switchingLocale}>
+            <Button size="sm" variant={locale === 'zh' ? 'default' : 'outline'} onClick={() => switchLocale('zh')} aria-pressed={locale === 'zh'}>
               {tx('中文', 'Chinese')}
             </Button>
-            <Button size="sm" variant={locale === 'en' ? 'default' : 'outline'} onClick={() => switchLocale('en')} disabled={switchingLocale}>
+            <Button size="sm" variant={locale === 'en' ? 'default' : 'outline'} onClick={() => switchLocale('en')} aria-pressed={locale === 'en'}>
               English
             </Button>
           </div>
@@ -169,7 +147,7 @@ export function Sidebar() {
       )}
       <nav data-testid="workspace-sidebar-nav" className="min-h-0 flex-1 overflow-y-auto p-2">
         {visibleMenuItems.map((item) => {
-          const itemPending = pendingView === item.id;
+          const itemPending = navigationPendingView === item.id;
           return (
             <Button
               key={item.id}

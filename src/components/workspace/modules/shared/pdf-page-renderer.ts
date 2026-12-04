@@ -10,6 +10,7 @@ export function mountPdfPages(
   let observer: IntersectionObserver | null = null;
   const tasks = new Set<RenderTask>();
   const queued = new Set<number>();
+  const pageLabels: HTMLDivElement[] = [];
   let queue = Promise.resolve();
   const render = async (number: number, shell: HTMLDivElement, existing?: PDFPageProxy) => {
     if (disposed) return;
@@ -51,6 +52,7 @@ export function mountPdfPages(
       const label = window.document.createElement('div');
       label.className = 'text-xs text-muted-foreground';
       label.textContent = labels.page(number);
+      pageLabels.push(label);
       shell.append(label);
       container.append(shell);
       shells.push(shell);
@@ -78,6 +80,9 @@ export function mountPdfPages(
   })();
   return {
     ready,
+    updatePageLabels(pageLabel: (number: number) => string) {
+      pageLabels.forEach((label, index) => { label.textContent = pageLabel(index + 1); });
+    },
     dispose() { disposed = true; observer?.disconnect(); tasks.forEach(task => task.cancel()); },
   };
 }

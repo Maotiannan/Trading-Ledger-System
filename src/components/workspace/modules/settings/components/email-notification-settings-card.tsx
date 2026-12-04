@@ -1,5 +1,6 @@
 'use client';
 
+import { useRequestText } from '@/components/workspace/hooks/use-request-text';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -125,13 +126,14 @@ export function EmailNotificationSettingsCard({ tx }: EmailNotificationSettingsC
     setPreview(null);
   }, []);
 
+  const requestText = useRequestText(tx);
   const loadSettings = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
       const result = await apiCall('email-settings') as EmailSettingsResponse;
       if (!result.success) {
-        setError(String(result.error || result.message || tx('邮件通知设置加载失败', 'Failed to load email notification settings.')));
+        setError(String(result.error || result.message || requestText('邮件通知设置加载失败', 'Failed to load email notification settings.')));
         return;
       }
       const nextSettings = settingsValue(result.settings);
@@ -144,11 +146,11 @@ export function EmailNotificationSettingsCard({ tx }: EmailNotificationSettingsC
       setWebhookSecretConfigured(Boolean(result.webhookSecretConfigured));
       applyTemplateDraft(nextTemplates, 'PAYMENT_RECEIVED', 'ENGLISH');
     } catch (loadError) {
-      setError(getApiErrorMessage(loadError, tx('邮件通知设置加载失败', 'Failed to load email notification settings.')));
+      setError(getApiErrorMessage(loadError, requestText('邮件通知设置加载失败', 'Failed to load email notification settings.')));
     } finally {
       setLoading(false);
     }
-  }, [applyTemplateDraft, tx]);
+  }, [applyTemplateDraft, requestText]);
 
   useEffect(() => {
     void loadSettings();

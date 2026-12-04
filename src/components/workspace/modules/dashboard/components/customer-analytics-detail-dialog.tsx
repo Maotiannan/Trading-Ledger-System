@@ -1,5 +1,6 @@
 'use client';
 
+import { useRequestText } from '@/components/workspace/hooks/use-request-text';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, RefreshCw } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -251,6 +252,7 @@ export function CustomerAnalyticsDetailDialog({
   const [response, setResponse] = useState<CustomerAnalyticsDetailResponse | null>(null);
   const requestSequence = useRef(0);
 
+  const requestText = useRequestText(tx);
   const loadDetail = useCallback(async () => {
     if (!customer) return;
     const requestId = requestSequence.current + 1;
@@ -274,12 +276,12 @@ export function CustomerAnalyticsDetailDialog({
       if (requestSequence.current !== requestId) return;
       setError(getErrorMessage(
         loadError,
-        tx('客户分析明细加载失败。', 'Customer analytics detail could not be loaded.'),
+        requestText('客户分析明细加载失败。', 'Customer analytics detail could not be loaded.'),
       ));
     } finally {
       if (requestSequence.current === requestId) setLoading(false);
     }
-  }, [customer, metric, rankingAsOf, tx, year]);
+  }, [customer, metric, rankingAsOf, requestText, year]);
 
   useEffect(() => {
     if (!open || !customer) return undefined;

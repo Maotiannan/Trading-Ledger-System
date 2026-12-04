@@ -1,5 +1,6 @@
 'use client';
 
+import { useRequestText } from '@/components/workspace/hooks/use-request-text';
 import React, { useState, useEffect, useCallback } from 'react';
 import { useStore } from '@/lib/store';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -283,6 +284,7 @@ export function CustomerManager() {
   })();
   const editingCustomerId = editing ? String(editing.id || '') : '';
 
+  const requestText = useRequestText(tx);
   const loadCompanyFiles = useCallback(async (customerId: string) => {
     const id = customerId.trim();
     if (!id) {
@@ -295,9 +297,9 @@ export function CustomerManager() {
         setCompanyFiles(result.data as CustomerCompanyFileSummary[]);
       }
     } catch (error) {
-      setCompanyFileError(getApiErrorMessage(error, tx('加载客户公司文件失败', 'Failed to load customer company files.')));
+      setCompanyFileError(getApiErrorMessage(error, requestText('加载客户公司文件失败', 'Failed to load customer company files.')));
     }
-  }, [tx]);
+  }, [requestText]);
 
   useEffect(() => {
     if (!editingCustomerId) {

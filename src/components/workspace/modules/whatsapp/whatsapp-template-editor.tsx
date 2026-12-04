@@ -1,4 +1,5 @@
 'use client';
+import { useRequestText } from '@/components/workspace/hooks/use-request-text';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiCall, useUiText } from '@/components/workspace/shared';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -24,7 +25,8 @@ export function WhatsAppTemplateEditor() {
       setDraft(current => result.data.templates.find((item: TemplateVersion) => item.kind === current.kind && item.language === current.language && item.active) || current);
     }
   }, []);
-  useEffect(() => { void load().catch(() => setMessage(tx('模板加载失败', 'Unable to load templates.'))); }, [load, tx]);
+  const requestText = useRequestText(tx);
+  useEffect(() => { void load().catch(() => setMessage(requestText('模板加载失败', 'Unable to load templates.'))); }, [load, requestText]);
   const run = async (body: unknown) => {
     setBusy(true); setMessage('');
     try {

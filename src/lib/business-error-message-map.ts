@@ -201,11 +201,15 @@ const ruleMessages: BusinessMessageRule[] = [
   },
 ];
 
+export function presentPaymentErrorMessage(raw: string, locale: SupportedLocale): string {
+  return paymentMessages.get(raw.trim())?.[locale] ?? raw;
+}
+
 export function presentBusinessErrorMessage(raw: string, locale: SupportedLocale = defaultLocale): string {
   const message = String(raw || '').trim();
   if (!message) return message;
-  const paymentMessage = paymentMessages.get(message);
-  if (paymentMessage) return paymentMessage[locale];
+  const paymentMessage = presentPaymentErrorMessage(message, locale);
+  if (paymentMessage !== message) return paymentMessage;
   if (exactMessages[message]) return exactMessages[message][locale];
   for (const rule of ruleMessages) {
     if (rule.match.test(message)) {

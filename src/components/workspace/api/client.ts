@@ -1,6 +1,7 @@
 'use client';
 
 import { translateApiErrorCode, translateApiErrorMessage } from '@/i18n/workspace/api-error-map';
+import { presentPaymentErrorMessage } from '@/lib/business-error-message-map';
 import { formatCustomerPayerLabel } from '@/lib/customer-display';
 import { invoiceListPreview } from '@/lib/invoice-list-preview';
 import { normalizeOrderIdentifier } from '@/lib/order-name-kernel';
@@ -131,7 +132,7 @@ function formatApiErrorDetail(detail: unknown): string {
 function extractApiErrorLike(input: unknown): { message: string; code?: string; detail?: unknown; status?: number } {
   if (input instanceof WorkspaceApiError) {
     return {
-      message: input.message,
+      message: presentPaymentErrorMessage(input.message, getCurrentLocale().startsWith('en') ? 'en' : 'zh'),
       code: input.code,
       detail: input.detail,
       status: input.status,
@@ -150,7 +151,7 @@ function extractApiErrorLike(input: unknown): { message: string; code?: string; 
       : (typeof value.message === 'string' ? value.message : '');
     const code = typeof value.code === 'string' ? value.code : undefined;
     const message = rawMessage
-      ? (locale.startsWith('en') ? translateApiErrorMessage(rawMessage) : rawMessage)
+      ? (locale.startsWith('en') ? translateApiErrorMessage(rawMessage) : presentPaymentErrorMessage(rawMessage, 'zh'))
       : (locale.startsWith('en') ? translateApiErrorCode(code, '') : '');
     return {
       message,

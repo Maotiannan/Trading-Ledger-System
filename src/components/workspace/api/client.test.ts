@@ -81,6 +81,14 @@ describe('workspace api client', () => {
     expect(getApiErrorMessage({ error: '请上传Excel文件' }, 'fallback')).toBe('Please upload an Excel file');
   });
 
+  it('localizes payment conflicts to the Chinese workspace even if the response used English', () => {
+    document.documentElement.lang = 'zh';
+    expect(getApiErrorMessage({ code: 'PREPAYMENT_CONFLICT', error: 'Transfer amount must be positive.' }, 'fallback'))
+      .toBe('转移金额必须大于零。');
+    expect(getApiErrorMessage({ code: 'CONFLICT', error: 'This receipt number already exists. Choose another number.' }, 'fallback'))
+      .toBe('收据号已存在，请换一个编号');
+  });
+
   it('prefetches and reuses cached GET responses', async () => {
     const originalFetch = global.fetch;
     const fetchMock = jest.fn().mockResolvedValue({

@@ -1,13 +1,14 @@
 import { PrismaClient, ReceiptStatus } from '@prisma/client';
 import { db } from '@/lib/db';
-import { beginSignedBalanceTransfer, listSignedBalanceTransferSources, releaseSignedTransfer, reserveRestoredTransfer } from '@/lib/signed-balance-transfer';
+import { beginSignedBalanceTransfer, listSignedBalanceTransferSources, releaseSignedTransfer } from '@/lib/signed-balance-transfer';
 import { repairOrderBalanceCacheIfNeeded, updateOrderBalance, assertReceiptRemovalDoesNotStrandTransfer } from '@/lib/order-balance-service';
 import { runFinancialTransaction } from '@/lib/transaction';
 import { lockReceiptBalances, lockOrderBalances, lockOrderSnapshots } from '@/lib/order-balance-lock';
 import { getDashboardSummary } from '@/lib/dashboard-summary-service';
 import { updateReceiptRecord } from '@/lib/receipt-service';
-import { reviewDeletionRequest } from '@/lib/deletion-service';
-import { reverseTransferReceipt } from '@/lib/balance-transfer-reversal-service';
+import { createDeletionRequest, reviewDeletionRequest } from '@/lib/deletion-service';
+import { cleanupStaleSigningPendingReceipts } from '@/lib/uploaded-asset-maintenance';
+import { restoreRecoveryEntry } from '@/lib/recovery-service';
 
 const observer = new PrismaClient();
 let actor: Awaited<ReturnType<typeof db.user.create>>;
@@ -233,13 +234,32 @@ test('archived transfer retains its intent and recovery cannot reserve funds con
   const [first, second] = await Promise.all([order(100, 0), order(100, 0)]);
   const input = { fromOrderId: source.id, toOrderNo: first.orderNo, transferAmount: 40, requestId: label() };
   const draft = await beginSignedBalanceTransfer(actor, input);
-  await runFinancialTransaction(tx => releaseSignedTransfer(tx, draft.receiptId, actor.id, 'ARCHIVED'));
+  await db.receiptGeneratorSession.update({ where: { id: draft.sessionId }, data: { createdAt: new Date('2001-01-01T00:00:00Z') } });
+  await cleanupStaleSigningPendingReceipts();
+  const archive = await db.recoveryEntry.findFirstOrThrow({ where: { resourceId: draft.receiptId, kind: 'SIGNING_RECEIPT' } });
+  expect(await db.receipt.findUnique({ where: { id: draft.receiptId } })).toBeNull();
   expect((await beginSignedBalanceTransfer(actor, input)).state).toBe('ARCHIVED');
   const replacement = await beginSignedBalanceTransfer(actor, { fromOrderId: source.id, toOrderNo: second.orderNo, transferAmount: 30, requestId: label() });
-  await expect(runFinancialTransaction(tx => reserveRestoredTransfer(tx, actor, draft.transferId, draft.receiptId)))
-    .rejects.toMatchObject({ status: 409 });
+  await expect(restoreRecoveryEntry(actor, archive.id)).rejects.toMatchObject({ status: 409 });
+  expect(await db.receipt.findUnique({ where: { id: draft.receiptId } })).toBeNull();
+  expect((await db.recoveryEntry.findUniqueOrThrow({ where: { id: archive.id } })).status).toBe('RECOVERABLE');
   await runFinancialTransaction(tx => releaseSignedTransfer(tx, replacement.receiptId, actor.id, 'CANCELLED'));
-  await runFinancialTransaction(tx => reserveRestoredTransfer(tx, actor, draft.transferId, draft.receiptId));
-  expect((await beginSignedBalanceTransfer(actor, input)).receiptId).toBe(draft.receiptId);
+  await expect(restoreRecoveryEntry(actor, archive.id)).resolves.toMatchObject({ restored: true });
+  expect((await beginSignedBalanceTransfer(actor, input)).sessionId).toBe(draft.sessionId);
   expect((await listSignedBalanceTransferSources(actor, source.id)).available).toBe('10.00');
+});
+
+test('approved deletion releases the reservation without changing either order or deleting the original', async () => {
+  const source = await order();
+  const target = await order(100, 0);
+  const opening = await beginSignedBalanceTransfer(actor, {
+    fromOrderId: source.id, toOrderNo: target.orderNo, transferAmount: 35, requestId: label(),
+  });
+  const request = await createDeletionRequest({ currentUser: actor, targetType: 'RECEIPT', targetId: opening.receiptId });
+  expect((await listSignedBalanceTransferSources(actor, source.id)).available).toBe('15.00');
+  await reviewDeletionRequest({ currentUser: actor, action: 'approve', requestId: request.id });
+  expect(await db.receipt.findUnique({ where: { id: opening.receiptId } })).toBeNull();
+  expect((await db.balanceTransfer.findUniqueOrThrow({ where: { id: opening.transferId } })).state).toBe('CANCELLED');
+  expect((await listSignedBalanceTransferSources(actor, source.id)).available).toBe('50.00');
+  expect(Number((await db.order.findUniqueOrThrow({ where: { id: target.id } })).orderBalance)).toBe(100);
 });

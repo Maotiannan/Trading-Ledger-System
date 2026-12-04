@@ -410,9 +410,17 @@ export async function markReceiptReceived(params: {
   }
 
   const updated = await runInTransaction(async (tx) => {
-    const edge = existingReceipt.generatedByBalanceTransfer;
+    const edge = existingReceipt.generatedByBalanceTransfer?.sourceReceiptId
+      ? await tx.balanceTransfer.findUnique({ where: { generatedReceiptId: receiptId } })
+      : existingReceipt.generatedByBalanceTransfer;
     if (edge?.state === 'VOIDED') throw transferConflict('已作废的转移收据不能签收');
     const inherited = edge?.state === 'COMPLETED' && edge.sourceDetailId ? edge.sourceReceiptId : null;
+    if (inherited) {
+      const source = await tx.receipt.findUnique({ where: { id: inherited }, select: { managedById: true, createdBy: true } });
+      if (!source || !(await canAccessOwnedResourceAsync(source.managedById || source.createdBy, currentUser, tx))) {
+        throw forbidden('无权签收关联的原付款明细');
+      }
+    }
     const physicalId = inherited || receiptId;
     const linkedItems = await tx.detailItem.findMany({ where: { receiptId: physicalId }, select: { detailId: true } });
     if ((inherited && !linkedItems.some(item => item.detailId === edge?.sourceDetailId))

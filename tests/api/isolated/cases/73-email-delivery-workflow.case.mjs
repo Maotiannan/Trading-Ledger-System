@@ -126,7 +126,7 @@ async function finalizeSignedReceipt(t, input) {
   t.assertEqual(rows(afterFinalize).filter(row=>row.receiptNo === receiptNo).length, input.opened ? 0 : 1,
     input.opened ? 'a signed internal transfer never projects a new cash notification' : 'retries project a single notification');
   const task = rows(afterFinalize).find((row) => row.receiptNo === receiptNo);
-  t.assertEqual(task?.status, 'PENDING', 'signed receipt creates its task only after finalization');
+  if (!input.opened) t.assertEqual(task?.status, 'PENDING', 'normal signed receipt creates its task only after finalization');
   return { receiptId, receiptNo, task };
 }
 

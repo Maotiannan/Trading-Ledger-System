@@ -38,7 +38,7 @@ export function projectOrderPaymentRecords(orderId: string, receipts: ReceiptRow
     return {
       ...receipt, ...payment, usd: payment.originalReceiptAmount, sourceRestricted: false,
       imageUrl: visibleImage ? receipt.imageUrl : null, imageName: visibleImage ? receipt.imageName : null,
-      payer: transfer?.state === 'LEGACY' ? null : receipt.payer,
+      payer: payment.paymentSource === 'BALANCE_TRANSFER' && (!transfer || transfer.state === 'LEGACY') ? null : receipt.payer,
     };
   });
   // Target visibility permits its contribution, not the source payer, receipt or image.

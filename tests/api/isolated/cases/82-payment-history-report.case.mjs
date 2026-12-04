@@ -74,6 +74,7 @@ export default async function run(t) {
     await edge(partial, pending, 'PENDING_SIGNATURE');
     await edge(partial, voided, 'VOIDED');
     await edge(partial, partialTarget, 'COMPLETED');
+    const legacy = await saveReceipt('TRANSFER-' + mark, targetOrder, 12);
     const fundingReceipt = await saveReceipt('FUNDING-' + mark, sourceOrder, 50);
     const funding = await db.receiptFunding.create({ data: {
       receiptId: fundingReceipt.id, originalReceiptId: fundingReceipt.id, originalOrderId: sourceOrder.id,
@@ -111,6 +112,7 @@ export default async function run(t) {
       [pending, 'SIGNING_PENDING', 10, 0, 'BALANCE_TRANSFER', partial.receiptNo],
       [voided, 'VOIDED', 30, 0, 'BALANCE_TRANSFER', partial.receiptNo],
       [partialTarget, 'SR_Received', 35.02, 35.02, 'BALANCE_TRANSFER', partial.receiptNo],
+      [legacy, 'SR_Received', 12, 12, 'BALANCE_TRANSFER', null],
     ];
     function verify(name, rows, list) {
       const present = new Map(rows.map(row => [row.receiptNo, row]));
@@ -151,6 +153,7 @@ export default async function run(t) {
     const rows = Object.fromEntries(sheet.getRows(2, sheet.rowCount - 1).map(row => [row.getCell(1).value, row.values.slice(3, 8)]));
     t.assertEqual(JSON.stringify(rows[voided.receiptNo]), JSON.stringify([30, 0, 'Voided', 'Internal balance transfer', partial.receiptNo]), 'Excel stores separate numeric amounts and voided label');
     t.assertEqual(JSON.stringify(rows[incoming.receiptNo]), JSON.stringify([60, 60, 'Receipt recorded', 'Internal balance transfer', '']), 'Excel has a transfer with an empty restricted reference');
+    t.assertEqual(JSON.stringify(rows[legacy.receiptNo]), JSON.stringify([12, 12, 'Receipt recorded', 'Internal balance transfer', '']), 'Excel does not report unlinked legacy transfers as new receipts');
     t.assertEqual(JSON.stringify(rows[fundingReceipt.receiptNo]), JSON.stringify([50, 16.75, 'Receipt recorded', 'Prepayment receipt', '']), 'Excel does not count the other order or reserved allocations on the original funding row');
     t.assertOk(!JSON.stringify(rows).includes(hidden.receiptNo), 'Excel does not expose another branch source');
     const pdf = await pdfText(await binary('/api/report?format=pdf'));

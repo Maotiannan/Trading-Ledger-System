@@ -29,6 +29,7 @@ export const voidedTransferReceiptWhere = {
 
 export type ReceiptHistoryPaymentInput = Omit<OrderBalanceReceiptInput, 'funding' | 'generatedByBalanceTransfer'> & {
   status: string;
+  receiptNo?: string | null;
   orderId?: string | null;
   funding?: { id: string; active?: boolean; allocations?: { orderId: string | null; amount: MoneyInput }[] } | null;
   generatedByBalanceTransfer?: { state: string; sourceReceipt?: {
@@ -64,7 +65,8 @@ export function projectReceiptHistoryPayment(
         : row.outgoingBalanceTransfers?.length ? 'PARTIALLY_TRANSFERRED' : row.status;
   const notPosted = displayStatus === 'VOIDED' || displayStatus === 'SIGNING_PENDING';
   const originalReceiptAmount = moneyToNumber(row.usd);
-  const paymentSource: ReceiptHistorySource = transfer ? 'BALANCE_TRANSFER'
+  // Historical TRANSFER- receipts may predate the generated-receipt relation.
+  const paymentSource: ReceiptHistorySource = transfer || row.receiptNo?.startsWith('TRANSFER-') ? 'BALANCE_TRANSFER'
     : appliedAllocation !== undefined ? 'ALLOCATION' : row.funding ? 'PREPAYMENT_FUNDING' : 'DIRECT';
   const source = transfer?.sourceReceipt;
   // A visible target does not grant access to the transfer's source receipt.
@@ -79,6 +81,6 @@ export function projectReceiptHistoryPayment(
   return {
     displayStatus, paymentSource, transferSourceReceiptNo,
     originalReceiptAmount, appliedToOrderAmount,
-    cashInflowAmount: notPosted || transfer || paymentSource === 'ALLOCATION' ? 0 : originalReceiptAmount,
+    cashInflowAmount: notPosted || paymentSource === 'BALANCE_TRANSFER' || paymentSource === 'ALLOCATION' ? 0 : originalReceiptAmount,
   };
 }

@@ -27,6 +27,13 @@ it('returns only an authorized source receipt number and no source metadata', ()
   expect(JSON.stringify(restricted)).not.toMatch(/ORIG-001|branch-a|managedById|sourceReceiptId/);
 });
 
+it('does not treat an unlinked historical transfer as new incoming funds', () => {
+  expect(projectReceiptHistoryPayment({ ...receipt, receiptNo: 'TRANSFER-123' }, ['branch-a'])).toMatchObject({
+    paymentSource: 'BALANCE_TRANSFER', transferSourceReceiptNo: null, originalReceiptAmount: 100.25,
+    appliedToOrderAmount: 100.25, cashInflowAmount: 0,
+  });
+});
+
 it('reports only active applied allocations to the receipt order, preserving fresh funding once', () => {
   const funding = { id: 'funded', active: true, allocations: [
     { amount: '23.45', orderId: 'own-order' },

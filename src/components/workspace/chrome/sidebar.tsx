@@ -12,6 +12,7 @@ import { prefetchWorkspaceView } from '@/components/workspace/navigation/prefetc
 import { clearClientUserPreferences } from '@/components/workspace/modules/shared/user-preferences-cache';
 import { clearDashboardSummaryCache } from '@/components/workspace/modules/dashboard/dashboard-summary-cache';
 import { clearCustomerHistoryCache } from '@/components/workspace/modules/dashboard/customer-history-cache';
+import { clearReceiptNoSuggestionCache } from '@/components/workspace/modules/receipts/receipt-no-suggestion-cache';
 import {
   LogOut, Users, FileText, Receipt, FileSpreadsheet,
   Building2, Trash2, LayoutDashboard, Settings, PanelLeftClose, PanelLeftOpen, Loader2, ClipboardList, Mail
@@ -60,6 +61,7 @@ export function Sidebar() {
     clearClientUserPreferences();
     clearDashboardSummaryCache();
     clearCustomerHistoryCache();
+    clearReceiptNoSuggestionCache();
     setUser(null);
     router.push('/');
   };

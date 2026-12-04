@@ -964,12 +964,14 @@ describe('useReceiptActions', () => {
   });
 
   it.each([true, false])('confirms OCR receipt with the user-selected deposit flag %s and reloads receipts', async (isDeposit) => {
+    const onReceiptCreated = jest.fn();
     const file = new File(['receipt'], 'receipt.png', { type: 'image/png' });
     mockFetch.mockResolvedValue({
       json: async () => ({ success: true }),
     });
     const { result } = renderHook(() => useReceiptActions(createDeps({
       selectedFile: file,
+      onReceiptCreated,
       ocrResult: { amount: 120, isDeposit },
       ocrCustomerMark: ' MAB-1 ',
       ocrCustomerName: 'MAB',
@@ -988,6 +990,7 @@ describe('useReceiptActions', () => {
     expect(handleShowUploadChange).toHaveBeenCalledWith(false);
     expect(setSelectedFile).toHaveBeenCalledWith(null);
     expect(loadReceipts).toHaveBeenCalled();
+    expect(onReceiptCreated).toHaveBeenCalledTimes(1);
   });
 
   it('blocks OCR confirmation when customer mark is empty', async () => {
@@ -1044,7 +1047,8 @@ describe('useReceiptActions', () => {
 
   it('creates receipt directly and refreshes list on success', async () => {
     mockApiCall.mockResolvedValue({ success: true });
-    const { result } = renderHook(() => useReceiptActions(createDeps()));
+    const onReceiptCreated = jest.fn();
+    const { result } = renderHook(() => useReceiptActions(createDeps({ onReceiptCreated })));
 
     await act(async () => {
       await result.current.handleDirectCreate();
@@ -1072,6 +1076,7 @@ describe('useReceiptActions', () => {
     expect(handleShowDirectCreateChange).toHaveBeenCalledWith(false);
     expect(resetDirectForm).toHaveBeenCalled();
     expect(loadReceipts).toHaveBeenCalled();
+    expect(onReceiptCreated).toHaveBeenCalledTimes(1);
   });
 
   it('prepares direct-create receipt image for local confirmation before uploading', async () => {

@@ -55,6 +55,7 @@ export type ReceiptActionText = (zh: string, en: string) => string;
 export type ReceiptActionDeps = {
   tx: ReceiptActionText;
   loadReceipts: () => Promise<void>;
+  onReceiptCreated?: () => void;
   loadReceiptEditRequests?: () => Promise<void>;
   selectedFile: File | null;
   ocrResult: Record<string, unknown> | null;
@@ -91,6 +92,7 @@ export type ReceiptActionDeps = {
 export function useReceiptActions({
   tx,
   loadReceipts,
+  onReceiptCreated,
   loadReceiptEditRequests,
   selectedFile,
   ocrResult,
@@ -380,6 +382,7 @@ export function useReceiptActions({
       }).then((response) => response.json());
 
       if (result.success) {
+        onReceiptCreated?.();
         handleShowUploadChange(false);
         setSelectedFile(null);
         await loadReceipts();
@@ -551,6 +554,7 @@ export function useReceiptActions({
         }),
       });
       if (result.success) {
+        onReceiptCreated?.();
         handleShowDirectCreateChange(false);
         resetDirectForm();
         await loadReceipts();

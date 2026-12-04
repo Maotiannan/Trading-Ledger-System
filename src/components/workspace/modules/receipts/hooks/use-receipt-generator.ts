@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { apiCall, getErrorMessage } from '@/components/workspace/shared';
 import {
   RECEIPT_GENERATOR_FRAIS_STATUSES,
@@ -14,6 +14,13 @@ import {
 } from '@/lib/receipt-generator-layout';
 
 import { openVault } from '../generator/signing-vault';
+import {
+  invalidateReceiptNoSuggestion,
+  loadReceiptNoSuggestion,
+  readReceiptNoSuggestion,
+  setReceiptNoSuggestionAccount,
+  subscribeToReceiptNoSuggestion,
+} from '../receipt-no-suggestion-cache';
 type Opening = { operatorId: string; operationId: string; action: 'create-session'; orderNo: string; usdAmount: number;
   paymentMode: ReceiptGeneratorPaymentMode; fraisStatus: ReceiptGeneratorFraisStatus; paymentType: ReceiptGeneratorPaymentType; receivedBy: ReceiptGeneratorReceivedBy };
 type ReceiptGeneratorContext = {
@@ -61,13 +68,18 @@ export function useReceiptGenerator(params: {
   tx: ReceiptGeneratorText;
   loadReceipts: () => Promise<void>;
   setError: (value: string | null) => void;
+  userId?: string | null;
+  canUseReceiptGenerator?: boolean;
   openSigningTargetImpl?: (path: string) => { mode: 'popup' | 'redirect'; popupOpened: boolean };
 }) {
-  const { tx, loadReceipts, setError, openSigningTargetImpl = openSigningTarget } = params;
+  const { tx, loadReceipts, setError, userId, canUseReceiptGenerator, openSigningTargetImpl = openSigningTarget } = params;
+  const suggestionAccount = canUseReceiptGenerator ? userId ?? null : null;
+  const getSuggestion = useCallback(() => suggestionAccount ? readReceiptNoSuggestion(suggestionAccount) : null, [suggestionAccount]);
+  const receiptNoSuggestion = useSyncExternalStore(subscribeToReceiptNoSuggestion, getSuggestion, () => null);
   const [showGeneratorLaunch, setShowGeneratorLaunch] = useState(false);
   const [generatorOrderNo, setGeneratorOrderNo] = useState('');
   const [generatorUsdAmount, setGeneratorUsdAmount] = useState('');
-  const [generatorReceiptNo, setGeneratorReceiptNo] = useState('');
+  const generatorReceiptNo = showGeneratorLaunch ? receiptNoSuggestion ?? '' : '';
   const [generatorPaymentMode, setGeneratorPaymentMode] = useState<ReceiptGeneratorPaymentMode>(RECEIPT_GENERATOR_PAYMENT_MODES[0]);
   const [generatorFraisStatus, setGeneratorFraisStatus] = useState<ReceiptGeneratorFraisStatus>(RECEIPT_GENERATOR_FRAIS_STATUSES[0]);
   const [generatorPaymentType, setGeneratorPaymentType] = useState<ReceiptGeneratorPaymentType>('Standard');
@@ -125,25 +137,19 @@ export function useReceiptGenerator(params: {
   }, [loadReceipts]);
 
   useEffect(() => {
-    if (!showGeneratorLaunch || generatorReceiptNo.trim()) return;
-    let cancelled = false;
-    apiCall('receipt-generator?action=next-receipt-no')
-      .then((result) => {
-        if (cancelled) return;
-        const receiptNo = typeof result.data?.receiptNo === 'string' ? result.data.receiptNo : '';
-        if (receiptNo) {
-          setGeneratorReceiptNo(receiptNo);
-        }
-      })
-      .catch((error) => {
-        if (!cancelled) {
-          setGeneratorError(getErrorMessage(error, tx('收据号建议加载失败，提交时系统仍会自动分配', 'Failed to load receipt number suggestion. The server will still assign one on submit.')));
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [generatorReceiptNo, showGeneratorLaunch, tx]);
+    setReceiptNoSuggestionAccount(suggestionAccount);
+    if (suggestionAccount) void loadReceiptNoSuggestion(suggestionAccount);
+  }, [suggestionAccount]);
+
+  useEffect(() => {
+    if (showGeneratorLaunch && suggestionAccount) void loadReceiptNoSuggestion(suggestionAccount);
+  }, [showGeneratorLaunch, suggestionAccount]);
+
+  const onReceiptCreated = useCallback((prefetch = true) => {
+    if (!suggestionAccount) return;
+    invalidateReceiptNoSuggestion(suggestionAccount);
+    if (prefetch) void loadReceiptNoSuggestion(suggestionAccount);
+  }, [suggestionAccount]);
 
   useEffect(() => {
     const orderNo = generatorOrderNo.trim();
@@ -194,7 +200,6 @@ export function useReceiptGenerator(params: {
     setShowGeneratorLaunch(false);
     setGeneratorOrderNo('');
     setGeneratorUsdAmount('');
-    setGeneratorReceiptNo('');
     setGeneratorPaymentMode(RECEIPT_GENERATOR_PAYMENT_MODES[0]);
     setGeneratorFraisStatus(RECEIPT_GENERATOR_FRAIS_STATUSES[0]);
     setGeneratorPaymentType('Standard');
@@ -251,6 +256,7 @@ export function useReceiptGenerator(params: {
       vault.assertOwner();
       const result = await apiCall('receipt-generator', { method: 'POST', body: JSON.stringify(opening) });
       vault.assertOwner();
+      onReceiptCreated(false);
       const signingPath = result.data?.signingPath;
       if (!signingPath || typeof signingPath !== 'string') {
         throw new Error(tx('签名页面路径缺失', 'Signing path missing.'));
@@ -259,6 +265,7 @@ export function useReceiptGenerator(params: {
       if (opened.mode === 'redirect') {
         return;
       }
+      if (suggestionAccount) void loadReceiptNoSuggestion(suggestionAccount);
       if (opened.mode === 'popup' && !opened.popupOpened) {
         setGeneratorError(tx('浏览器拦截了签名窗口，请允许弹窗后重试。收据记录已创建，可在列表中继续签名。', 'Popup was blocked. Allow popups and retry. The receipt record has been created and can be resumed from the list.'));
       } else {
@@ -271,7 +278,7 @@ export function useReceiptGenerator(params: {
       openingBusy.current = false;
       setGeneratorCreating(false);
     }
-  }, [previousOpening, generatorContext, generatorFraisStatus, generatorOrderNo, generatorPaymentMode, generatorPaymentType, generatorReceivedBy, generatorUsdAmount, loadReceipts, openSigningTargetImpl, resetGeneratorState, setError, tx]);
+  }, [previousOpening, generatorContext, generatorFraisStatus, generatorOrderNo, generatorPaymentMode, generatorPaymentType, generatorReceivedBy, generatorUsdAmount, loadReceipts, onReceiptCreated, openSigningTargetImpl, resetGeneratorState, setError, suggestionAccount, tx]);
 
   const resumeGeneratorSession = useCallback(async (receiptId: string) => {
     try {
@@ -302,7 +309,7 @@ export function useReceiptGenerator(params: {
     generatorUsdAmount,
     setGeneratorUsdAmount: updateGeneratorUsdAmount,
     generatorReceiptNo,
-    setGeneratorReceiptNo,
+    onReceiptCreated,
     generatorPaymentMode,
     setGeneratorPaymentMode,
     generatorFraisStatus,

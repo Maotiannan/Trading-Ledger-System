@@ -58,7 +58,6 @@ export type ReceiptGeneratorLaunchDialogProps = {
   onOpenChange: (open: boolean) => void;
   onOrderNoChange: (value: string) => void;
   onUsdAmountChange: (value: string) => void;
-  onReceiptNoChange: (value: string) => void;
   onPaymentModeChange: (value: ReceiptGeneratorPaymentMode) => void;
   onFraisStatusChange: (value: ReceiptGeneratorFraisStatus) => void;
   onPaymentTypeChange: (value: ReceiptGeneratorPaymentType) => void;
@@ -87,7 +86,6 @@ export function ReceiptGeneratorLaunchDialog({
   onOpenChange,
   onOrderNoChange,
   onUsdAmountChange,
-  onReceiptNoChange,
   onPaymentModeChange,
   onFraisStatusChange,
   onPaymentTypeChange,
@@ -124,9 +122,8 @@ export function ReceiptGeneratorLaunchDialog({
             <Input
               id="receipt-generator-receipt-no"
               value={receiptNo}
-              onChange={(event) => onReceiptNoChange(event.target.value)}
               inputMode="numeric"
-              placeholder="0010000"
+              placeholder={tx('提交时自动分配', 'Assigned automatically on submit')}
               readOnly
               className="bg-muted"
             />

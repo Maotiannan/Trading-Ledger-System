@@ -247,7 +247,8 @@ describe('DetailManager', () => {
     });
 
     fireEvent.click(screen.getByRole('button', { name: '状态筛选' }));
-    const receivedStatus = screen.getByLabelText('RECEIVED') as HTMLInputElement;
+    expect(screen.getByLabelText('全部状态')).toBePartiallyChecked();
+    const receivedStatus = screen.getByLabelText('已签收') as HTMLInputElement;
     fireEvent.click(receivedStatus);
     await waitFor(() => {
       expect(receivedStatus.checked).toBe(true);
@@ -257,6 +258,19 @@ describe('DetailManager', () => {
     await waitFor(() => {
       expect(mockApiCall).toHaveBeenCalledWith('detail?status=Waiting_SWIFT&status=Bank_Transfer&status=RECEIVED&status=ERROR');
     });
+  });
+
+  it('sends explicit empty status selection only after applying the filters', async () => {
+    await act(async () => { render(<DetailManager />); });
+    expect(mockApiCall).toHaveBeenCalledWith('detail?status=Waiting_SWIFT&status=Bank_Transfer&status=ERROR');
+    mockApiCall.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: '状态筛选' }));
+    fireEvent.click(screen.getByLabelText('全部状态'));
+    fireEvent.click(screen.getByLabelText('全部状态'));
+    expect(screen.getByLabelText('全部状态')).not.toBeChecked();
+    expect(mockApiCall).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '查询' }));
+    await waitFor(() => expect(mockApiCall).toHaveBeenCalledWith('detail?statusSelection=none'));
   });
 
   it('uses and persists the account payment detail page size preference', async () => {

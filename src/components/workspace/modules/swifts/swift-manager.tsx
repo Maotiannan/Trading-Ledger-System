@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import { MoneyInput } from '@/components/workspace/modules/shared/money-input';
 import { ResponsiveFilterCard } from '@/components/workspace/modules/shared/responsive-filter-card';
 import { StatusMultiSelectFilter } from '@/components/workspace/modules/shared/status-multi-select-filter';
+import { ledgerStatusLabel } from '@/lib/ledger-status-label';
 import { useListPageSizePreference } from '@/components/workspace/modules/shared/use-list-page-size-preference';
 import { submitSearchOnEnter } from '@/components/workspace/shared/search-key';
 import {
@@ -107,6 +108,7 @@ export function SwiftManager() {
     const trimmedSearch = appliedFilters.search.trim();
     if (trimmedSearch) params.set('search', trimmedSearch);
     for (const status of appliedFilters.statuses) params.append('status', status);
+    if (!appliedFilters.statuses.length) params.set('statusSelection', 'none');
     if (appliedFilters.dateFrom) params.set('dateFrom', appliedFilters.dateFrom);
     if (appliedFilters.dateTo) params.set('dateTo', appliedFilters.dateTo);
     if (appliedFilters.amount) params.set('amount', appliedFilters.amount);
@@ -332,7 +334,7 @@ export function SwiftManager() {
               label={tx('状态筛选', 'Status Filter')}
               summary={statusSummary}
               allLabel={tx('全部状态', 'All statuses')}
-              options={swiftStatusOptions.map((status) => ({ value: status }))}
+              options={swiftStatusOptions.map((status) => ({ value: status, label: ledgerStatusLabel(status, tx) }))}
               selected={statusFilter}
               onToggleStatus={toggleStatusFilter}
               onToggleAll={toggleAllStatuses}

@@ -221,14 +221,14 @@ describe('ReceiptManager', () => {
     mockApiCall.mockClear();
     fireEvent.click(screen.getByRole('button', { name: /状态筛选/ }));
 
-    expect(screen.getByLabelText('SIGNING_PENDING')).toBeChecked();
-    expect(screen.getByLabelText('SR_Received')).toBeChecked();
-    expect(screen.getByLabelText('Waiting_SWIFT')).toBeChecked();
-    expect(screen.getByLabelText('Bank_Transfer')).toBeChecked();
-    expect(screen.getByLabelText('RECEIVED')).not.toBeChecked();
+    expect(screen.getByLabelText('待签名')).toBeChecked();
+    expect(screen.getByLabelText('已登记收款')).toBeChecked();
+    expect(screen.getByLabelText('待水单')).toBeChecked();
+    expect(screen.getByLabelText('银行转账中')).toBeChecked();
+    expect(screen.getByLabelText('已签收')).not.toBeChecked();
     expect(screen.getByLabelText('已作废')).not.toBeChecked();
 
-    fireEvent.click(screen.getByLabelText('RECEIVED'));
+    fireEvent.click(screen.getByLabelText('已签收'));
     fireEvent.click(screen.getByLabelText('已作废'));
     expect(mockApiCall).not.toHaveBeenCalled();
 

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { fetchServerDate, lookupOrderContextByOrderNo, type CustomerCandidate } from '@/components/workspace/shared';
+import type { ReceiptEntryDestination } from '@/lib/payment-type-classifier';
 import {
   EMPTY_RECEIPT_DIRECT_FORM,
   type DirectImageUploadStatus,
@@ -9,6 +10,35 @@ import {
   type ReceiptDirectForm,
   type ReceiptOcrUploadStatus,
 } from '../types';
+
+type OrderContext = Awaited<ReturnType<typeof lookupOrderContextByOrderNo>>;
+type DestinationResult = { orderNo: string; state: ReceiptEntryDestination | 'unavailable' };
+export type ReceiptDestinationStatus = DestinationResult['state'] | 'checking' | null;
+
+function lookupReceiptEntry(orderNo: string, onResult: (context: OrderContext | null) => void) {
+  const controller = new AbortController();
+  let active = true;
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const timer = setTimeout(() => {
+    timeout = setTimeout(() => controller.abort(), 5000);
+    void lookupOrderContextByOrderNo(orderNo, { receiptEntry: true, signal: controller.signal }).then(
+      (context) => { if (active) onResult(context); },
+      () => { if (active) onResult(null); },
+    ).finally(() => clearTimeout(timeout));
+  }, 260);
+  return () => {
+    active = false;
+    clearTimeout(timer);
+    clearTimeout(timeout);
+    controller.abort();
+  };
+}
+
+function destinationStatus(orderNo: string, isDeposit: boolean, result: DestinationResult | null): ReceiptDestinationStatus {
+  const normalized = orderNo.trim();
+  if (!normalized || isDeposit) return null;
+  return result?.orderNo === normalized ? result.state : 'checking';
+}
 
 export type LoadReceiptCustomerCandidates = (
   mark: string,
@@ -44,6 +74,9 @@ export function useReceiptForms(loadCustomerCandidates: LoadReceiptCustomerCandi
   const [directInvConflictCount, setDirectInvConflictCount] = useState(0);
   const [ocrInvConflict, setOcrInvConflict] = useState(false);
   const [ocrInvConflictCount, setOcrInvConflictCount] = useState(0);
+  const [directDestination, setDirectDestination] = useState<DestinationResult | null>(null);
+  const [ocrDestination, setOcrDestination] = useState<DestinationResult | null>(null);
+  const ocrOrderNo = typeof ocrResult?.orderNo === 'string' ? ocrResult.orderNo : '';
   const [viewingImage, setViewingImage] = useState<{
     url: string;
     alt: string;
@@ -69,9 +102,13 @@ export function useReceiptForms(loadCustomerCandidates: LoadReceiptCustomerCandi
       });
       return;
     }
-    const timer = setTimeout(() => {
-      void lookupOrderContextByOrderNo(currentOrderNo).then((context) => {
+    return lookupReceiptEntry(currentOrderNo, (context) => {
+        if (!context) {
+          setDirectDestination({ orderNo: currentOrderNo.trim(), state: 'unavailable' });
+          return;
+        }
         const suggestedOrderNo = context.orderSuggestion?.orderNo?.trim();
+        setDirectDestination({ orderNo: currentOrderNo.trim(), state: context.receiptDestination ?? 'unavailable' });
         if (suggestedOrderNo && suggestedOrderNo !== currentOrderNo.trim()) {
           setDirectForm((prev) => (
             prev.orderNo.trim() === currentOrderNo.trim()
@@ -109,14 +146,12 @@ export function useReceiptForms(loadCustomerCandidates: LoadReceiptCustomerCandi
           (resolvedName) => setDirectForm((prev) => ({ ...prev, customerName: resolvedName })),
           (resolvedId) => setDirectForm((prev) => ({ ...prev, customerId: resolvedId })),
         );
-      });
-    }, 260);
-    return () => clearTimeout(timer);
+    });
   }, [directForm.orderNo, showDirectCreate, loadCustomerCandidates]);
 
   useEffect(() => {
-    if (!showUpload || !ocrResult) return;
-    const currentOrderNo = typeof ocrResult.orderNo === 'string' ? ocrResult.orderNo : '';
+    if (!showUpload) return;
+    const currentOrderNo = ocrOrderNo;
     if (!currentOrderNo.trim()) {
       queueMicrotask(() => {
         setOcrInvConflict(false);
@@ -124,9 +159,13 @@ export function useReceiptForms(loadCustomerCandidates: LoadReceiptCustomerCandi
       });
       return;
     }
-    const timer = setTimeout(() => {
-      void lookupOrderContextByOrderNo(currentOrderNo).then((context) => {
+    return lookupReceiptEntry(currentOrderNo, (context) => {
+        if (!context) {
+          setOcrDestination({ orderNo: currentOrderNo.trim(), state: 'unavailable' });
+          return;
+        }
         const suggestedOrderNo = context.orderSuggestion?.orderNo?.trim();
+        setOcrDestination({ orderNo: currentOrderNo.trim(), state: context.receiptDestination ?? 'unavailable' });
         if (suggestedOrderNo && suggestedOrderNo !== currentOrderNo.trim()) {
           setOcrResult((prev) => (
             prev && typeof prev.orderNo === 'string' && prev.orderNo.trim() === currentOrderNo.trim()
@@ -155,10 +194,8 @@ export function useReceiptForms(loadCustomerCandidates: LoadReceiptCustomerCandi
         setOcrCustomerName(matched.name);
         setOcrCustomerId(matched.customerId);
         loadCustomerCandidates(matched.mark, setOcrCustomerCandidates, setOcrCustomerName, setOcrCustomerId);
-      });
-    }, 260);
-    return () => clearTimeout(timer);
-  }, [ocrResult, showUpload, loadCustomerCandidates]);
+    });
+  }, [ocrOrderNo, showUpload, loadCustomerCandidates]);
 
   const resetOcrUploadState = () => {
     setOcrUploadStatus('idle');
@@ -185,6 +222,7 @@ export function useReceiptForms(loadCustomerCandidates: LoadReceiptCustomerCandi
       setOcrCustomerCandidates([]);
       setOcrInvConflict(false);
       setOcrInvConflictCount(0);
+      setOcrDestination(null);
       resetOcrUploadState();
     }
   };
@@ -200,6 +238,7 @@ export function useReceiptForms(loadCustomerCandidates: LoadReceiptCustomerCandi
       resetDirectUploadState();
       setDirectInvConflict(false);
       setDirectInvConflictCount(0);
+      setDirectDestination(null);
     }
   };
 
@@ -240,9 +279,12 @@ export function useReceiptForms(loadCustomerCandidates: LoadReceiptCustomerCandi
     resetDirectUploadState();
     setDirectInvConflict(false);
     setDirectInvConflictCount(0);
+    setDirectDestination(null);
   };
 
   return {
+    directDestinationStatus: destinationStatus(directForm.orderNo, directForm.isDeposit, directDestination),
+    ocrDestinationStatus: destinationStatus(ocrOrderNo, Boolean(ocrResult?.isDeposit), ocrDestination),
     showUpload,
     showDirectCreate,
     ocrResult,

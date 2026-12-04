@@ -1,22 +1,6 @@
 export type ReceiptHistorySource = 'DIRECT' | 'BALANCE_TRANSFER' | 'PREPAYMENT_FUNDING' | 'ALLOCATION';
 type Translate = (zh: string, en: string) => string;
-
-const statusLabels: Record<string, [string, string]> = {
-  SIGNING_PENDING: ['待签名', 'Pending signature'],
-  VOIDED: ['已作废', 'Voided'],
-  PARTIALLY_TRANSFERRED: ['部分已转移', 'Partially transferred'],
-  TRANSFERRED: ['已全额转移', 'Fully transferred'],
-  SR_Received: ['已登记收款', 'Receipt recorded'],
-  Waiting_SWIFT: ['待水单', 'Waiting for SWIFT'],
-  Bank_Transfer: ['银行转账中', 'Bank transfer'],
-  RECEIVED: ['已签收', 'Received'],
-  APPLIED: ['已抵扣', 'Applied'],
-};
-
-export function receiptHistoryStatusLabel(status: string, tx: Translate) {
-  const label = statusLabels[status];
-  return label ? tx(...label) : status || '-';
-}
+export { ledgerStatusLabel as receiptHistoryStatusLabel } from '@/lib/ledger-status-label';
 
 export function receiptHistorySourceLabel(source: ReceiptHistorySource, tx: Translate) {
   switch (source) {

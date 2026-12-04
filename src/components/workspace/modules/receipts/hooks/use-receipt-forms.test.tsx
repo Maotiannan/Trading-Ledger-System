@@ -332,3 +332,32 @@ describe('useReceiptForms', () => {
     expect(result.current.ocrUploadProgress).toBeNull();
   });
 });
+
+it('shows the current non-deposit destination and ignores stale order lookups', async () => {
+  jest.useFakeTimers();
+  try {
+    const empty = { invoiceSuggestion: null, orderSuggestion: null, matchedCustomer: null };
+    let resolveOld!: (value: Record<string, unknown>) => void;
+    mockLookupOrderContextByOrderNo.mockImplementation((orderNo: string) =>
+      orderNo === 'OLD-01' ? new Promise(resolve => { resolveOld = resolve; })
+        : Promise.resolve({ ...empty, receiptDestination: 'unassociated' }));
+    const loadCustomers = jest.fn();
+    const { result } = renderHook(() => useReceiptForms(loadCustomers));
+    await act(async () => {
+      result.current.handleShowUploadChange(true);
+      result.current.setOcrResult({ orderNo: 'OLD-01' });
+    });
+    await act(async () => { jest.advanceTimersByTime(300); });
+    await act(async () => result.current.setOcrResult({ orderNo: 'NEW-02' }));
+    expect(result.current.ocrDestinationStatus).toBe('checking');
+    await act(async () => { jest.advanceTimersByTime(300); });
+    expect(result.current.ocrDestinationStatus).toBe('unassociated');
+    await act(async () => resolveOld({ ...empty, receiptDestination: 'formal', invoiceSuggestion: { invNo: 'OLD-INVOICE' } }));
+    expect(result.current.ocrDestinationStatus).toBe('unassociated');
+    expect(result.current.ocrResult?.invNo).toBeUndefined();
+    await act(async () => result.current.setOcrResult({ orderNo: 'NEW-02', isDeposit: true }));
+    expect(result.current.ocrDestinationStatus).toBeNull();
+  } finally {
+    jest.useRealTimers();
+  }
+});

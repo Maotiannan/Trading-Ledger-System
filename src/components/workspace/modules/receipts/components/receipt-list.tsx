@@ -4,6 +4,7 @@ import { canEditReceiptStatus } from '@/lib/ledger-action-policy';
 import type { Receipt } from '@/lib/store';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { ledgerStatusLabel } from '@/lib/ledger-status-label';
 import { Card, CardContent } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ListPagination } from '@/components/workspace/modules/shared/list-pagination';
@@ -105,8 +106,8 @@ export function ReceiptList({
                 </TableCell>
                 <TableCell>{receipt.transferReference ? `Transferred from ${receipt.transferReference}` : receipt.payer || '-'}</TableCell>
                 <TableCell>
-                  {receipt.signedTransferState === 'VOIDED' ? <Badge variant="outline">{tx('已作废', 'Voided')}</Badge>
-                    : receipt.status === 'TRANSFERRED' ? <Badge variant="outline">{tx('已转移', 'Transferred')}</Badge>
+                  {receipt.signedTransferState === 'VOIDED' ? <Badge variant="outline">{ledgerStatusLabel('VOIDED', tx)}</Badge>
+                    : receipt.status === 'TRANSFERRED' ? <Badge variant="outline">{ledgerStatusLabel('TRANSFERRED', tx)}</Badge>
                       : getStatusBadge(receipt.status)}
                   {receipt.transferSummary && (
                     <details className="mt-1 min-w-32 text-xs">

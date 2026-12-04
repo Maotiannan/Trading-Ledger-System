@@ -4,6 +4,14 @@ export const DEPOSIT_POOL_INVOICE_NO = 'DEPOSIT_POOL';
 export const UN_ASSOCIATED_POOL_INVOICE_NO = 'Un_Associated';
 export const SYSTEM_POOL_INVOICE_NOS = new Set([DEPOSIT_POOL_INVOICE_NO, UN_ASSOCIATED_POOL_INVOICE_NO]);
 
+export type ReceiptEntryDestination = 'formal' | 'deposit-pool' | 'unassociated';
+
+export function receiptEntryDestination(invoiceNo?: string): ReceiptEntryDestination {
+  if (invoiceNo === DEPOSIT_POOL_INVOICE_NO) return 'deposit-pool';
+  if (!invoiceNo || invoiceNo === UN_ASSOCIATED_POOL_INVOICE_NO) return 'unassociated';
+  return 'formal';
+}
+
 export type PaymentTypeClassification = 'Initial' | 'Final' | 'Full payment' | 'Std' | 'Deposit';
 
 export type PaymentTypeClassificationInput = {

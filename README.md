@@ -10,6 +10,7 @@
 | --- | --- |
 | 开票、核对来源金额、查定金抵扣和多付余额 | [账单、预付款与刷新操作](docs/page-action-contract.md#开票与同步) |
 | 开签名收据、断网后找回原票、确认是否已入账 | [签名收据](docs/page-action-contract.md#签名收据) |
+| 核对普通收据去向、状态筛选或重置下级密码 | [日常录入与筛选](docs/page-action-contract.md#日常录入与筛选) |
 | 处理修改冲突，或了解付款明细、水单及客户资料能否修改 | [审批与其他页面](docs/page-action-contract.md#审批冲突) |
 | 对照原票、订单有效抵扣、内部转移与导出 | [付款历史与报表](docs/page-action-contract.md#付款历史与报表) |
 | 查客户欠款、在途日期、下载最新提单 | [日期与提单](docs/page-action-contract.md#日期与提单) |

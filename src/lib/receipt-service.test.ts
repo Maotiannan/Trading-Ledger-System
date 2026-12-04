@@ -152,6 +152,8 @@ const mockProjectPaymentReceipt = projectPaymentReceiptInTransaction as jest.Moc
 describe('receipt-service', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockDb.receipt.findFirst.mockReset().mockResolvedValue(null);
+    mockDb.receipt.findUnique.mockReset().mockResolvedValue(null);
     mockDb.receipt.update.mockReset();
     mockSyncPendingReceiptGeneratorDraft.mockReset();
     mockSyncPendingReceiptGeneratorDraft.mockResolvedValue(undefined);
@@ -210,13 +212,13 @@ describe('receipt-service', () => {
     });
   });
 
-  it('rejects duplicate receipt number within the same account', async () => {
-    mockDb.receipt.findFirst.mockResolvedValueOnce({ id: 'receipt-existing' });
+  it('returns the same private conflict whether the receipt number is found before or during the insert', async () => {
+    mockDb.receipt.findUnique.mockResolvedValueOnce({ id: 'receipt-existing' });
 
-    await expect(createReceiptRecord({
+    const request = () => createReceiptRecord({
       currentUser: makeUser(),
       payload: {
-        receiptNo: 'R-1',
+        receiptNo: ' R-1 ',
         date: null,
         tel: null,
         usd: 100,
@@ -231,9 +233,13 @@ describe('receipt-service', () => {
         isDeposit: false,
       },
       mode: 'confirm',
-    })).rejects.toMatchObject({
-      code: 'CONFLICT',
     });
+    const expected = { code: 'CONFLICT', status: 409, message: '收据号已存在，请换一个编号', detail: { receiptNo: 'R-1' } };
+    await expect(request()).rejects.toMatchObject(expected);
+    expect(mockDb.receipt.findUnique).toHaveBeenCalledWith({ where: { receiptNo: 'R-1' }, select: { id: true } });
+    mockDb.receipt.findUnique.mockResolvedValueOnce(null);
+    mockDb.receipt.create.mockRejectedValueOnce({ code: 'P2002', meta: { target: 'Receipt_receiptNo_key' } });
+    await expect(request()).rejects.toMatchObject(expected);
   });
 
   it('attaches uploaded asset inside the receipt create transaction', async () => {
@@ -633,7 +639,7 @@ describe('receipt-service', () => {
     })).rejects.toMatchObject({
       code: 'CONFLICT',
       status: 409,
-      message: '收据号 R-EXISTING 已存在，请换一个编号',
+      message: '收据号已存在，请换一个编号',
     });
   });
 

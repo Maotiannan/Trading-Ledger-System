@@ -46,9 +46,7 @@ function receiptNoConflict(receiptNo: string | null | undefined) {
   return createApiError({
     code: 'CONFLICT',
     status: 409,
-    message: normalizedReceiptNo
-      ? `收据号 ${normalizedReceiptNo} 已存在，请换一个编号`
-      : '收据号已存在，请换一个编号',
+    message: '收据号已存在，请换一个编号',
     detail: { receiptNo: normalizedReceiptNo },
   });
 }
@@ -128,22 +126,13 @@ export async function createReceiptRecord(params: {
     throw badRequest('客户MARK不能为空');
   }
 
-  if (receiptNo) {
-    const existingReceipt = await db.receipt.findFirst({
-      where: {
-        receiptNo,
-        createdBy: currentUser.id,
-      },
+  const normalizedReceiptNo = receiptNo?.trim() || null;
+  if (normalizedReceiptNo) {
+    const existingReceipt = await db.receipt.findUnique({
+      where: { receiptNo: normalizedReceiptNo },
       select: { id: true },
     });
-    if (existingReceipt) {
-      throw createApiError({
-        code: 'CONFLICT',
-        status: 400,
-        message: '该收据号已存在于你的账户，请勿重复创建',
-        detail: { receiptNo, existingReceiptId: existingReceipt.id },
-      });
-    }
+    if (existingReceipt) throw receiptNoConflict(normalizedReceiptNo);
   }
 
   const normalizedOrderNo = typeof orderNo === 'string' ? orderNo : null;
@@ -205,7 +194,7 @@ export async function createReceiptRecord(params: {
 
       const created = await tx.receipt.create({
         data: {
-          receiptNo: receiptNo?.trim() || null,
+          receiptNo: normalizedReceiptNo,
           date: effectiveDate,
           tel: payload.tel || null,
           usd,
@@ -262,7 +251,7 @@ export async function createReceiptRecord(params: {
     });
   } catch (error) {
     if (isReceiptNoUniqueError(error)) {
-      throw receiptNoConflict(receiptNo);
+      throw receiptNoConflict(normalizedReceiptNo);
     }
     throw error;
   }

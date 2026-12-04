@@ -535,6 +535,7 @@ export async function fetchServerDate(): Promise<string> {
 }
 
 export type OrderContextLookupResult = {
+  receiptDestination?: import('@/lib/payment-type-classifier').ReceiptEntryDestination;
   matchedCustomer: { mark: string; name: string; customerId: string } | null;
   orderSuggestion: { orderNo: string } | null;
   invoiceSuggestion: { invNo: string; conflict: boolean; count: number } | null;
@@ -542,7 +543,10 @@ export type OrderContextLookupResult = {
   payerSuggestion: string | null;
 };
 
-export async function lookupOrderContextByOrderNo(orderNoInput: string): Promise<OrderContextLookupResult> {
+export async function lookupOrderContextByOrderNo(
+  orderNoInput: string,
+  options?: { receiptEntry: true; signal: AbortSignal },
+): Promise<OrderContextLookupResult> {
   const normalized = orderNoInput.trim();
   if (!normalized) {
     return {
@@ -554,7 +558,10 @@ export async function lookupOrderContextByOrderNo(orderNoInput: string): Promise
     };
   }
 
-  const result = await apiCall(`invoice?action=order-context&orderNo=${encodeURIComponent(normalized)}`);
+  const query = `invoice?action=order-context&orderNo=${encodeURIComponent(normalized)}`;
+  const result = options
+    ? await apiCall(`${query}&receiptEntry=1`, { signal: options.signal })
+    : await apiCall(query);
   if (!result.success || !result.data || typeof result.data !== 'object') {
     return {
       matchedCustomer: null,
@@ -566,6 +573,7 @@ export async function lookupOrderContextByOrderNo(orderNoInput: string): Promise
   }
 
   const payload = result.data as Record<string, unknown>;
+  const destination = payload.receiptDestination;
   const exactMatches = Array.isArray(payload.exactMatches) ? payload.exactMatches as Array<Record<string, unknown>> : [];
   const inferredCustomer = payload.inferredCustomer && typeof payload.inferredCustomer === 'object'
     ? payload.inferredCustomer as Record<string, unknown>
@@ -623,10 +631,12 @@ export async function lookupOrderContextByOrderNo(orderNoInput: string): Promise
   }
 
   return {
+    ...(destination === 'formal' || destination === 'unassociated' || destination === 'deposit-pool'
+      ? { receiptDestination: destination } : {}),
     matchedCustomer,
     phoneSuggestion,
     payerSuggestion,
-    orderSuggestion: latestInvoice?.orderNo
+    orderSuggestion: latestInvoice?.orderNo && (!options || destination === 'formal')
       ? { orderNo: latestInvoice.orderNo }
       : null,
     invoiceSuggestion: latestInvoice

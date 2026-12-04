@@ -89,18 +89,13 @@ export function useUserActions({
     }
   }, [creatableRoles, loadUsers, newUser, setNewUser, setParentOptions, setShowCreate, user?.role]);
 
-  const handleResetPassword = useCallback(async (userId: string) => {
-    const password = window.prompt(tx('请输入新密码（至少8位）', 'Please enter a new password (at least 8 characters).'));
-    if (!password) return;
+  const handleResetPassword = useCallback(async (userId: string, password: string) => {
     const result = await apiCall('auth', {
       method: 'POST',
       body: JSON.stringify({ action: 'reset-password', userId, password }),
     });
-    if (!result.success) {
-      alert(getErrorMessage(result, tx('重置失败', 'Reset failed')));
-    } else {
-      alert(result.message || tx('密码已重置', 'Password has been reset.'));
-    }
+    if (!result.success) throw result;
+    alert(result.message || tx('密码已重置', 'Password has been reset.'));
   }, [tx]);
 
   const handleDelete = useCallback(async (userId: string) => {

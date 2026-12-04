@@ -13,10 +13,10 @@ export const GET = withAuth(async (request: NextRequest, user) => {
     const response = createApiSuccessResponse({ data }, request);
     response.headers.set('Cache-Control', 'no-store');
     return response;
-  } catch (error) { return prepaymentUiErrorResponse(error); }
+  } catch (error) { return prepaymentUiErrorResponse(error, request); }
 });
 
 export const POST = withRole('ADMIN', async (request: NextRequest, user) => {
   try { return createApiSuccessResponse({ data: await transferPrepayment(user, await parseJsonRequest(request)) }, request); }
-  catch (error) { return prepaymentUiErrorResponse(error); }
+  catch (error) { return prepaymentUiErrorResponse(error, request); }
 });

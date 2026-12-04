@@ -235,6 +235,7 @@ export const GET = withAuth(async (request: NextRequest, currentUser) => {
       });
     }
 
+    if (searchParams.get('statusSelection') === 'none') return NextResponse.json({ success: true, data: [] });
     const scope = await getHierarchyScope(currentUser);
     const ownerIds = Array.from(scope.ownerVisibleIds);
     const filters: Record<string, unknown>[] = [

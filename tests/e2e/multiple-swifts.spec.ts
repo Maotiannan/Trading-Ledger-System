@@ -22,7 +22,7 @@ test('partial SWIFT totals and upload selection fit desktop and mobile', async (
   await search.fill(`${suffix}-01`);
   await search.press('Enter');
   await expect(page.getByText('SWIFT: $50,000', { exact: true })).toBeVisible();
-  await expect(page.getByText('Waiting_SWIFT', { exact: true })).toBeVisible();
+  await expect(page.getByText(/^(待水单|Waiting for SWIFT)$/)).toBeVisible();
   await expect(page.getByText(/(?:余额|Balance): \$25,093/)).toBeVisible();
   const swiftTotal = page.getByText('SWIFT: $50,000', { exact: true });
   await expect(swiftTotal).toHaveClass(/text-green-600/);
@@ -31,7 +31,7 @@ test('partial SWIFT totals and upload selection fit desktop and mobile', async (
     if (new URL(request.url()).pathname === '/api/detail') detailReloads += 1;
   });
   await swiftTotal.hover();
-  await expect(page.getByRole('tooltip')).toContainText('SWIFT 1: RECEIVED');
+  await expect(page.getByRole('tooltip')).toContainText(/SWIFT 1: (已签收|Received)/);
   await page.screenshot({ path: '/tmp/muledger-multiple-swifts-desktop.png' });
 
   await page.setViewportSize({ width: 390, height: 844 });

@@ -4,6 +4,7 @@ import { canEditSwiftStatus } from '@/lib/ledger-action-policy';
 import type { Swift } from '@/lib/store';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
+import { ledgerStatusLabel } from '@/lib/ledger-status-label';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { formatUsdAmount } from '@/lib/display-format';
@@ -63,6 +64,7 @@ export function SwiftList({
     <div className="grid gap-4">
       {swifts.map((swift) => {
         const status = getSwiftStatus(swift);
+        const label = ledgerStatusLabel(status, tx);
         return (
           <Card key={swift.id} className={swift.hasError ? 'border-red-500' : ''}>
             <CardHeader>
@@ -76,8 +78,8 @@ export function SwiftList({
                   </CardDescription>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-                  <Badge title={tx(`状态：${status}`, `Status: ${status}`)} className={status === 'RECEIVED' ? 'bg-green-600 text-white' : undefined} variant={status === 'RECEIVED' ? 'default' : status === 'ERROR' ? 'destructive' : 'outline'}>
-                    {status}
+                  <Badge title={tx(`状态：${label}`, `Status: ${label}`)} className={status === 'RECEIVED' ? 'bg-green-600 text-white' : undefined} variant={status === 'RECEIVED' ? 'default' : status === 'ERROR' ? 'destructive' : 'outline'}>
+                    {label}
                   </Badge>
                   {swift.hasError && <AlertTriangle className="h-5 w-5 text-red-500" />}
                   {swift.imageUrl && (

@@ -35,6 +35,7 @@ import type { ReceiptEditSuggestion } from './components/receipt-edit-dialog';
 import { useReceiptCustomerLookup, useReceiptForms, useReceiptActions, useReceiptGenerator } from './hooks';
 import type { ReceiptEditablePatch } from '@/lib/receipt-edit-types';
 import { Plus, Upload, PenSquare } from 'lucide-react';
+import { ledgerStatusLabel } from '@/lib/ledger-status-label';
 
 const receiptStatusOptions = ['SIGNING_PENDING', 'SR_Received', 'Waiting_SWIFT', 'Bank_Transfer', 'RECEIVED', 'TRANSFERRED', 'VOIDED'] as const;
 const defaultReceiptStatuses = receiptStatusOptions.filter((status) => status !== 'RECEIVED' && status !== 'TRANSFERRED' && status !== 'VOIDED');
@@ -132,8 +133,10 @@ export function ReceiptManager() {
     setDirectUploadProgress,
     directInvConflict,
     directInvConflictCount,
+    directDestinationStatus,
     ocrInvConflict,
     ocrInvConflictCount,
+    ocrDestinationStatus,
     viewingImage,
     setViewingImage,
     handleShowUploadChange,
@@ -314,7 +317,7 @@ export function ReceiptManager() {
       'Bank_Transfer': 'default',
       'RECEIVED': 'default'
     };
-    return <Badge variant={colors[status] || 'default'}>{status}</Badge>;
+    return <Badge variant={colors[status] || 'default'}>{ledgerStatusLabel(status, tx)}</Badge>;
   };
 
   const isAdmin = user?.role === 'ADMIN';
@@ -449,7 +452,7 @@ export function ReceiptManager() {
         </div>
       </div>
 
-      {error && (
+      {error && !showDirectCreate && !showUpload && (
         <Alert variant="destructive">
           <AlertDescription>{error}</AlertDescription>
         </Alert>
@@ -497,11 +500,11 @@ export function ReceiptManager() {
                     <Label key={status} className="flex items-center gap-2 text-sm font-normal">
                       <input
                         type="checkbox"
-                        aria-label={status === 'VOIDED' ? tx('已作废', 'Voided') : status}
+                        data-status={status}
                         checked={statusFilter.includes(status)}
                         onChange={() => toggleStatusFilter(status)}
                       />
-                      <span>{status === 'VOIDED' ? tx('已作废', 'Voided') : status}</span>
+                      <span>{ledgerStatusLabel(status, tx)}</span>
                     </Label>
                   ))}
                 </div>
@@ -599,6 +602,7 @@ export function ReceiptManager() {
         ocrCustomerCandidates={ocrCustomerCandidates}
         ocrInvConflict={ocrInvConflict}
         ocrInvConflictCount={ocrInvConflictCount}
+        destinationStatus={ocrDestinationStatus}
         ocrUploadStatus={ocrUploadStatus}
         ocrUploadMessage={ocrUploadMessage}
         ocrUploadProgress={ocrUploadProgress}
@@ -624,6 +628,8 @@ export function ReceiptManager() {
         directUploadProgress={directUploadProgress}
         invConflict={directInvConflict}
         invConflictCount={directInvConflictCount}
+        destinationStatus={directDestinationStatus}
+        error={error}
         onOpenChange={handleShowDirectCreateChange}
         onFormChange={setDirectForm}
         onCustomerMarkChange={handleDirectCustomerMarkChange}

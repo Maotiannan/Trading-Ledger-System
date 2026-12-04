@@ -28,7 +28,8 @@ export function StatusMultiSelectFilter({
   onToggleStatus,
   onToggleAll,
 }: StatusMultiSelectFilterProps) {
-  const allSelected = options.every((option) => selected.includes(option.value));
+  const selectedCount = options.filter((option) => selected.includes(option.value)).length;
+  const allSelected = options.length > 0 && selectedCount === options.length;
 
   return (
     <Popover>
@@ -46,6 +47,7 @@ export function StatusMultiSelectFilter({
               type="checkbox"
               aria-label={allLabel}
               checked={allSelected}
+              ref={(element) => { if (element) element.indeterminate = selectedCount > 0 && !allSelected; }}
               onChange={onToggleAll}
             />
             <span>{allLabel}</span>
@@ -54,7 +56,7 @@ export function StatusMultiSelectFilter({
             <Label key={option.value} className="flex items-center gap-2 text-sm font-normal">
               <input
                 type="checkbox"
-                aria-label={option.value}
+                data-status={option.value}
                 checked={selected.includes(option.value)}
                 onChange={() => onToggleStatus(option.value)}
               />

@@ -226,12 +226,26 @@ describe('SwiftManager', () => {
     });
 
     fireEvent.click(screen.getByRole('button', { name: '状态筛选' }));
-    fireEvent.click(screen.getByLabelText('RECEIVED'));
+    expect(screen.getByLabelText('全部状态')).toBePartiallyChecked();
+    fireEvent.click(screen.getByLabelText('已签收'));
     fireEvent.click(screen.getByRole('button', { name: '查询' }));
 
     await waitFor(() => {
       expect(mockApiCall).toHaveBeenCalledWith('swift?status=Bank_Transfer&status=ERROR&status=RECEIVED');
     });
+  });
+
+  it('sends explicit empty status selection only after applying the filters', async () => {
+    await act(async () => { render(<SwiftManager />); });
+    expect(mockApiCall).toHaveBeenCalledWith('swift?status=Bank_Transfer&status=ERROR');
+    mockApiCall.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: '状态筛选' }));
+    fireEvent.click(screen.getByLabelText('全部状态'));
+    fireEvent.click(screen.getByLabelText('全部状态'));
+    expect(screen.getByLabelText('全部状态')).not.toBeChecked();
+    expect(mockApiCall).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '查询' }));
+    await waitFor(() => expect(mockApiCall).toHaveBeenCalledWith('swift?statusSelection=none'));
   });
 
   it('uses and persists the account swift page size preference', async () => {

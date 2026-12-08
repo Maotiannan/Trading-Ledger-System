@@ -5,7 +5,7 @@ test('receipt entry warns before unmatched posting and translates list options',
   await ensureAdminInitialized(request);
   await loginAsAdmin(page);
   await page.goto('/receipts');
-  await page.getByRole('button', { name: 'English', exact: true }).click();
+  await page.getByRole('button', { name: /^(English|切换到英文|Switch to English)$/ }).click();
   await page.getByRole('button', { name: 'Status Filter' }).click();
   await expect(page.getByRole('checkbox', { name: 'Pending signature' })).toBeChecked();
   await expect(page.getByRole('checkbox', { name: 'Fully transferred' })).not.toBeChecked();

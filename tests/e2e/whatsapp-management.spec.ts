@@ -23,7 +23,7 @@ for (const width of [1280, 390]) {
     await expect(page.getByLabel(/客户已明确同意|Customer explicitly agreed/)).not.toBeChecked();
     await expect(page.getByText('muledger_payment_v1 · en')).toBeVisible();
     await expect(page).toHaveURL(/notifications\?channel=whatsapp/);
-    if (width < 640) await page.getByTitle(/收起侧边栏|Collapse Sidebar/).click();
+    if (width < 640) await expect(page.getByRole('button', { name: /打开导航|Open navigation/ })).toBeVisible();
     await expect(page.getByRole('columnheader', { name: /预计发送|Scheduled/ })).toBeVisible();
     page.once('dialog', dialog => dialog.accept());
     await page.getByRole('button', { name: /^(取消|Cancel)$/ }).click();

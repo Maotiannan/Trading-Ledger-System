@@ -551,14 +551,14 @@ function DashboardContent() {
     const stat = statCards[cardId];
     if (stat) {
       return (
-        <Card>
-          <CardHeader className="pb-2">
+        <Card className="min-w-0 gap-3 py-4">
+          <CardHeader className="px-4">
             <CardDescription>{stat.label}</CardDescription>
           </CardHeader>
-          <CardContent className={stat.subValue ? 'flex items-end justify-between gap-3' : undefined}>
-            <p className={`text-3xl font-bold ${stat.color}`}>{stat.value}</p>
+          <CardContent className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 tabular-nums">
+            <p className={`text-3xl font-bold whitespace-nowrap ${stat.color}`}>{stat.value}</p>
             {stat.subValue && (
-              <p className="text-right text-lg font-semibold text-gray-900">{stat.subValue}</p>
+              <p className="whitespace-nowrap text-right text-lg font-semibold">{stat.subValue}</p>
             )}
           </CardContent>
         </Card>
@@ -567,8 +567,8 @@ function DashboardContent() {
 
     if (cardId === 'released-unpaid-invoices') {
       return (
-        <Card>
-          <CardHeader className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+        <Card className="@container/receivables min-w-0 gap-4 py-4">
+          <CardHeader className="min-w-0 grid-cols-1 gap-2 px-4 @min-[28rem]/receivables:grid-cols-[minmax(0,1fr)_auto]">
             <div className="space-y-2">
               <CardTitle>{tx('已放单未结清发票', 'Released Unpaid Invoices')}</CardTitle>
               <Button variant="outline" size="sm" aria-pressed={newestReleasedFirst} onClick={() => {
@@ -576,12 +576,12 @@ function DashboardContent() {
                 setReleasedInvoicePage(1);
               }}>{newestReleasedFirst ? tx('最新放单优先', 'Most recently released') : tx('最久优先', 'Oldest first')}</Button>
             </div>
-            <div className="text-sm tabular-nums sm:text-right">
+            <div className="text-sm tabular-nums @min-[28rem]/receivables:text-right">
               <p className="font-semibold">{tx('总计', 'Total')}: {formatUsdCents(outstandingTotals.released)}</p>
               <p className="text-muted-foreground">{releasedInvoices.length} {tx('张账单', 'invoices')}</p>
             </div>
           </CardHeader>
-          <CardContent className="flex min-h-[520px] flex-col space-y-3">
+          <CardContent className="flex min-w-0 flex-1 flex-col gap-3 px-4">
             <div className="overflow-x-auto rounded-md border">
               <Table>
                 <TableHeader>
@@ -634,18 +634,18 @@ function DashboardContent() {
 
     if (cardId === 'customer-outstanding-ranking') {
       return (
-        <Card>
-          <CardHeader className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+        <Card className="@container/receivables min-w-0 gap-4 py-4">
+          <CardHeader className="min-w-0 grid-cols-1 gap-2 px-4 @min-[28rem]/receivables:grid-cols-[minmax(0,1fr)_auto]">
             <div className="space-y-1">
               <CardTitle>{tx('客户欠款排行', 'Customer Outstanding Ranking')}</CardTitle>
               <CardDescription>{tx('按客人 ORDER_NAME 汇总所有未结清余额', 'Outstanding balance grouped by customer ORDER_NAME')}</CardDescription>
             </div>
-            <div className="text-sm font-semibold tabular-nums sm:text-right">
+            <div className="text-sm font-semibold tabular-nums @min-[28rem]/receivables:text-right">
               <p>{tx('已放单总计', 'Released Total')}: {formatUsdCents(outstandingTotals.released)}</p>
               <p>{tx('运输中总计', 'In Transit Total')}: {formatUsdCents(outstandingTotals.inTransit)}</p>
             </div>
           </CardHeader>
-          <CardContent className="flex min-h-[520px] flex-col space-y-3">
+          <CardContent className="flex min-w-0 flex-1 flex-col gap-3 px-4">
             <div className="overflow-x-auto rounded-md border">
               <Table>
                 <TableHeader>
@@ -864,21 +864,21 @@ function DashboardContent() {
   const renderDashboardSection = (section: DashboardLayoutPreference['sections'][number]) => {
     if (section.id === 'summary') {
       return (
-        <div key={section.id} className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+        <div key={section.id} className="grid min-w-0 grid-cols-1 gap-3 @min-[32rem]/workspace:grid-cols-2 @min-[68rem]/workspace:grid-cols-4">
           {section.cards.map((card) => <React.Fragment key={card.id}>{renderDashboardCard(card.id)}</React.Fragment>)}
         </div>
       );
     }
     if (section.id === 'analysis') {
       return (
-        <div key={section.id} className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+        <div key={section.id} className="grid min-w-0 grid-cols-1 gap-4 @min-[76rem]/workspace:grid-cols-2">
           {section.cards.map((card) => <React.Fragment key={card.id}>{renderDashboardCard(card.id)}</React.Fragment>)}
         </div>
       );
     }
     if (section.id === 'recent') {
       return (
-        <div key={section.id} className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div key={section.id} className="grid min-w-0 grid-cols-1 gap-4 @min-[56rem]/workspace:grid-cols-2">
           {section.cards.map((card) => <React.Fragment key={card.id}>{renderDashboardCard(card.id)}</React.Fragment>)}
         </div>
       );
@@ -887,7 +887,7 @@ function DashboardContent() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 className="text-2xl font-bold">{t('title')}</h2>
         <div className="flex flex-wrap gap-2">

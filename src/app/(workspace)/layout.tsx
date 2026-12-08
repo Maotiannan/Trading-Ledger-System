@@ -58,7 +58,7 @@ export default function WorkspaceLayout({ children }: { children: React.ReactNod
   }
 
   return (
-    <div key={user.id} className="flex h-dvh min-h-dvh overflow-hidden bg-gray-50 dark:bg-gray-900">
+    <div key={user.id} className="flex h-dvh min-h-dvh flex-col overflow-hidden bg-gray-50 dark:bg-gray-900 md:flex-row">
       <Sidebar />
       <div className="relative flex min-h-0 flex-1 min-w-0 flex-col">
         {navigationPendingView && (
@@ -66,7 +66,7 @@ export default function WorkspaceLayout({ children }: { children: React.ReactNod
             <div className="h-full w-1/2 animate-pulse bg-slate-900/80 dark:bg-white/80" />
           </div>
         )}
-        <main className="h-full flex-1 overflow-auto p-6">{children}</main>
+        <main className="@container/workspace min-h-0 min-w-0 flex-1 overflow-auto p-3 sm:p-4 xl:p-6">{children}</main>
       </div>
     </div>
   );

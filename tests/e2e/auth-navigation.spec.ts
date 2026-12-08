@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { ensureAdminInitialized, loginAsAdmin, uniqueSuffix } from './helpers/session';
 
 test('admin can login, navigate modules, and collapse sidebar', async ({ page, request }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
   await ensureAdminInitialized(request);
   await loginAsAdmin(page);
 
@@ -21,6 +22,7 @@ test('admin can login, navigate modules, and collapse sidebar', async ({ page, r
 });
 
 test('switching the sidebar language preserves the current Orders page and search', async ({ page, request }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
   await ensureAdminInitialized(request);
   await loginAsAdmin(page);
   await page.goto('/orders');

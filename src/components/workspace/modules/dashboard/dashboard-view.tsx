@@ -31,6 +31,7 @@ import type { DashboardCustomerOutstanding } from '@/lib/dashboard-customer-outs
 import { useListPageSizePreference } from '@/components/workspace/modules/shared/use-list-page-size-preference';
 import { loadClientUserPreferences, readClientUserPreferences } from '@/components/workspace/modules/shared/user-preferences-cache';
 import { CustomerAnalyticsCard } from './components/customer-analytics-card';
+import { BankTransferSwiftsCard } from './components/bank-transfer-swifts-card';
 import { DashboardCardPagination } from './components/dashboard-card-pagination';
 import { DashboardCustomerDetailDialog } from './components/dashboard-customer-detail-dialog';
 import {
@@ -506,6 +507,9 @@ export function Dashboard() {
   };
 
   const renderDashboardCard = (cardId: DashboardCardId) => {
+    if (cardId === 'bank-transfer-swifts') {
+      return user?.id ? <BankTransferSwiftsCard key={user.id} tx={tx} /> : null;
+    }
     const stat = statCards[cardId];
     if (stat) {
       return (
@@ -807,7 +811,7 @@ export function Dashboard() {
   const renderDashboardSection = (section: DashboardLayoutPreference['sections'][number]) => {
     if (section.id === 'summary') {
       return (
-        <div key={section.id} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+        <div key={section.id} className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
           {section.cards.map((card) => <React.Fragment key={card.id}>{renderDashboardCard(card.id)}</React.Fragment>)}
         </div>
       );

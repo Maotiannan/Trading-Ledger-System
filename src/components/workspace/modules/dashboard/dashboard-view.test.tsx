@@ -135,6 +135,53 @@ describe('Dashboard customer outstanding status dialog', () => {
     mockApiCall.mockResolvedValue({ success: true, data: makeSummary() });
   });
 
+  it('does not request the optional SWIFT card in the default layout', async () => {
+    mockApiCall.mockImplementation(async (endpoint: string) => ({
+      success: true,
+      data: endpoint === 'settings?view=user-preferences' ? { dashboardLayout: DEFAULT_DASHBOARD_LAYOUT } : makeSummary(),
+    }));
+    render(<Dashboard />);
+    await screen.findByText('Pending Approvals');
+    expect(screen.queryByTestId('dashboard-bank-transfer-swifts')).not.toBeInTheDocument();
+    expect(mockApiCall.mock.calls.some(([url]) => url.includes('bank-transfer-swifts'))).toBe(false);
+  });
+
+  it('renders and paginates the enabled SWIFT card in its saved position, opening attachments on demand', async () => {
+    const card = { id: 'bank-transfer-swifts', visible: true };
+    const sections = DEFAULT_DASHBOARD_LAYOUT.sections.map(section => section.id !== 'summary' ? section : ({
+      ...section, cards: [card, ...section.cards.filter(item => item.id !== card.id)],
+    }));
+    mockApiCall.mockImplementation(async (endpoint: string) => {
+      if (endpoint === 'settings?view=user-preferences') return { success: true, data: { dashboardLayout: { sections } } };
+      if (!endpoint.startsWith('dashboard?action=bank-transfer-swifts')) return { success: true, data: makeSummary() };
+      const page = endpoint.endsWith('=2') ? 2 : 1;
+      return { success: true, data: {
+        items: page === 1 ? [{
+          id: 'flagged', date: '2026-12-01T09:00:00Z', amount: 10.25, senderName: 'Synthetic Sender',
+          hasError: true, errorMessage: 'Check amount', imageUrl: '/fixture-swift.jpg', imageName: 'Synthetic SWIFT.jpg',
+        }] : [{ id: 'no-attachment', amount: 4.35, hasError: false }],
+        totalAmount: 204.75, pagination: { page, totalPages: 2, totalItems: 21 },
+      } };
+    });
+    render(<Dashboard />);
+    const group = within(await screen.findByTestId('dashboard-bank-transfer-swifts'));
+    expect(await group.findByText('Synthetic Sender')).toBeInTheDocument();
+    expect(group.getByText('01/12/2026')).toBeInTheDocument();
+    expect(group.getByText('$10.25')).toBeInTheDocument();
+    expect(group.getByText('Flagged')).toBeInTheDocument();
+    expect(group.getByText('Check amount')).toBeInTheDocument();
+    expect(group.getByText(/21 transfers.*\$204\.75/)).toBeInTheDocument();
+    expect(screen.getByTestId('dashboard-bank-transfer-swifts').previousElementSibling).toBeNull();
+    expect(screen.queryByAltText('Synthetic SWIFT.jpg')).not.toBeInTheDocument();
+    fireEvent.click(group.getByRole('button', { name: 'Preview SWIFT' }));
+    expect(screen.getByAltText('Synthetic SWIFT.jpg')).toHaveAttribute('src', '/fixture-swift.jpg');
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.click(group.getByRole('button', { name: 'Next' }));
+    expect(await group.findByText('$4.35')).toBeInTheDocument();
+    expect(group.getByText(/21 transfers.*\$204\.75/)).toBeInTheDocument();
+    expect(group.queryByRole('button', { name: 'Preview SWIFT' })).not.toBeInTheDocument();
+  });
+
   it('shows customer outstanding rows split by transit and released status with subtotals', async () => {
     mockApiCall.mockImplementation(async (endpoint: string) => {
       if (endpoint === 'dashboard?action=summary') return { success: true, data: makeSummary() };

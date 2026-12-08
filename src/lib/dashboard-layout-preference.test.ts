@@ -10,7 +10,7 @@ import {
 } from '@/lib/dashboard-layout-preference';
 
 describe('dashboard-layout-preference', () => {
-  it('returns the current ten cards in the default section order', () => {
+  it('keeps the bank-transfer card hidden in the default section order', () => {
     const layout = normalizeDashboardLayoutPreference(null);
     expect(layout.sections.map((section) => section.id)).toEqual(['summary', 'analysis', 'recent']);
     expect(layout.sections.flatMap((section) => section.cards.map((card) => card.id))).toEqual([
@@ -18,6 +18,7 @@ describe('dashboard-layout-preference', () => {
       'pending-receipts',
       'waiting-swift',
       'pending-approvals',
+      'bank-transfer-swifts',
       'released-unpaid-invoices',
       'customer-outstanding-ranking',
       'customer-analytics',
@@ -25,6 +26,7 @@ describe('dashboard-layout-preference', () => {
       'recent-receipts',
       'recent-payment-details',
     ]);
+    expect(layout.sections[0].cards.at(-1)).toEqual({ id: 'bank-transfer-swifts', visible: false });
   });
 
   it('appends future missing cards from the registry into their default section', () => {
@@ -38,7 +40,9 @@ describe('dashboard-layout-preference', () => {
       'pending-receipts',
       'waiting-swift',
       'pending-approvals',
+      'bank-transfer-swifts',
     ]);
+    expect(layout.sections[0].cards.at(-1)).toEqual({ id: 'bank-transfer-swifts', visible: false });
     expect(layout.sections.find((section) => section.id === 'analysis')?.cards.map((card) => card.id)).toEqual([
       'released-unpaid-invoices',
       'customer-outstanding-ranking',
@@ -64,6 +68,15 @@ describe('dashboard-layout-preference', () => {
     })).toThrow('Dashboard card does not belong to this section');
   });
 
+  it('uses the registry default for an incomplete card and preserves explicit opt-in and order', () => {
+    const summary = (card: object) => ({ sections: [{ id: 'summary', cards: [card] }] });
+    expect(normalizeDashboardLayoutPreference(summary({ id: 'bank-transfer-swifts' })).sections[0].cards[0])
+      .toEqual({ id: 'bank-transfer-swifts', visible: false });
+    const enabled = summary({ id: 'bank-transfer-swifts', visible: true });
+    expect(normalizeDashboardLayoutPreference(validateDashboardLayoutPreferenceForSave(enabled)).sections[0].cards[0])
+      .toEqual({ id: 'bank-transfer-swifts', visible: true });
+  });
+
   it('hides and restores a card at the end of its owning section', () => {
     const hidden = hideDashboardCard(DEFAULT_DASHBOARD_LAYOUT, 'pending-receipts');
     expect(hidden.sections[0].cards.find((card) => card.id === 'pending-receipts')?.visible).toBe(false);
@@ -79,6 +92,7 @@ describe('dashboard-layout-preference', () => {
       'waiting-swift',
       'pending-receipts',
       'pending-approvals',
+      'bank-transfer-swifts',
     ]);
   });
 

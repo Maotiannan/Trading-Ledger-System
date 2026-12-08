@@ -7,6 +7,8 @@ const nextConfig: NextConfig = {
   output: "standalone",
   reactStrictMode: true,
   distDir: process.env.NEXT_DIST_DIR || '.next',
+  // The dev-only launcher would cover the compact rail's bottom action.
+  ...(process.env.NEXT_DIST_DIR === '.next-e2e-isolated' ? { devIndicators: false as const } : {}),
   allowedDevOrigins: ['127.0.0.1'],
   serverExternalPackages: ['@resvg/resvg-js'],
   experimental: { webpackMemoryOptimizations: true },

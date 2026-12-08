@@ -10,7 +10,9 @@ export default async function run(t) {
     throw new Error('Isolated database required');
   }
   const resource = '/api/dashboard?action=bank-transfer-swifts';
-  await t.request('GET', resource, { expectedStatus: 401 });
+  const anonymous = await fetch(new URL(resource, t.baseUrl));
+  t.assertEqual(anonymous.status, 401, 'no shared fixture session is sent on the anonymous request');
+  await anonymous.arrayBuffer();
   await t.initAdmin();
   await t.loginAdmin();
   const key = t.unique('swifts-dashboard');

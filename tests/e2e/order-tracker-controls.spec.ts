@@ -28,8 +28,7 @@ test('Orders inline PI and confirmed deletion work on desktop and mobile', async
   await page.screenshot({ path: '/tmp/muledger-orders-desktop.png', animations: 'disabled' });
 
   await page.setViewportSize({ width: 390, height: 844 });
-  const collapse = page.getByTitle(/收起侧边栏|Collapse Sidebar/);
-  if (await collapse.isVisible()) await collapse.click();
+  await expect(page.getByRole('button', { name: /打开导航|Open navigation/ })).toBeVisible();
   await checkbox.click();
   await expect(checkbox).not.toBeChecked();
   const trash = page.getByRole('button', { name: new RegExp(`(?:删除订单|Delete order) ${orderNo}`) });

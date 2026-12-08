@@ -6,6 +6,7 @@ import { Sidebar } from './sidebar';
 const mockPush = jest.fn();
 const mockPrefetch = jest.fn();
 let mockRole: 'ADMIN' | 'SALES' | 'USER' = 'ADMIN';
+let mockWidth = 1600;
 
 jest.mock('next/navigation', () => ({
   usePathname: () => '/dashboard',
@@ -34,6 +35,12 @@ describe('Sidebar', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockRole = 'ADMIN';
+    mockWidth = 1600;
+    Object.defineProperty(window, 'matchMedia', { configurable: true, value: (media: string) => ({
+      matches: media.includes('768px') ? mockWidth < 768 : mockWidth >= 1440,
+      addEventListener: jest.fn(),
+      removeEventListener: jest.fn(),
+    }) });
     window.localStorage.removeItem('muledger-sidebar-collapsed');
   });
 
@@ -57,6 +64,20 @@ describe('Sidebar', () => {
     expect(screen.getByText('MU')).toBeInTheDocument();
     fireEvent.click(screen.getByTitle('Expand Sidebar'));
     expect(screen.queryByText('MU')).not.toBeInTheDocument();
+  });
+
+  it('defaults to the compact rail, honors an explicit expansion and can return to auto', () => {
+    mockWidth = 1024;
+    render(<Sidebar />);
+    const sidebar = screen.getByTestId('workspace-sidebar');
+    expect(sidebar).toHaveAttribute('data-nav-mode', 'collapsed');
+    expect(screen.getByRole('button', { name: 'Switch to Chinese' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Sidebar' }));
+    expect(sidebar).toHaveAttribute('data-nav-mode', 'expanded');
+    expect(localStorage.getItem('muledger-sidebar-collapsed')).toBe('0');
+    fireEvent.click(screen.getByRole('button', { name: 'Follow screen size' }));
+    expect(sidebar).toHaveAttribute('data-nav-mode', 'collapsed');
+    expect(localStorage.getItem('muledger-sidebar-collapsed')).toBeNull();
   });
 
   it('shows and opens Notification Management for ADMIN', () => {

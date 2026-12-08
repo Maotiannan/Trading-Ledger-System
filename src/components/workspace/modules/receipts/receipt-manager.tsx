@@ -516,7 +516,7 @@ export function ReceiptManager() {
           </>
         )}
         renderActions={() => (
-          <div className="flex flex-col gap-2 md:col-span-3 lg:col-span-6 sm:flex-row sm:justify-end">
+          <div className="flex flex-wrap justify-end gap-2">
             <Button
               variant="outline"
               onClick={resetFilters}

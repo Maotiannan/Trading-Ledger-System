@@ -36,7 +36,7 @@ test('partial SWIFT totals and upload selection fit desktop and mobile', async (
   await page.screenshot({ path: '/tmp/muledger-multiple-swifts-desktop.png' });
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByTitle(/收起侧边栏|Collapse Sidebar/).click();
+  await expect(page.getByRole('button', { name: /打开导航|Open navigation/ })).toBeVisible();
   await expect(swiftTotal).toBeVisible();
   await expect(async () => {
     const amountBounds = await swiftTotal.boundingBox();

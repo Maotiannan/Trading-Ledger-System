@@ -95,8 +95,7 @@ test('failed preference read shows retry rather than defaults, then loads the sa
   await expect(placeholder).not.toBeVisible();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
   expect(overflow).toBe(false);
-  await page.getByRole('button', { name: /收起侧边栏|Collapse sidebar/i }).click();
-  await expect(firstLabel(page)).toHaveText(/待处理收据|Pending Receipts/);
+  await expect(page.getByRole('button', { name: /打开导航|Open navigation/ })).toBeVisible();
   await page.screenshot({ path: '/tmp/muledger-reliability-dashboard-mobile.png', fullPage: true });
 });
 

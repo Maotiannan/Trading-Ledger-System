@@ -26,16 +26,16 @@ export function ResponsiveFilterCard({
   const [mobileExpanded, setMobileExpanded] = useState(false);
 
   const filterContentClassName = cn(
-    'grid grid-cols-1 gap-3 md:grid md:grid-cols-3 lg:grid-cols-6',
-    mobileExpanded ? 'mt-3' : 'hidden md:grid',
+    'grid-cols-1 gap-3 @min-[28rem]/filters:grid-cols-2 @min-[40rem]/filters:grid-cols-3 @min-[69rem]/filters:grid-cols-6',
+    mobileExpanded ? 'mt-3 grid @min-[28rem]/filters:mt-0' : 'hidden @min-[28rem]/filters:grid',
   );
 
   return (
-    <Card>
-      <CardContent className="pt-6">
+    <Card className="min-w-0 gap-0 py-3 sm:py-4">
+      <CardContent className="@container/filters min-w-0 px-3 sm:px-4">
         <div
           data-testid={`${testIdPrefix}-mobile-filter-bar`}
-          className="flex items-center gap-2 md:hidden"
+          className="flex items-center gap-2 @min-[28rem]/filters:hidden"
         >
           <div className="min-w-0 flex-1">{renderSearch()}</div>
           {renderMobileSearchAction?.()}
@@ -43,21 +43,24 @@ export function ResponsiveFilterCard({
             type="button"
             variant="outline"
             aria-label={filterLabel}
+            aria-expanded={mobileExpanded}
+            aria-controls={`${testIdPrefix}-mobile-filter-content`}
             onClick={() => setMobileExpanded((value) => !value)}
           >
-            <SlidersHorizontal className="mr-2 h-4 w-4" />
+            <SlidersHorizontal className="h-4 w-4" />
             {filterLabel}
           </Button>
         </div>
 
         <div
+          id={`${testIdPrefix}-mobile-filter-content`}
           data-testid={`${testIdPrefix}-mobile-filter-content`}
           data-expanded={mobileExpanded ? 'true' : 'false'}
           className={filterContentClassName}
         >
-          <div className="hidden md:block">{renderSearch()}</div>
+          <div className="hidden min-w-0 @min-[28rem]/filters:block">{renderSearch()}</div>
           {renderFilters()}
-          {renderActions?.()}
+          {renderActions && <div className="col-span-full min-w-0">{renderActions()}</div>}
         </div>
       </CardContent>
     </Card>

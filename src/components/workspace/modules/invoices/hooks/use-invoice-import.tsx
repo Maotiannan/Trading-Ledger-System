@@ -1,5 +1,7 @@
 'use client';
 
+import { invalidateLedgerData } from '../../dashboard/ledger-data-revalidation';
+
 import { useMemo, useState, type MutableRefObject } from 'react';
 import { Input } from '@/components/ui/input';
 import { MoneyInput } from '@/components/workspace/modules/shared/money-input';
@@ -59,6 +61,7 @@ export function useInvoiceImport(
         const details = Array.isArray(result?.details) ? `\n${result.details.join('\n')}` : '';
         throw new Error(`${getApiErrorMessage(result, tx('导入失败', 'Import failed'))}${details}`);
       }
+      if (result?.data?.importedOrderNos?.length) invalidateLedgerData();
       setInvoiceImportRows(initInvoiceImportRowViews(fallbackResults));
       invoiceImportTable.reset();
       setInvoiceImportMessage(String(result?.message || getApiErrorMessage(result, tx('导入完成', 'Import completed'))));
@@ -106,6 +109,7 @@ export function useInvoiceImport(
         const details = Array.isArray(result?.details) ? `\n${result.details.join('\n')}` : '';
         throw new Error(`${getApiErrorMessage(result, tx('导入失败', 'Import failed'))}${details}`);
       }
+      if (result?.data?.importedOrderNos?.length) invalidateLedgerData();
       setInvoiceImportRows((prev) => mergeInvoiceImportRowViews(prev, fallbackResults));
       setInvoiceImportMessage(String(result?.message || tx('重试完成', 'Retry completed')));
       await loadInvoices();

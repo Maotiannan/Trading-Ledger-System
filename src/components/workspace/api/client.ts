@@ -5,6 +5,7 @@ import { presentPaymentErrorMessage } from '@/lib/business-error-message-map';
 import { formatCustomerPayerLabel } from '@/lib/customer-display';
 import { invoiceListPreview } from '@/lib/invoice-list-preview';
 import { normalizeOrderIdentifier } from '@/lib/order-name-kernel';
+import { invalidateAfterLedgerWrite } from '@/components/workspace/modules/dashboard/ledger-data-revalidation';
 
 const DECIMAL_KEYS = new Set([
   'amount',
@@ -264,7 +265,9 @@ export async function apiCall(endpoint: string, options: RequestInit = {}) {
       credentials: 'include',
       headers,
     });
-    return await parseWorkspaceResponse(response, generation);
+    const result = await parseWorkspaceResponse(response, generation);
+    if (generation === workspaceGeneration) invalidateAfterLedgerWrite(endpoint, options.method || 'GET', options.body, result);
+    return result;
   } catch (error) {
     if (generation === workspaceGeneration) throw error;
     const method = (options.method || 'GET').toUpperCase();
@@ -293,7 +296,9 @@ export async function apiUploadCall(endpoint: string, formData: FormData, option
       body: formData,
       credentials: 'include',
     });
-    return parseWorkspaceResponse(response, generation);
+    const result = await parseWorkspaceResponse(response, generation);
+    if (generation === workspaceGeneration) invalidateAfterLedgerWrite(endpoint, method, formData, result);
+    return result;
   }
 
   return new Promise((resolve, reject) => {
@@ -346,8 +351,10 @@ export async function apiUploadCall(endpoint: string, formData: FormData, option
       if (settled) return;
       settled = true;
       clearTimers();
-      if (generation === workspaceGeneration) resolve(value);
-      else reject(sessionChangedError());
+      if (generation === workspaceGeneration) {
+        invalidateAfterLedgerWrite(endpoint, method, formData, value);
+        resolve(value);
+      } else reject(sessionChangedError());
     };
 
     xhr.open(method, `/api/${endpoint}`);

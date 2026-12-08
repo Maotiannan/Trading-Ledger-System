@@ -1,3 +1,5 @@
+import { invalidateLedgerData } from './ledger-data-revalidation';
+import { rememberDashboardSummary, readDashboardSummaryCache } from './dashboard-summary-cache';
 import { clearClientUserPreferences } from '@/components/workspace/modules/shared/user-preferences-cache';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Dashboard } from './dashboard-view';
@@ -122,6 +124,7 @@ describe('Dashboard customer outstanding status dialog', () => {
   beforeEach(() => {
     (useStore.getState as jest.Mock).mockImplementation(() => mockUseStore());
     clearClientUserPreferences();
+    invalidateLedgerData();
     jest.clearAllMocks();
     mockUseLatestRequestGuard.mockReturnValue({ nextToken: jest.fn(() => 1), isLatest: jest.fn(() => true) });
     mockUseUiText.mockReturnValue((_zh: string, en: string) => en);
@@ -133,6 +136,79 @@ describe('Dashboard customer outstanding status dialog', () => {
       user: { id: "admin-1", role: "ADMIN" },
     });
     mockApiCall.mockResolvedValue({ success: true, data: makeSummary() });
+  });
+
+
+  it('shows cached summary immediately, checks it in the background, and rejects pre-write responses', async () => {
+    const summary = makeSummary();
+    rememberDashboardSummary('admin-1', summary);
+    const endpoint = 'dashboard?action=summary';
+    let resolveOld!: (value: unknown) => void;
+    const old = new Promise(resolve => { resolveOld = resolve; });
+    let calls = 0;
+    mockApiCall.mockImplementation(async (url: string) => {
+      if (url === 'settings?view=user-preferences') return { success: true, data: { dashboardLayout: DEFAULT_DASHBOARD_LAYOUT } };
+      if (url !== endpoint) return { success: false };
+      calls += 1;
+      return calls === 1 ? old : { success: true, data: { ...summary, releasedInvoices: [], customerOutstanding: [] } };
+    });
+
+    render(<Dashboard />);
+    expect(await screen.findByRole('button', { name: 'L25MH090002' })).toBeInTheDocument();
+    expect(calls).toBe(1);
+
+    act(() => invalidateLedgerData());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'L25MH090002' })).not.toBeInTheDocument());
+    expect(calls).toBe(2);
+    await act(async () => resolveOld({ success: true, data: summary }));
+    expect(screen.queryByRole('button', { name: 'L25MH090002' })).not.toBeInTheDocument();
+    expect(readDashboardSummaryCache<typeof summary>('admin-1')?.value.releasedInvoices).toEqual([]);
+
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => expect(calls).toBe(3));
+  });
+
+  it('clears ranked preview debt once the customer history confirms no remaining balance', async () => {
+    const summary = makeSummary();
+    mockApiCall.mockImplementation(async (endpoint: string) => {
+      if (endpoint === 'settings?view=user-preferences') return { success: true, data: { dashboardLayout: DEFAULT_DASHBOARD_LAYOUT } };
+      if (endpoint === 'dashboard?action=summary') return { success: true, data: summary };
+      return { success: true, data: {
+        customer: { id: 'super-dt2', name: 'Synthetic customer', mark: 'SUPER DT2' },
+        orders: [], receipts: [], outstanding: null,
+      } };
+    });
+
+    render(<Dashboard />);
+    fireEvent.click(await screen.findByRole('button', { name: 'SUPER DT2' }));
+    const dialog = within(await screen.findByTestId('dashboard-customer-detail-dialog'));
+    expect(await dialog.findByText('Total Unpaid: $0')).toBeInTheDocument();
+    expect(dialog.queryByText('Total Unpaid: $1,000')).not.toBeInTheDocument();
+  });
+
+  it('displays full totals to cents and resets the released invoice page on sorting', async () => {
+    const summary = makeSummary();
+    const releasedInvoices = Array.from({ length: 11 }, (_, index) => ({
+      ...summary.releasedInvoices[0], id: 'invoice-' + index, invNo: 'FIXTURE-' + index,
+      releaseDate: new Date(Date.UTC(2026, 0, index + 1)).toISOString(),
+      daysSinceRelease: 16 - index, outstanding: 1.01,
+    }));
+    mockApiCall.mockImplementation(async (endpoint: string) => ({
+      success: true, data: endpoint === 'settings?view=user-preferences'
+        ? { dashboardLayout: DEFAULT_DASHBOARD_LAYOUT }
+        : { ...summary, releasedInvoices, outstandingTotals: { released: 11.11, inTransit: 0.29 } },
+    }));
+    render(<Dashboard />);
+    const invoiceCard = within((await screen.findByText('Released Unpaid Invoices')).closest('[data-slot="card"]') as HTMLElement);
+    expect(await invoiceCard.findByText('Total: $11.11')).toBeInTheDocument();
+    expect(screen.getByText('Released Total: $11.11')).toBeInTheDocument();
+    expect(screen.getByText('In Transit Total: $0.29')).toBeInTheDocument();
+    expect(invoiceCard.getByRole('button', { name: 'FIXTURE-0' })).toBeInTheDocument();
+    fireEvent.click(invoiceCard.getByRole('button', { name: 'Next' }));
+    expect(invoiceCard.getByRole('button', { name: 'FIXTURE-10' })).toBeInTheDocument();
+    fireEvent.click(invoiceCard.getByRole('button', { name: 'Oldest first' }));
+    expect(invoiceCard.getAllByRole('button', { name: /^FIXTURE-/ })[0]).toHaveTextContent('FIXTURE-10');
+    expect(invoiceCard.queryByRole('button', { name: 'FIXTURE-0' })).not.toBeInTheDocument();
   });
 
   it('does not request the optional SWIFT card in the default layout', async () => {
@@ -218,7 +294,7 @@ describe('Dashboard customer outstanding status dialog', () => {
     const dialog = screen.getByTestId('dashboard-customer-detail-dialog');
 
     expect(within(dialog).getByText('Total Unpaid: $1,000')).toBeInTheDocument();
-    expect(within(dialog).getByText('Historical Orders')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Historical Orders')).toBeInTheDocument();
     expect(within(dialog).getByText('Recent Receipts')).toBeInTheDocument();
     expect(mockApiCall).toHaveBeenCalledWith(expect.stringContaining(
       'dashboard/customer-history-search?action=history&customerId=super-dt2',
@@ -435,7 +511,7 @@ describe('Dashboard customer outstanding status dialog', () => {
 
     const dialog = await screen.findByTestId('dashboard-customer-detail-dialog');
     expect(within(dialog).getByText(/MAB-1 \/ MARY/)).toBeInTheDocument();
-    expect(within(dialog).getByText('Total Unpaid: $350')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Total Unpaid: $350')).toBeInTheDocument();
     expect(within(dialog).getByText('Released')).toBeInTheDocument();
     expect(within(dialog).getByText('In Transit')).toBeInTheDocument();
     expect(within(dialog).getAllByText('MAB-1-10')).toHaveLength(2);

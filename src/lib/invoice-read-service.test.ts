@@ -51,6 +51,7 @@ jest.mock('@/lib/prepayments/pool-read-service', () => ({
   loadDepositPool: jest.fn().mockResolvedValue({ rows: [], availableTotal: '0.00', reservedTotal: '0.00', heldTotal: '0.00' }),
 }));
 jest.mock('@/lib/integrations/mucont-invoice-metadata', () => ({
+  INTERACTIVE_INVOICE_DATE_BUDGET_MS: 5000,
   sourceDateFields: jest.requireActual('@/lib/integrations/mucont-invoice-metadata').sourceDateFields,
   readInvoiceSourceMetadata: jest.fn().mockResolvedValue(new Map()),
 }));

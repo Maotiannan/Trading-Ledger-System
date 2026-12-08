@@ -2,8 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { setWorkspaceApiAccount } from '@/components/workspace/api/client';
 import { clearClientUserPreferences } from '@/components/workspace/modules/shared/user-preferences-cache';
-import { clearDashboardSummaryCache } from '@/components/workspace/modules/dashboard/dashboard-summary-cache';
-import { clearCustomerHistoryCache } from '@/components/workspace/modules/dashboard/customer-history-cache';
+import { invalidateLedgerData } from '@/components/workspace/modules/dashboard/ledger-data-revalidation';
 import { clearReceiptNoSuggestionCache } from '@/components/workspace/modules/receipts/receipt-no-suggestion-cache';
 import type { DepositPool } from '@/lib/prepayments/pool-types';
 
@@ -219,8 +218,7 @@ export const useStore = create<AppState>()(
           return;
         }
         clearClientUserPreferences();
-        clearDashboardSummaryCache();
-        clearCustomerHistoryCache();
+        invalidateLedgerData();
         clearReceiptNoSuggestionCache();
         set({
           user, invoices: [], receipts: [], details: [], swifts: [],

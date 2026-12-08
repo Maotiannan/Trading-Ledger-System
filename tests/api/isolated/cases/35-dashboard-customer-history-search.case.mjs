@@ -81,7 +81,8 @@ export default async function run(t) {
   await t.request('POST', '/api/invoice', {
     json: {
       invNo: invoiceNo,
-      orders: [{ orderNo, amount: 1000, customerMark: mark, customerName: primaryOrderName }],
+      releaseDate: '2026-05-12',
+      orders: [{ orderNo, amount: 1000.19, customerMark: mark, customerName: primaryOrderName }],
     },
     expectedStatus: 200,
   });
@@ -184,6 +185,14 @@ export default async function run(t) {
   );
   t.assertEqual(salesHistory.data?.data?.orders?.length, 1, 'SALES history includes the customer finance order');
   t.assertEqual(salesHistory.data?.data?.receipts?.length, 1, 'SALES history includes descendant receipts');
+  const summary = (await t.request('GET', '/api/dashboard?action=summary', { expectedStatus: 200 })).data.data;
+  const cents = (amounts) => amounts.reduce((total, amount) => total + Math.round(amount * 100), 0);
+  t.assertEqual(cents(summary.releasedInvoices.map(row => row.outstanding)),
+    cents(summary.customerOutstanding.map(row => row.statusSubtotals.released)), 'released invoice total and ranking agree by the cent');
+  const ranked = summary.customerOutstanding.find(row => row.customerId === visibleCustomerId);
+  t.assertEqual(ranked?.statusSubtotals.released, 750.19, 'the released fixture balance retains cents');
+  t.assertEqual(salesHistory.data.data.outstanding?.statusSubtotals.released,
+    ranked?.statusSubtotals.released, 'history and Dashboard use the same visible account scope');
 
   await t.logout();
 

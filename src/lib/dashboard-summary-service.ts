@@ -1,6 +1,7 @@
 import { DetailEditRequestStatus, DetailStatus, DeletionStatus, ReceiptEditRequestStatus, SwiftEditRequestStatus } from '@prisma/client';
 import { db } from '@/lib/db';
 import { refreshSourceInvoiceDateRows } from '@/lib/integrations/mucont-invoice-metadata';
+import { activeBusinessInvoiceWhere } from '@/lib/outstanding-invoice-scope';
 import {
   buildDashboardOutstandingSnapshot,
   dashboardOutstandingInvoiceSelect,
@@ -42,15 +43,15 @@ export type DashboardSummary = {
   }>;
   releasedInvoices: DashboardReleasedInvoice[];
   customerOutstanding: DashboardCustomerOutstanding[];
+  sourceDatesStale: boolean;
+  outstandingTotals: { released: number; inTransit: number };
 };
 
 export async function getDashboardSummary(currentUser: CurrentUser): Promise<DashboardSummary> {
   const ownerIds = await getOwnerVisibleIds(currentUser);
   const invoiceWhere = {
     ...buildInvoiceVisibilityWhere(ownerIds),
-    invNo: {
-      notIn: ['Un_Associated', 'DEPOSIT_POOL'],
-    },
+    ...activeBusinessInvoiceWhere,
   };
   const receiptWhere = buildReceiptVisibilityWhere(ownerIds);
   const detailWhere = buildDetailVisibilityWhere(ownerIds);
@@ -115,7 +116,8 @@ export async function getDashboardSummary(currentUser: CurrentUser): Promise<Das
     db.swiftEditRequest.count({ where: { status: SwiftEditRequestStatus.PENDING } }),
   ]);
 
-  const outstandingSnapshot = buildDashboardOutstandingSnapshot(await refreshSourceInvoiceDateRows(visibleInvoices));
+  const withDates = await refreshSourceInvoiceDateRows(visibleInvoices);
+  const outstandingSnapshot = buildDashboardOutstandingSnapshot(withDates);
 
   for (const invoice of visibleInvoices) {
     for (const order of invoice.orders) {
@@ -158,5 +160,7 @@ export async function getDashboardSummary(currentUser: CurrentUser): Promise<Das
     })),
     releasedInvoices: outstandingSnapshot.releasedInvoices,
     customerOutstanding: outstandingSnapshot.customerOutstanding,
+    outstandingTotals: outstandingSnapshot.outstandingTotals,
+    sourceDatesStale: withDates.some(row => row.sourceMetadataStale === true),
   };
 }

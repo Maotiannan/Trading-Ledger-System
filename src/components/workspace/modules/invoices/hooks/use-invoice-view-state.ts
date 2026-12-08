@@ -17,6 +17,7 @@ export function useInvoiceViewState({
 }) {
   const [search, setSearch] = useState('');
   const [verified, setVerified] = useState<{ adminId: string; rows: Invoice[] } | null>(null);
+  const [currentListVerified, setCurrentListVerified] = useState(false);
   const [expandedInvoices, setExpandedInvoices] = useState<Set<string>>(new Set());
   const invoiceImportInputRef = useRef<HTMLInputElement | null>(null);
   const requestGuard = useLatestRequestGuard();
@@ -24,6 +25,7 @@ export function useInvoiceViewState({
   const loadInvoices = useCallback(async (searchOverride?: string) => {
     const requestToken = requestGuard.nextToken();
     setVerified(null);
+    setCurrentListVerified(false);
     const params = new URLSearchParams();
     const trimmedSearch = (searchOverride ?? search).trim();
     if (trimmedSearch) params.set('search', trimmedSearch);
@@ -46,6 +48,7 @@ export function useInvoiceViewState({
         const rows = orderInvoicesForDisplay(result.data);
         const preview = invoiceListPreview(rows);
         setInvoices(preview);
+        setCurrentListVerified(true);
         if (adminId) setVerified({ adminId, rows });
         if (!trimmedSearch) {
           rememberPrefetchedApiResult(endpoint, {
@@ -75,6 +78,7 @@ export function useInvoiceViewState({
 
   return {
     authorizedInvoices: verified && verified.adminId === adminId ? verified.rows : null,
+    currentListVerified,
     search,
     setSearch,
     expandedInvoices,

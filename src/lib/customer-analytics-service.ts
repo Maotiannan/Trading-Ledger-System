@@ -21,6 +21,8 @@ import type {
   CustomerAnalyticsSettings,
 } from '@/lib/customer-analytics-types';
 import { db } from '@/lib/db';
+import { refreshSourceInvoiceDateRows } from '@/lib/integrations/mucont-invoice-metadata';
+import { activeBusinessInvoiceWhere } from '@/lib/outstanding-invoice-scope';
 import { logger } from '@/lib/logger';
 import { effectiveReceiptAmount, type OrderBalanceReceiptInput } from '@/lib/order-balance';
 import { receiptTransferAmountSelect } from '@/lib/prepayments/balance-select';
@@ -48,8 +50,10 @@ type RawAnalyticsOrder = {
   orderNo: string;
   amount: CustomerAnalyticsOrderInput['amount'];
   invoice: {
+    id: string;
     invNo: string;
     releaseDate: Date | null;
+    mucontSource?: { invoiceBatchId: string } | null;
   };
   receipts?: Array<CustomerAnalyticsReceiptInput & OrderBalanceReceiptInput & {
     generatedByBalanceTransfer?: { state: string; completedAt?: Date | null } | null;
@@ -78,8 +82,10 @@ const annualOrderSelect = {
   amount: true,
   invoice: {
     select: {
+      id: true,
       invNo: true,
       releaseDate: true,
+      mucontSource: { select: { invoiceBatchId: true } },
     },
   },
 } as const satisfies Prisma.OrderSelect;
@@ -157,6 +163,17 @@ export function normalizeAnalyticsOrders(rows: RawAnalyticsOrder[], metric: Cust
       }),
     ],
   }));
+}
+
+async function analyticsOrders(rows: RawAnalyticsOrder[], metric: CustomerAnalyticsMetric) {
+  if (metric === 'payment-capacity') return { orders: normalizeAnalyticsOrders(rows, metric), sourceDatesStale: false };
+  const unique = new Map(rows.filter(row => row.invoice.mucontSource).map(row => [row.invoice.id, row.invoice]));
+  const dates = await refreshSourceInvoiceDateRows([...unique.values()]);
+  const byId = new Map(dates.map(invoice => [invoice.id, invoice]));
+  return {
+    orders: normalizeAnalyticsOrders(rows.map(row => ({ ...row, invoice: byId.get(row.invoice.id) ?? row.invoice })), metric),
+    sourceDatesStale: dates.some(row => row.sourceMetadataStale === true),
+  };
 }
 
 function calculateMetric(input: {
@@ -274,7 +291,8 @@ export async function getCustomerAnalyticsRanking(
   const year = requireAnnualYear(request.metric, request.year);
   const ownerIds = await getOwnerVisibleIds(currentUser);
   const customerWhere = buildCustomerVisibilityWhere(ownerIds);
-  const orderWhere = buildOrderVisibilityWhere(ownerIds);
+  const orderScope = buildOrderVisibilityWhere(ownerIds);
+  const orderWhere = request.metric === 'payment-capacity' ? orderScope : { ...orderScope, invoice: activeBusinessInvoiceWhere };
   const receiptWhere = buildReceiptVisibilityWhere(ownerIds);
   const includeReceipts = request.metric !== 'annual-amount';
 
@@ -287,7 +305,7 @@ export async function getCustomerAnalyticsRanking(
     }),
     unboundReceiptCount(request.metric, receiptWhere),
   ]);
-  const orders = normalizeAnalyticsOrders(rawOrders as RawAnalyticsOrder[], request.metric);
+  const { orders, sourceDatesStale } = await analyticsOrders(rawOrders as RawAnalyticsOrder[], request.metric);
   const calculated = calculateMetric({
     metric: request.metric,
     customers,
@@ -299,6 +317,7 @@ export async function getCustomerAnalyticsRanking(
   const quality = { ...calculated.quality, unboundReceipts };
   const response: CustomerAnalyticsRankingResponse = {
     metric: request.metric,
+    sourceDatesStale,
     asOf: asOf.toISOString(),
     settings,
     period: serializePeriod(calculated.period),
@@ -338,7 +357,8 @@ export async function getCustomerAnalyticsDetail(
 
   const ownerIds = await getOwnerVisibleIds(currentUser);
   const customerWhere = buildCustomerVisibilityWhere(ownerIds);
-  const orderWhere = buildOrderVisibilityWhere(ownerIds);
+  const orderScope = buildOrderVisibilityWhere(ownerIds);
+  const orderWhere = request.metric === 'payment-capacity' ? orderScope : { ...orderScope, invoice: activeBusinessInvoiceWhere };
   const receiptWhere = buildReceiptVisibilityWhere(ownerIds);
   const customer = await db.customer.findFirst({
     where: combineScope({ id: customerId }, customerWhere as Record<string, unknown>),
@@ -361,7 +381,7 @@ export async function getCustomerAnalyticsDetail(
     }),
     unboundReceiptCount(request.metric, receiptWhere),
   ]);
-  const orders = normalizeAnalyticsOrders(rawOrders as RawAnalyticsOrder[], request.metric);
+  const { orders, sourceDatesStale } = await analyticsOrders(rawOrders as RawAnalyticsOrder[], request.metric);
   const calculated = calculateMetric({
     metric: request.metric,
     customers: [customer],
@@ -375,6 +395,7 @@ export async function getCustomerAnalyticsDetail(
   const quality = { ...calculated.quality, unboundReceipts };
   const response: CustomerAnalyticsDetailResponse = {
     metric: request.metric,
+    sourceDatesStale,
     asOf: asOf.toISOString(),
     settings,
     period: serializePeriod(calculated.period),

@@ -227,7 +227,7 @@ export async function getCustomerOrderNameHistory(
     ownerIds,
   });
   return {
-    ...result,
+    data: result.data,
     message: `客户ORDER_NAME历史已加载，共 ${result.data.orderPagination.totalItems} 条订单`,
   };
 }

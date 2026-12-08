@@ -22,6 +22,12 @@ export function formatUsdAmount(value: unknown, empty = '-'): string {
   return rounded < 0 ? `-$${abs}` : `$${abs}`;
 }
 
+const usdCentsFormatter = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+
+export function formatUsdCents(value: number): string {
+  return usdCentsFormatter.format(value);
+}
+
 export function formatMoneyInputValue(value: unknown): string {
   const rounded = roundDisplayMoney(value);
   return rounded === null ? '' : rounded.toLocaleString('en-US', { maximumFractionDigits: 0 });

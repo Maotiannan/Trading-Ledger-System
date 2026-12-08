@@ -19,6 +19,7 @@ import type {
 import { CustomerAnalyticsHint, CustomerAnalyticsRiskIndicator } from './customer-analytics-risk-indicator';
 import { CustomerAnalyticsDetailDialog } from './customer-analytics-detail-dialog';
 import { DashboardCardPagination } from './dashboard-card-pagination';
+import { ledgerDataRevision, revalidateLedgerData } from '../ledger-data-revalidation';
 
 const PAGE_SIZE = 10;
 
@@ -59,6 +60,8 @@ type SelectedCustomerAnalyticsDetail = CustomerAnalyticsOpenDetail & {
 
 export type CustomerAnalyticsCardProps = {
   initialYear?: number;
+  userId?: string;
+  refreshKey?: string;
   onOpenDetail?: (input: CustomerAnalyticsOpenDetail) => void;
 };
 
@@ -76,6 +79,8 @@ function readRankingResponse(value: unknown): CustomerAnalyticsRankingResponse |
 
 export function CustomerAnalyticsCard({
   initialYear,
+  userId,
+  refreshKey,
   onOpenDetail,
 }: CustomerAnalyticsCardProps) {
   const tx = useUiText();
@@ -85,6 +90,7 @@ export function CustomerAnalyticsCard({
   const [selectedDetail, setSelectedDetail] = useState<SelectedCustomerAnalyticsDetail | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const [isVisible, setIsVisible] = useState(false);
+  const lastRefresh = useRef(refreshKey);
   const requestSequence = useRef<Record<CustomerAnalyticsMetric, number>>({
     'annual-amount': 0,
     'payment-capacity': 0,
@@ -97,18 +103,20 @@ export function CustomerAnalyticsCard({
     year?: number,
   ) => {
     const requestId = requestSequence.current[metric] + 1;
+    const requestedRevision = ledgerDataRevision();
     requestSequence.current[metric] = requestId;
     setMetricState((current) => ({
       ...current,
       [metric]: { ...current[metric], loading: true, error: '' },
     }));
     try {
-      const result = await apiCall(metricEndpoint(metric, year));
+      const endpoint = metricEndpoint(metric, year);
+      const result = await revalidateLedgerData(userId + ':' + endpoint, () => apiCall(endpoint));
       const response = result.success ? readRankingResponse(result.data) : null;
       if (!response) {
         throw new Error(String(result.message || result.error || 'Invalid customer analytics response'));
       }
-      if (requestSequence.current[metric] !== requestId) return;
+      if (requestSequence.current[metric] !== requestId || requestedRevision !== ledgerDataRevision()) return;
       const resolvedYear = metric === 'annual-amount'
         ? (year ?? getAppYear(response.period.start))
         : undefined;
@@ -119,12 +127,12 @@ export function CustomerAnalyticsCard({
           loading: false,
           error: '',
           response,
-          page: 1,
+          page: resolvedYear === current[metric].year ? current[metric].page : 1,
           ...(resolvedYear === undefined ? {} : { year: resolvedYear }),
         },
       }));
     } catch (error) {
-      if (requestSequence.current[metric] !== requestId) return;
+      if (requestSequence.current[metric] !== requestId || requestedRevision !== ledgerDataRevision()) return;
       setMetricState((current) => ({
         ...current,
         [metric]: {
@@ -137,7 +145,7 @@ export function CustomerAnalyticsCard({
         },
       }));
     }
-  }, [requestText]);
+  }, [requestText, userId]);
 
   useEffect(() => {
     const element = cardRef.current;
@@ -162,13 +170,7 @@ export function CustomerAnalyticsCard({
   const handleMetricChange = (value: string) => {
     const metric = value as CustomerAnalyticsMetric;
     setActiveMetric(metric);
-    const state = metricState[metric];
-    const responseIsCurrent = metric !== 'annual-amount'
-      || selectedYear === null
-      || state.year === selectedYear;
-    if (!state.loading && (!state.response || !responseIsCurrent)) {
-      void loadMetric(metric, selectedYear ?? undefined);
-    }
+    void loadMetric(metric, selectedYear ?? undefined);
   };
 
   const handleYearChange = (year: number) => {
@@ -177,6 +179,11 @@ export function CustomerAnalyticsCard({
   };
 
   const activeState = metricState[activeMetric];
+  useEffect(() => {
+    if (lastRefresh.current === refreshKey) return;
+    lastRefresh.current = refreshKey;
+    if (isVisible && (activeState.response || activeState.loading)) void loadMetric(activeMetric, selectedYear ?? undefined);
+  }, [activeMetric, activeState.loading, activeState.response, isVisible, loadMetric, refreshKey, selectedYear]);
   const response = activeMetric === 'annual-amount'
     && selectedYear !== null
     && activeState.year !== selectedYear
@@ -324,11 +331,15 @@ export function CustomerAnalyticsCard({
         ) : null}
       </CardHeader>
       <CardContent className="flex min-h-[520px] flex-1 flex-col space-y-3">
+        {response?.sourceDatesStale && <p role="status" className="text-sm text-muted-foreground">
+          {tx('部分放单日期暂未核实，使用上次已知值。', 'Some release dates are unverified. Showing the last known values.')}
+        </p>}
+        {response && activeState.error && <p role="status" className="text-sm text-muted-foreground">{activeState.error}</p>}
         {activeState.loading && !response ? (
           <div className="flex flex-1 items-center justify-center">
             <Loader2 className="h-6 w-6 animate-spin" />
           </div>
-        ) : activeState.error ? (
+        ) : activeState.error && !response ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">
             <p className="text-sm text-destructive">{activeState.error}</p>
             <Button variant="outline" size="sm" onClick={() => void loadMetric(activeMetric, selectedYear ?? undefined)}>

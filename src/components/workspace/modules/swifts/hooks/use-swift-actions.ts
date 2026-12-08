@@ -1,5 +1,7 @@
 'use client';
 
+import { invalidateLedgerData } from '../../dashboard/ledger-data-revalidation';
+
 import { useState } from 'react';
 import { apiCall, getApiErrorMessage, getErrorMessage } from '@/components/workspace/shared';
 import { uploadBusinessImage, type BusinessImageUploadStageEvent } from '@/components/workspace/modules/shared/business-image-upload';
@@ -279,6 +281,7 @@ export function useSwiftActions({
       }).then((response) => response.json());
 
       if (result.success) {
+        invalidateLedgerData();
         handleShowUploadChange(false);
         setSelectedFile(null);
         setSavedImagePath(null);

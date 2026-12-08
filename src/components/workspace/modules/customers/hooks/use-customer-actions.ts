@@ -1,8 +1,7 @@
 'use client';
 
 import { useCallback } from 'react';
-import { clearDashboardSummaryCache } from '../../dashboard/dashboard-summary-cache';
-import { clearCustomerHistoryCache } from '../../dashboard/customer-history-cache';
+import { invalidateLedgerData } from '../../dashboard/ledger-data-revalidation';
 import {
   apiCall,
   getApiErrorMessage,
@@ -121,8 +120,7 @@ export function useCustomerActions({
       }
       setShowCreate(false);
       setEditing(null);
-      clearDashboardSummaryCache();
-      clearCustomerHistoryCache();
+      invalidateLedgerData();
       resetForm();
       await loadCustomers();
       if (result.data?.phoneConflict) {

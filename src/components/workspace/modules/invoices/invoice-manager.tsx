@@ -1,7 +1,8 @@
 'use client';
 
 import { OrderPaymentHistoryDialog } from './components/order-payment-history-dialog';
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
+import { filterInvoicesByMissingDates } from '@/lib/invoice-date-filter';
 import { useStore } from '@/lib/store';
 import { useUiText } from '@/components/workspace/shared';
 import { ImportResultDialog } from '@/components/workspace/components/import-result-dialog';
@@ -19,11 +20,13 @@ import { useInvoiceActions, useInvoiceCustomerLookup, useInvoiceImport, useInvoi
 export function InvoiceManager() {
   const tx = useUiText();
   const { invoices, setInvoices, setLoading, user } = useStore();
-  const { search, setSearch, expandedInvoices, invoiceImportInputRef, loadInvoices, toggleInvoice, authorizedInvoices } = useInvoiceViewState({
+  const { search, setSearch, expandedInvoices, invoiceImportInputRef, loadInvoices, toggleInvoice, authorizedInvoices, currentListVerified } = useInvoiceViewState({
     setInvoices,
     setLoading,
     adminId: user?.role === 'ADMIN' ? user.id : null,
   });
+  const [missingDates, setMissingDates] = useState({ release: false, ship: false });
+  const filteredInvoices = filterInvoicesByMissingDates(authorizedInvoices ?? invoices, missingDates, currentListVerified);
 
   const { loadCustomerCandidates } = useInvoiceCustomerLookup();
   const {
@@ -196,12 +199,15 @@ export function InvoiceManager() {
           setSearch(value);
           void loadInvoices(value);
         }}
-        onReset={() => setSearch('')}
+        missingDates={missingDates}
+        onMissingDatesChange={setMissingDates}
+        unverified={filteredInvoices.unverified}
+        onReset={() => { setSearch(''); setMissingDates({ release: false, ship: false }); }}
       />
 
       <InvoiceList
         onSourceChanged={() => loadInvoices()}
-        invoices={authorizedInvoices ?? invoices}
+        invoices={filteredInvoices.rows}
         expandedInvoices={expandedInvoices}
         isManager={canWriteInvoices}
         isAdmin={isAdmin}

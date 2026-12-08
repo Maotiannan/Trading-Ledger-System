@@ -87,7 +87,7 @@ describe('CustomerAnalyticsCard', () => {
     });
   });
 
-  it('loads only annual amount on mount and caches each tab after first success', async () => {
+  it('loads only annual amount on mount and refreshes only the selected tab', async () => {
     render(<CustomerAnalyticsCard initialYear={2026} />);
 
     await waitFor(() => expect(mockApiCall).toHaveBeenCalledWith(
@@ -99,10 +99,15 @@ describe('CustomerAnalyticsCard', () => {
     await waitFor(() => expect(mockApiCall).toHaveBeenCalledWith(
       'dashboard/customer-analytics?action=ranking&metric=payment-capacity',
     ));
+    await waitFor(() => expect(mockApiCall).toHaveBeenCalledTimes(2));
     selectTab('Order Amount');
+    await waitFor(() => expect(mockApiCall).toHaveBeenNthCalledWith(3,
+      'dashboard/customer-analytics?action=ranking&metric=annual-amount&year=2026',
+    ));
     selectTab('Payment Capacity');
-
-    expect(mockApiCall).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(mockApiCall).toHaveBeenNthCalledWith(4,
+      'dashboard/customer-analytics?action=ranking&metric=payment-capacity',
+    ));
   });
 
   it('translates the current ranking without repeating its requests or resetting its active tab', async () => {

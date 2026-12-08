@@ -46,3 +46,31 @@ it('rejects incomplete source batches rather than treating missing IDs as empty 
   expect((await readInvoiceSourceMetadata(['invoice'])).get('invoice')?.stale).toBe(true);
   expect(db.invoice.update).not.toHaveBeenCalled();
 });
+
+it('clears a previously released date only when the newer source confirms a null date', async () => {
+  const cleared = { ...metadata, metadataVersion: 3, releaseDate: null };
+  jest.mocked(invoiceSourceFetch).mockResolvedValue(new Response(JSON.stringify({ schemaVersion: 1, items: [cleared] })));
+  (db.mucontInvoiceSource.update as jest.Mock).mockResolvedValue({ ...source, metadata: cleared });
+  expect((await readInvoiceSourceMetadata(['invoice'])).get('invoice')).toMatchObject({ stale: false, metadata: { releaseDate: null } });
+  expect(db.invoice.update).toHaveBeenCalledWith({
+    where: { id: 'invoice' }, data: expect.objectContaining({ releaseDate: null }),
+  });
+});
+
+it('keeps unverified dates and skips remaining batches after the interactive deadline', async () => {
+  const rows = Array.from({ length: 101 }, (_, index) => ({
+    ...source, invoiceId: 'invoice-' + index, invoiceBatchId: 'batch-' + index,
+  }));
+  (db.mucontInvoiceSource.findMany as jest.Mock).mockResolvedValue(rows);
+  const deadline = new AbortController();
+  jest.mocked(invoiceSourceFetch).mockImplementationOnce(async (_path, init) => {
+    expect(init?.signal).toBe(deadline.signal);
+    deadline.abort();
+    throw new Error('deadline');
+  });
+  const result = await readInvoiceSourceMetadata(rows.map(row => row.invoiceId), { signal: deadline.signal });
+  expect(invoiceSourceFetch).toHaveBeenCalledTimes(1);
+  expect(db.invoice.update).not.toHaveBeenCalled();
+  expect(result.size).toBe(101);
+  expect(result.get('invoice-100')).toMatchObject({ stale: true, metadata: { releaseDate: '2026-11-01' } });
+});

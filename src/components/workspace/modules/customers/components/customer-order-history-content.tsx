@@ -48,6 +48,7 @@ export type CustomerOrderHistoryPagination = {
 };
 
 export type CustomerOrderHistory = {
+  sourceDatesStale?: boolean;
   orders: CustomerOrderHistoryOrder[];
   orderPagination?: CustomerOrderHistoryPagination;
   receipts: CustomerOrderHistoryReceipt[];
@@ -291,6 +292,9 @@ export function CustomerOrderHistoryContent({
 
   return (
     <div className="min-h-0">
+      {history?.sourceDatesStale && <p role="status" className="text-sm text-muted-foreground">
+        {tx('部分来源账单日期暂未核实，显示上次已知结果。', 'Some source invoice dates are unverified. Showing the last known results.')}
+      </p>}
       {showInitialLoading && (
         <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" />

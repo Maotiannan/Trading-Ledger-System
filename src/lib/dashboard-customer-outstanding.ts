@@ -67,6 +67,7 @@ export type DashboardOutstandingSnapshot = {
   unpaidTotal: number;
   releasedInvoices: DashboardReleasedInvoice[];
   customerOutstanding: DashboardCustomerOutstanding[];
+  outstandingTotals: { released: number; inTransit: number };
 };
 
 export function dashboardOutstandingInvoiceSelect(orderWhere: Prisma.OrderWhereInput) {
@@ -116,12 +117,12 @@ export function buildDashboardOutstandingSnapshot(
   const customerOutstandingMap = new Map<string, DashboardCustomerOutstanding>();
 
   for (const invoice of invoices) {
-    let invoiceOutstanding = 0;
+    const positiveBalances: number[] = [];
 
     for (const order of invoice.orders) {
       const outstanding = Math.max(balanceFor(order.id), 0);
-      invoiceOutstanding += outstanding;
       if (outstanding <= 0) continue;
+      positiveBalances.push(outstanding);
 
       const customerLabel = customerBusinessLabel(order.customer, order.customerMark || order.orderNo);
       const customerKey = order.customerId ? `customer:${order.customerId}` : `order:${order.id}`;
@@ -139,12 +140,6 @@ export function buildDashboardOutstandingSnapshot(
         orders: [],
       } satisfies DashboardCustomerOutstanding;
 
-      entry.totalOutstanding += outstanding;
-      if (statusGroup === 'RELEASED') {
-        entry.statusSubtotals.released += outstanding;
-      } else {
-        entry.statusSubtotals.inTransit += outstanding;
-      }
       entry.orders.push({
         orderId: order.id,
         orderNo: formatOrderNameDisplay(order.orderNo),
@@ -157,14 +152,14 @@ export function buildDashboardOutstandingSnapshot(
       customerOutstandingMap.set(customerKey, entry);
     }
 
-    if (invoice.releaseDate && invoiceOutstanding > 0) {
+    if (invoice.releaseDate && positiveBalances.length) {
       const daysSinceRelease = Math.max(0, Math.floor((nowMs - invoice.releaseDate.getTime()) / 86_400_000));
       releasedInvoices.push({
         id: invoice.id,
         invNo: invoice.invNo,
         releaseDate: invoice.releaseDate.toISOString(),
         daysSinceRelease,
-        outstanding: Number(invoiceOutstanding.toFixed(2)),
+        outstanding: moneyToNumber(addMoney(positiveBalances)),
         orders: invoice.orders
           .map((order) => ({
             orderId: order.id,
@@ -186,10 +181,10 @@ export function buildDashboardOutstandingSnapshot(
   const customerOutstanding = Array.from(customerOutstandingMap.values())
     .map((entry) => ({
       ...entry,
-      totalOutstanding: Number(entry.totalOutstanding.toFixed(2)),
+      totalOutstanding: moneyToNumber(addMoney(entry.orders.map(order => order.outstanding))),
       statusSubtotals: {
-        inTransit: Number(entry.statusSubtotals.inTransit.toFixed(2)),
-        released: Number(entry.statusSubtotals.released.toFixed(2)),
+        inTransit: moneyToNumber(addMoney(entry.orders.filter(order => order.statusGroup === 'IN_TRANSIT').map(order => order.outstanding))),
+        released: moneyToNumber(addMoney(entry.orders.filter(order => order.statusGroup === 'RELEASED').map(order => order.outstanding))),
       },
       orders: entry.orders
         .map((order) => ({ ...order, outstanding: Number(order.outstanding.toFixed(2)) }))
@@ -208,5 +203,9 @@ export function buildDashboardOutstandingSnapshot(
     unpaidTotal,
     releasedInvoices,
     customerOutstanding,
+    outstandingTotals: {
+      released: moneyToNumber(addMoney(releasedInvoices.map(invoice => invoice.outstanding))),
+      inTransit: moneyToNumber(addMoney(customerOutstanding.map(customer => customer.statusSubtotals.inTransit))),
+    },
   };
 }

@@ -21,10 +21,11 @@ test('partial SWIFT totals and upload selection fit desktop and mobile', async (
   const search = page.getByPlaceholder(/搜索|Search/).filter({ visible: true }).first();
   await search.fill(`${suffix}-01`);
   await search.press('Enter');
-  await expect(page.getByText('SWIFT: $50,000', { exact: true })).toBeVisible();
-  await expect(page.getByText(/^(待水单|Waiting for SWIFT)$/)).toBeVisible();
-  await expect(page.getByText(/(?:余额|Balance): \$25,093/)).toBeVisible();
   const swiftTotal = page.getByText('SWIFT: $50,000', { exact: true });
+  await expect(swiftTotal).toBeVisible();
+  const detailCard = page.locator('[data-slot="card"]').filter({ has: swiftTotal });
+  await expect(detailCard.getByText(/^(待水单|Waiting for SWIFT)$/)).toBeVisible();
+  await expect(detailCard.getByText(/(?:余额|Balance): \$25,093/)).toBeVisible();
   await expect(swiftTotal).toHaveClass(/text-green-600/);
   let detailReloads = 0;
   page.on('request', (request) => {

@@ -11,6 +11,8 @@ describe('ReceiptImagePreviewDialog', () => {
     const dismiss = jest.fn();
     const { rerender } = render(<ReceiptImagePreviewDialog image={image} tx={en} onOpenChange={dismiss} />);
     expect(screen.getByRole('status')).toHaveTextContent('Loading preview');
+    expect(screen.getByRole('dialog')).not.toHaveClass('sm:max-w-lg');
+    expect(screen.getByRole('dialog')).toHaveClass('sm:max-w-4xl');
     expect(screen.getByRole('link', { name: 'View original' })).toHaveAttribute('href', image.originalUrl);
     const preview = screen.getByAltText(image.alt);
     expect(preview).toHaveAttribute('decoding', 'async');
@@ -19,7 +21,10 @@ describe('ReceiptImagePreviewDialog', () => {
     expect(screen.queryByAltText(image.alt)).not.toBeInTheDocument();
     rerender(<ReceiptImagePreviewDialog image={{ ...image, url: '/api/receipt?action=preview-image&receiptId=second' }} tx={en} onOpenChange={dismiss} />);
     expect(screen.getByRole('status')).toHaveTextContent('Loading preview');
-    fireEvent.load(screen.getByAltText(image.alt));
+    const loaded = screen.getByAltText(image.alt);
+    fireEvent.load(loaded);
+    expect(loaded).not.toHaveClass('absolute');
+    expect(loaded.parentElement).not.toHaveClass('h-[min(62dvh,40rem)]');
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
   it('shows binding metadata instead of the stored file name', () => {

@@ -9,6 +9,7 @@ export const DASHBOARD_CARD_REGISTRY = [
   { id: 'pending-receipts', sectionId: 'summary', defaultOrder: 20, zh: '待处理收据', en: 'Pending Receipts' },
   { id: 'waiting-swift', sectionId: 'summary', defaultOrder: 30, zh: '等待 SWIFT', en: 'Waiting SWIFT' },
   { id: 'pending-approvals', sectionId: 'summary', defaultOrder: 40, zh: '待审批', en: 'Pending Approvals' },
+  { id: 'bank-transfer-swifts', sectionId: 'summary', defaultOrder: 50, defaultVisible: false, zh: '银行转账中 SWIFT', en: 'SWIFT in Bank Transfer' },
   { id: 'released-unpaid-invoices', sectionId: 'analysis', defaultOrder: 10, zh: '已放单未结清发票', en: 'Released Unpaid Invoices' },
   { id: 'customer-outstanding-ranking', sectionId: 'analysis', defaultOrder: 20, zh: '客户欠款排行', en: 'Customer Outstanding Ranking' },
   { id: 'customer-analytics', sectionId: 'analysis', defaultOrder: 25, zh: '客户分析', en: 'Customer Analytics' },
@@ -31,6 +32,9 @@ export type DashboardMoveDirection = 'up' | 'down';
 const sectionIds = new Set<string>(DASHBOARD_SECTION_REGISTRY.map((section) => section.id));
 const cardIds = new Set<string>(DASHBOARD_CARD_REGISTRY.map((card) => card.id));
 const cardSection = new Map<string, DashboardSectionId>(DASHBOARD_CARD_REGISTRY.map((card) => [card.id, card.sectionId]));
+const cardDefaultVisibility = new Map<DashboardCardId, boolean>(DASHBOARD_CARD_REGISTRY.map(
+  (card) => [card.id, 'defaultVisible' in card ? card.defaultVisible : true],
+));
 
 function cloneLayout(layout: DashboardLayoutPreference): DashboardLayoutPreference {
   return {
@@ -52,7 +56,7 @@ export const DEFAULT_DASHBOARD_LAYOUT: DashboardLayoutPreference = {
         .filter((card) => card.sectionId === section.id)
         .slice()
         .sort((a, b) => a.defaultOrder - b.defaultOrder)
-        .map((card) => ({ id: card.id, visible: true })),
+        .map((card) => ({ id: card.id, visible: cardDefaultVisibility.get(card.id) ?? true })),
     })),
 };
 
@@ -80,7 +84,7 @@ export function normalizeDashboardLayoutPreference(value: unknown): DashboardLay
       if (!cardIds.has(cardId) || usedCards.has(cardId)) continue;
       if (cardSection.get(cardId) !== sectionId) continue;
       usedCards.add(cardId);
-      cards.push({ id: cardId, visible: typeof card?.visible === 'boolean' ? card.visible : true });
+      cards.push({ id: cardId, visible: typeof card?.visible === 'boolean' ? card.visible : (cardDefaultVisibility.get(cardId) ?? true) });
     }
     normalizedSections.push({
       id: sectionId,
@@ -98,7 +102,7 @@ export function normalizeDashboardLayoutPreference(value: unknown): DashboardLay
     for (const defaultCard of defaultSection.cards) {
       if (usedCards.has(defaultCard.id)) continue;
       usedCards.add(defaultCard.id);
-      section.cards.push({ id: defaultCard.id, visible: true });
+      section.cards.push({ ...defaultCard });
     }
   }
 

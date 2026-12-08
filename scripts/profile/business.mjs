@@ -46,7 +46,7 @@ try{
     const got=await fetch(t.baseUrl+'/api/upload-image?'+new URLSearchParams({path:image.path}),{headers:{cookie:t.cookieHeader()}});
     assert.equal(got.status,200);assert.deepEqual(Buffer.from(await got.arrayBuffer()),jpeg);
   });
-  if (process.env.PROFILE_RECEIPT_PREVIEW === '1') {
+  if (process.env.PROFILE_CANDIDATE_FEATURES === '1') {
     assert(receiptId);
     const url=t.baseUrl+'/api/receipt?'+new URLSearchParams({action:'preview-image',receiptId});
     let etag, previewBytes;
@@ -64,6 +64,21 @@ try{
     });
     assert.equal((await fetch(url,{headers:{'if-none-match':etag}})).status,401);
     console.log('RECEIPT_PREVIEW_BYTES '+JSON.stringify({original:jpeg.length,preview:previewBytes}));
+    await measure('dashboard-bank-transfer-swifts',async()=>{
+      const route='/api/dashboard?action=bank-transfer-swifts';
+      const read=async()=>(await t.request('GET',route,{expectedStatus:200})).data.data;
+      const before=await read();
+      const detail=(await t.request('POST','/api/detail',{json:{action:'direct-create',
+        items:[{mark:'PROFILEMARK',orderNo:'PROFILEMARK-SWIFT',amount:100}]},expectedStatus:200})).data.data;
+      const {swift}=(await t.request('POST','/api/swift',{json:{action:'direct-create',detailId:detail.id,
+        amount:33.21,date:'2099-12-03',senderName:'ARM64 fixture'},expectedStatus:200})).data.data;
+      const after=await read();
+      assert.equal(after.pagination.totalItems,before.pagination.totalItems+1);
+      assert.equal(Math.round((after.totalAmount-before.totalAmount)*100),3321);
+      assert(after.items.some(row=>row.id===swift.id&&row.amount===33.21&&row.status==='Bank_Transfer'));
+      await t.request('POST','/api/swift',{json:{action:'mark-received',swiftId:swift.id},expectedStatus:200});
+      assert.equal((await read()).pagination.totalItems,before.pagination.totalItems);
+    });
   }
   await measure('signed-receipt-finalize',()=>signedReceipt(t));
   await t.loginAdmin();

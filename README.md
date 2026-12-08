@@ -27,3 +27,5 @@
 4. 在 **Dashboard** 查看欠款或查询客户订单与付款历史。各页按账号权限展示；客户联系方式维护权限不等于发送通知权限。
 
 收据列表、客户历史及订单付款记录可按需打开[轻量图片预览](docs/performance.md#收据图片预览)，仍可单独查看原图。
+
+在 **Settings → Dashboard 设置** 可开启「银行转账中 SWIFT」，默认关闭；[查看统计口径](docs/page-action-contract.md#仪表盘银行转账中-swift)。

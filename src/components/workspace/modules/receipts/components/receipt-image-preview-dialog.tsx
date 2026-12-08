@@ -25,7 +25,9 @@ function ImagePreview({ image, text }: {
 }) {
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
   return (
-    <div className="relative grid h-[min(62dvh,40rem)] place-items-center overflow-hidden rounded-lg border bg-muted/30">
+    <div className={state === 'ready'
+      ? 'min-w-0'
+      : 'relative grid min-h-48 place-items-center overflow-hidden rounded-lg border bg-muted/30'}>
       {state === 'loading' && (
         <p role="status" className="text-sm text-muted-foreground">{text('正在加载预览图…', 'Loading preview…')}</p>
       )}
@@ -35,7 +37,9 @@ function ImagePreview({ image, text }: {
         </p>
       ) : (
         <img src={image.url} alt={image.alt} decoding="async" onLoad={() => setState('ready')} onError={() => setState('failed')}
-          className="absolute inset-0 h-full w-full object-contain" />
+          className={state === 'loading'
+            ? 'absolute inset-0 h-full w-full object-contain'
+            : 'mx-auto block h-auto max-h-[min(72dvh,48rem)] w-auto max-w-full rounded-lg object-contain'} />
       )}
     </div>
   );
@@ -45,7 +49,7 @@ export function ReceiptImagePreviewDialog({ image, onOpenChange, tx }: ReceiptIm
   const text = tx || ((zh: string) => zh);
   return (
     <Dialog open={!!image} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[94dvh] w-[calc(100vw-1rem)] max-w-4xl overflow-y-auto">
+      <DialogContent className="max-h-[94dvh] w-[calc(100%-1rem)] max-w-[calc(100%-1rem)] sm:w-[calc(100%-2rem)] sm:max-w-4xl lg:max-w-5xl">
         <DialogHeader>
           <DialogTitle>{text('收据图片', 'Receipt image')}</DialogTitle>
           <DialogDescription className="sr-only">
@@ -53,7 +57,7 @@ export function ReceiptImagePreviewDialog({ image, onOpenChange, tx }: ReceiptIm
           </DialogDescription>
         </DialogHeader>
         {image && (
-          <div className="grid gap-1 rounded-md border bg-muted/40 p-3 text-sm">
+          <div className="grid min-w-0 gap-1 rounded-md border bg-muted/40 p-3 text-sm [overflow-wrap:anywhere]">
             <div className="break-words">{`${text('已绑定ORDER NO：', 'Bound ORDER NO: ')}${formatOrderNameDisplay(image.orderNo)}`}</div>
             <div className="break-words">{`${text('已绑定发票号：', 'Bound invoice: ')}${image.invNo}`}</div>
             <div className="break-words">{`${text('创建者：', 'Creator: ')}${image.creator}`}</div>

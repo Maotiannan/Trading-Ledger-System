@@ -5,6 +5,7 @@ import { Download, Loader2, RefreshCw } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
 import { Button } from '@/components/ui/button';
 import type { Invoice } from '@/lib/store';
+import { invalidateLedgerData } from '../../dashboard/ledger-data-revalidation';
 import { downloadFileName } from '@/lib/download-file-name';
 
 export function InvoiceSourceActions({ invoice, tx, onChanged }: {
@@ -30,6 +31,7 @@ export function InvoiceSourceActions({ invoice, tx, onChanged }: {
         throw new Error(data.error?.message || label);
       }
       intent.current = null;
+      invalidateLedgerData();
       await onChanged?.();
       toast({ title: tx('已重新同步，原收款保持不变', 'Synchronized; existing receipts are unchanged') });
     } catch (error) {

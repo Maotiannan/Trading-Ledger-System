@@ -172,6 +172,7 @@ export type CustomerAnalyticsPeriodDto = {
 };
 
 export type CustomerAnalyticsRankingResponse = {
+  sourceDatesStale?: boolean;
   metric: CustomerAnalyticsMetric;
   asOf: string;
   settings: CustomerAnalyticsSettings;
@@ -229,6 +230,7 @@ export type CustomerAnalyticsDetailDto =
   | CustomerAnalyticsCycleDetailDto;
 
 export type CustomerAnalyticsDetailResponse = {
+  sourceDatesStale?: boolean;
   metric: CustomerAnalyticsMetric;
   asOf: string;
   settings: CustomerAnalyticsSettings;

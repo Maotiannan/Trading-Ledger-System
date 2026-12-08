@@ -9,6 +9,7 @@ import { isYCloudTemplateApproved } from './ycloud-template-status';
 import { logger } from '@/lib/logger';
 import { failedRetryAncestors, verifyFailedWhatsAppProvider } from './whatsapp-retry-policy';
 import { prepareNotificationInvoiceDates } from '@/lib/integrations/mucont-invoice-metadata';
+import { reminderInvoiceWhere } from '@/lib/outstanding-invoice-scope';
 
 // Not scheduled until business projection, consent UI and isolated rollout checks are complete.
 export async function dispatchWhatsAppDelivery(id: string) {
@@ -20,7 +21,8 @@ export async function dispatchWhatsAppDelivery(id: string) {
   const sourceDelivery = await db.whatsAppDelivery.findUnique({ where: { id }, include: { contact: { select: { customerId: true } } } });
   try {
     await prepareNotificationInvoiceDates(sourceDelivery?.type === 'OUTSTANDING_REMINDER'
-      ? { customerIds: [sourceDelivery.contact.customerId] } : { notificationIds: sourceDelivery?.sourceId ? [sourceDelivery.sourceId] : [] });
+      ? { customerIds: [sourceDelivery.contact.customerId], invoiceWhere: reminderInvoiceWhere([sourceDelivery.contact.customerId]) }
+      : { notificationIds: sourceDelivery?.sourceId ? [sourceDelivery.sourceId] : [] });
   } catch {
     logger.warn('WhatsApp source dates unverified; dispatch deferred', { deliveryId: id });
     return { sent: false };

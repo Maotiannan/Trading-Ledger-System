@@ -159,6 +159,7 @@ export async function readCustomerHistory(input: CustomerHistoryReadInput) {
   const orderNames = customerBusinessNames(customer);
 
   return {
+    datesByInvoice,
     data: {
       customer: {
         id: customer.id,
@@ -166,6 +167,7 @@ export async function readCustomerHistory(input: CustomerHistoryReadInput) {
         name: customer.name,
       },
       orderNames,
+      sourceDatesStale: sourceDates.some(row => row.sourceMetadataStale === true),
       orders: orders.map(({ shipDate: _shipDate, releaseDate: _releaseDate, createdAt: _createdAt, ...row }) => row),
       orderPagination,
       receipts: receipts.map((row) => {

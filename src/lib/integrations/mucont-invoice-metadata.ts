@@ -6,21 +6,27 @@ import { logger } from '@/lib/logger';
 
 // Shared by invoice reads, exports and notification snapshot preparation. No
 // notification projector or financial write is invoked by cache refreshes.
-export async function readInvoiceSourceMetadata(invoiceIds: string[]) {
+export const INTERACTIVE_INVOICE_DATE_BUDGET_MS = 5000;
+
+export async function readInvoiceSourceMetadata(invoiceIds: string[], options: { signal?: AbortSignal } = {}) {
   if (!invoiceIds.length) return new Map<string, { metadata: InvoiceMetadata | null; stale: boolean; availability: string; readAt: Date | null }>();
   const sources = await db.mucontInvoiceSource.findMany({ where: { invoiceId: { in: [...new Set(invoiceIds)] } } });
   const result = new Map<string, { metadata: InvoiceMetadata | null; stale: boolean; availability: string; readAt: Date | null }>();
   for (const source of sources) result.set(source.invoiceId!, { metadata: source.metadata as InvoiceMetadata | null,
     stale: true, availability: source.metadataAvailability, readAt: source.metadataReadAt });
   for (let index = 0; index < sources.length; index += 100) {
+    if (options.signal?.aborted) break;
     const batch = sources.slice(index, index + 100);
     const ids = batch.map((row) => row.invoiceBatchId);
     try {
-      const response = await invoiceSourceFetch('/integrations/muledger/invoices/metadata-query', { method: 'POST', body: JSON.stringify({ invoiceBatchIds: ids }) });
+      const response = await invoiceSourceFetch('/integrations/muledger/invoices/metadata-query', {
+        method: 'POST', body: JSON.stringify({ invoiceBatchIds: ids }), ...(options.signal ? { signal: options.signal } : {}),
+      });
       const parsed = metadataSchema.parse(await response.json());
       if (parsed.items.length !== ids.length || new Set(parsed.items.map((row) => row.invoiceBatchId)).size !== ids.length
         || parsed.items.some((row) => !ids.includes(row.invoiceBatchId))) throw new Error('Incomplete metadata response');
       for (const item of parsed.items) {
+        if (options.signal?.aborted) break;
         const source = batch.find((row) => row.invoiceBatchId === item.invoiceBatchId)!;
         if (item.availability !== 'available') {
           await db.mucontInvoiceSource.update({ where: { invoiceBatchId: item.invoiceBatchId }, data: { metadataAvailability: item.availability } });
@@ -91,11 +97,12 @@ export async function prepareNotificationInvoiceDates(input: {
 }
 
 export async function refreshSourceInvoiceDateRows<T extends { id: string; shipDate?: Date | null; releaseDate?: Date | null;
-  mucontSource?: unknown }>(rows: T[]): Promise<T[]> {
-  const metadata = await readInvoiceSourceMetadata(rows.filter((row) => row.mucontSource).map((row) => row.id));
+  mucontSource?: unknown }>(rows: T[]): Promise<Array<T & { sourceMetadataStale?: boolean }>> {
+  const ids = rows.filter((row) => row.mucontSource).map((row) => row.id);
+  const metadata = await readInvoiceSourceMetadata(ids, { signal: AbortSignal.timeout(INTERACTIVE_INVOICE_DATE_BUDGET_MS) });
   return rows.map((row) => {
     const current = metadata.get(row.id);
-    if (!current) return row;
+    if (!current) return row.mucontSource ? { ...row, sourceMetadataStale: true } : row;
     const { mucontSource: _source, ...publicRow } = row;
     return { ...publicRow,
       ...(current.metadata ? {
@@ -103,6 +110,6 @@ export async function refreshSourceInvoiceDateRows<T extends { id: string; shipD
         releaseDate: current.metadata.releaseDate ? new Date(current.metadata.releaseDate + 'T00:00:00Z') : null,
       } : {}),
       sourceMetadataStale: current.stale, sourceMetadataReadAt: current.readAt?.toISOString() || null,
-    } as unknown as T;
+    } as unknown as T & { sourceMetadataStale?: boolean };
   });
 }

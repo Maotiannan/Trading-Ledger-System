@@ -16,7 +16,7 @@ import { getCustomerPayerBase } from '@/lib/customer-display';
 import { addMoney, moneyToNumber } from '@/lib/money';
 import { computeOrderBalanceFromReceipts, type OrderBalanceReceiptInput, type OrderPaymentAllocationInput } from '@/lib/order-balance';
 import { receiptBalanceSelect, paymentAllocationsSelect } from '@/lib/prepayments/balance-select';
-import { readInvoiceSourceMetadata, sourceDateFields } from '@/lib/integrations/mucont-invoice-metadata';
+import { INTERACTIVE_INVOICE_DATE_BUDGET_MS, readInvoiceSourceMetadata, sourceDateFields } from '@/lib/integrations/mucont-invoice-metadata';
 import { invoiceRevision } from '@/lib/integrations/mucont-invoice-service';
 import { loadOrderPaymentRecords } from '@/lib/prepayments/order-payment-records';
 import { loadDepositPool } from '@/lib/prepayments/pool-read-service';
@@ -433,7 +433,8 @@ export async function listInvoiceRecords(currentUser: CurrentUser, search: strin
     orderBy: { createdAt: 'desc' },
   });
 
-  const metadata = await readInvoiceSourceMetadata(invoices.filter((row) => row.mucontSource).map((row) => row.id));
+  const metadata = await readInvoiceSourceMetadata(invoices.filter((row) => row.mucontSource).map((row) => row.id),
+    { signal: AbortSignal.timeout(INTERACTIVE_INVOICE_DATE_BUDGET_MS) });
   // An order/customer may make an invoice visible outside its managing branch.
   // Authorize by invoice before looking up titles, including when two invoices share one title.
   const creditIdByInvoice = new Map<string, string>();

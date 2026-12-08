@@ -8,8 +8,6 @@ import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { toast } from '@/hooks/use-toast';
 import { apiCall } from '@/components/workspace/api/client';
-import { clearDashboardSummaryCache } from '@/components/workspace/modules/dashboard/dashboard-summary-cache';
-import { clearCustomerHistoryCache } from '@/components/workspace/modules/dashboard/customer-history-cache';
 import { SYSTEM_POOL_INVOICE_NOS } from '@/lib/payment-type-classifier';
 import type { Invoice } from '@/lib/store';
 
@@ -31,8 +29,6 @@ export function InvoiceRenameAction({ invoice, isAdmin, tx, onChanged }: {
       await apiCall('invoice', { method: 'PUT', body: JSON.stringify({
         action: 'renameInvoice', invoiceId: invoice.id, expectedInvNo, invNo: invNo.trim(),
       }) });
-      clearDashboardSummaryCache();
-      clearCustomerHistoryCache();
       await onChanged?.();
       setOpen(false);
       toast({ title: tx('INV NO 已修改，关联收款保持不变', 'Invoice number updated; linked payments are unchanged') });

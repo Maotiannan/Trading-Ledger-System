@@ -27,7 +27,7 @@ export const GET = withAuth(async (request: NextRequest, currentUser) => {
     }
 
     const summary = await getDashboardSummary(currentUser);
-    return NextResponse.json({ success: true, data: summary });
+    return NextResponse.json({ success: true, data: summary }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (error) {
     logger.error('Dashboard API error', error);
     return toApiErrorResponse(error, {

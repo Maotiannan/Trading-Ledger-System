@@ -14,6 +14,7 @@ import { bufferDeadline, pendingDeliveryUpdate } from './whatsapp-buffer';
 import { enqueueWhatsAppInTransaction } from './whatsapp-queue';
 import { failedRetryAncestors } from './whatsapp-retry-policy';
 import { prepareNotificationInvoiceDates, resolveInvoiceDateProjection } from '@/lib/integrations/mucont-invoice-metadata';
+import { reminderInvoiceWhere } from '@/lib/outstanding-invoice-scope';
 
 const TYPE = 'OUTSTANDING_REMINDER' as const;
 const editable = ['PENDING', 'QUEUED', 'PAUSED', 'SENDING', 'UNCERTAIN'] as const;
@@ -21,8 +22,8 @@ const editable = ['PENDING', 'QUEUED', 'PAUSED', 'SENDING', 'UNCERTAIN'] as cons
 async function resolveReminder(tx: DbTransactionClient, customerId: string, testMode: boolean, now: Date, excludeId?: string, ancestors: WhatsAppDelivery[] = []) {
   const customer = await tx.customer.findUnique({ where: { id: customerId } });
   if (!customer) return null;
-  const invoiceRows = await tx.invoice.findMany({ where: { orders: { some: { customerId } } }, select: {
-    ...dashboardOutstandingInvoiceSelect({ customerId }), mucontSource: { select: { metadata: true, metadataAvailability: true, metadataReadAt: true } },
+  const invoiceRows = await tx.invoice.findMany({ where: reminderInvoiceWhere([customerId]), select: {
+    ...dashboardOutstandingInvoiceSelect({ customerId, canceledAt: null }), mucontSource: { select: { metadata: true, metadataAvailability: true, metadataReadAt: true } },
   } });
   const invoices = invoiceRows.map(resolveInvoiceDateProjection);
   const outstanding = buildDashboardOutstandingSnapshot(invoices, now.getTime()).customerOutstanding.find(item => item.customerId === customerId);
@@ -113,8 +114,9 @@ export async function projectOutstandingReminders(now = new Date()) {
   if (scan?.value === today) return;
   const templates = await listWhatsAppTemplateVersions();
   const contacts = await db.customerWhatsAppContact.findMany({ where: { optedInAt: { not: null }, optedOutAt: null }, select: { customerId: true } });
-  await prepareNotificationInvoiceDates({ customerIds: [...new Set(contacts.map((row) => row.customerId))] });
-  for (const customerId of new Set(contacts.map(contact => contact.customerId))) {
+  const customerIds = [...new Set(contacts.map(row => row.customerId))];
+  await prepareNotificationInvoiceDates({ customerIds, invoiceWhere: reminderInvoiceWhere(customerIds) });
+  for (const customerId of customerIds) {
     await runWhatsAppTransaction(async tx => {
       // Lock an existing row before reads; no financial/customer fields are changed.
       await tx.$queryRaw`SELECT id FROM Customer WHERE id = ${customerId} FOR UPDATE`;

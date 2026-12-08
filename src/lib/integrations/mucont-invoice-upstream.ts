@@ -8,8 +8,9 @@ export async function invoiceSourceFetch(path: string, init?: RequestInit) {
   if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new MucontInvoiceError(503, 'SOURCE_CONFIG_INVALID', 'Invalid source configuration.');
   let response: Response;
   try {
+    const timeout = AbortSignal.timeout(15000);
     response = await fetch(url, { ...init, headers: { 'Content-Type': 'application/json', ...init?.headers, Authorization: `Bearer ${token}` },
-      cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15000) });
+      cache: 'no-store', redirect: 'error', signal: init?.signal ? AbortSignal.any([timeout, init.signal]) : timeout });
   } catch {
     throw new MucontInvoiceError(503, 'SOURCE_UNAVAILABLE', 'Invoice source is temporarily unavailable.');
   }

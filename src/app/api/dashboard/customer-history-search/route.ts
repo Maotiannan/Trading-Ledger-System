@@ -30,7 +30,7 @@ export const GET = withAuth(async (request: NextRequest, currentUser) => {
         defaultOrderPageSize: preferences.listPageSizes.customerHistoryOrders,
         defaultReceiptPageSize: preferences.listPageSizes.customerHistoryReceipts,
       });
-      return NextResponse.json({ success: true, data: result.data });
+      return NextResponse.json({ success: true, data: result.data }, { headers: { 'Cache-Control': 'private, no-store' } });
     }
 
     throw createApiError({

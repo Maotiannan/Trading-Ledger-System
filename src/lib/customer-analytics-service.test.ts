@@ -1,3 +1,4 @@
+import { refreshSourceInvoiceDateRows } from '@/lib/integrations/mucont-invoice-metadata';
 import { UserRole } from '@prisma/client';
 import { db } from '@/lib/db';
 import {
@@ -17,6 +18,8 @@ import {
   buildReceiptVisibilityWhere,
   getOwnerVisibleIds,
 } from '@/lib/resource-visibility';
+
+jest.mock('@/lib/integrations/mucont-invoice-metadata', () => ({ refreshSourceInvoiceDateRows: jest.fn() }));
 
 jest.mock('@/lib/db', () => ({
   db: {
@@ -127,6 +130,7 @@ function orderRow(overrides: Record<string, unknown> = {}) {
 describe('customer analytics service', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.mocked(refreshSourceInvoiceDateRows).mockImplementation(async rows => rows);
     mockGetOwnerVisibleIds.mockResolvedValue(['sales-a', 'user-a']);
     mockBuildCustomerWhere.mockReturnValue({ ownerId: { in: ['sales-a', 'user-a'] } });
     mockBuildOrderWhere.mockReturnValue({ createdBy: { in: ['sales-a', 'user-a'] } });
@@ -136,6 +140,28 @@ describe('customer analytics service', () => {
     mockDb.customer.findFirst.mockResolvedValue(customerRow);
     mockDb.order.findMany.mockResolvedValue([orderRow()]);
     mockDb.receipt.count.mockResolvedValue(0);
+  });
+
+  it('uses refreshed release dates in annual ranking and cycle detail, once per source invoice', async () => {
+    const invoice = { id: 'source-invoice', invNo: 'INV-A', releaseDate: null, mucontSource: { invoiceBatchId: 'batch-a' } };
+    const releaseDate = new Date('2026-05-25T00:00:00.000Z');
+    mockDb.order.findMany.mockResolvedValue([
+      orderRow({ invoice }), orderRow({ id: 'order-b', invoice }),
+    ]);
+    jest.mocked(refreshSourceInvoiceDateRows).mockImplementation(async rows =>
+      rows.map(row => ({ ...row, releaseDate, sourceMetadataStale: false })));
+    mockAnnual.mockReturnValue({ period, availableYears: [2026], items: [], detailsByCustomer: {}, quality });
+    mockCycle.mockReturnValue({ period, items: [], detailsByCustomer: {}, quality });
+
+    await getCustomerAnalyticsRanking(currentUser, { metric: 'annual-amount', year: 2026, asOf });
+    await getCustomerAnalyticsDetail(currentUser, { metric: 'payment-cycle', customerId: 'customer-a', asOf });
+    expect(refreshSourceInvoiceDateRows).toHaveBeenCalledTimes(2);
+    for (const args of jest.mocked(refreshSourceInvoiceDateRows).mock.calls) expect(args[0]).toEqual([invoice]);
+    const expected = expect.objectContaining({
+      orders: [expect.objectContaining({ releaseDate }), expect.objectContaining({ releaseDate })],
+    });
+    expect(mockAnnual).toHaveBeenCalledWith(expected);
+    expect(mockCycle).toHaveBeenCalledWith(expected);
   });
 
   it('bulk-loads an annual ranking without selecting receipt payloads', async () => {
@@ -160,7 +186,10 @@ describe('customer analytics service', () => {
     expect(mockDb.customer.findMany).toHaveBeenCalledTimes(1);
     expect(mockDb.order.findMany).toHaveBeenCalledTimes(1);
     const orderQuery = mockDb.order.findMany.mock.calls[0][0];
-    expect(orderQuery.where).toEqual({ createdBy: { in: ['sales-a', 'user-a'] } });
+    expect(orderQuery.where).toEqual({
+      createdBy: { in: ['sales-a', 'user-a'] },
+      invoice: { canceledAt: null, invNo: { notIn: ['DEPOSIT_POOL', 'Un_Associated'] } },
+    });
     expect(orderQuery.select.receipts).toBeUndefined();
     expect(mockDb.receipt.count).not.toHaveBeenCalled();
     expect(mockAnnual).toHaveBeenCalledWith({
@@ -361,7 +390,7 @@ describe('customer analytics service', () => {
       where: {
         AND: [
           { customerId: 'customer-a' },
-          { createdBy: { in: ['sales-a', 'user-a'] } },
+          { createdBy: { in: ['sales-a', 'user-a'] }, invoice: { canceledAt: null, invNo: { notIn: ['DEPOSIT_POOL', 'Un_Associated'] } } },
         ],
       },
     }));

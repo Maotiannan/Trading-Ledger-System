@@ -1,5 +1,7 @@
 'use client';
 
+import { invalidateLedgerData } from '../../dashboard/ledger-data-revalidation';
+
 import { useState } from 'react';
 import {
   apiCall,
@@ -382,6 +384,7 @@ export function useReceiptActions({
       }).then((response) => response.json());
 
       if (result.success) {
+        invalidateLedgerData();
         onReceiptCreated?.();
         handleShowUploadChange(false);
         setSelectedFile(null);
@@ -517,6 +520,7 @@ export function useReceiptActions({
       }).then((response) => response.json());
 
       if (result.success) {
+        invalidateLedgerData();
         await loadReceipts();
       } else {
         alert(getErrorMessage(result, tx('操作失败', 'Operation failed')));

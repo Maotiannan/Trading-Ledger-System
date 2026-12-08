@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
-import { refreshSourceInvoiceDateRows } from '@/lib/integrations/mucont-invoice-metadata';
+import { activeBusinessInvoiceWhere } from '@/lib/outstanding-invoice-scope';
 import { apiErrorCodes, createApiError } from '@/lib/api-error';
 import {
   buildDashboardOutstandingSnapshot,
@@ -13,6 +13,7 @@ import { customerBusinessNames } from '@/lib/customer-business-label';
 import type { CurrentUser } from '@/lib/request-auth';
 import {
   buildCustomerVisibilityWhere,
+  buildInvoiceVisibilityWhere,
   buildOrderVisibilityWhere,
   buildReceiptVisibilityWhere,
   getOwnerVisibleIds,
@@ -120,12 +121,16 @@ export async function getDashboardCustomerHistory(
   };
   const invoices = await db.invoice.findMany({
     where: {
-      invNo: { notIn: ['Un_Associated', 'DEPOSIT_POOL'] },
+      ...buildInvoiceVisibilityWhere(ownerIds),
+      ...activeBusinessInvoiceWhere,
       orders: { some: customerOrderWhere },
     },
     select: dashboardOutstandingInvoiceSelect(customerOrderWhere),
   });
-  const snapshot = buildDashboardOutstandingSnapshot(await refreshSourceInvoiceDateRows(invoices));
+  const snapshot = buildDashboardOutstandingSnapshot(invoices.map(invoice => {
+    const dates = history.datesByInvoice.get(invoice.id);
+    return dates ? { ...invoice, releaseDate: dates.releaseDate } : invoice;
+  }));
 
   return {
     data: {

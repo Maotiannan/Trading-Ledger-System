@@ -4,6 +4,7 @@ import { findOrderIdByNoOrAlias } from '@/lib/order-alias-db';
 import { readCustomerHistory } from '@/lib/customer-history-service';
 import {
   buildCustomerVisibilityWhere,
+  buildInvoiceVisibilityWhere,
   buildOrderVisibilityWhere,
   buildReceiptVisibilityWhere,
   getOwnerVisibleIds,
@@ -28,6 +29,7 @@ jest.mock('@/lib/customer-history-service', () => ({
 jest.mock('@/lib/resource-visibility', () => ({
   getOwnerVisibleIds: jest.fn(),
   buildCustomerVisibilityWhere: jest.fn(),
+  buildInvoiceVisibilityWhere: jest.fn(),
   buildOrderVisibilityWhere: jest.fn(),
   buildReceiptVisibilityWhere: jest.fn(),
 }));
@@ -57,6 +59,7 @@ describe('searchDashboardCustomers', () => {
     jest.clearAllMocks();
     mockGetOwnerVisibleIds.mockResolvedValue(['user-1']);
     mockBuildCustomerVisibilityWhere.mockReturnValue({ receipts: { some: { createdBy: 'user-1' } } });
+    jest.mocked(buildInvoiceVisibilityWhere).mockReturnValue({ OR: [{ createdBy: { in: ['user-1'] } }] });
     mockBuildOrderVisibilityWhere.mockReturnValue({ createdBy: { in: ['user-1'] } });
     mockBuildReceiptVisibilityWhere.mockReturnValue({ createdBy: { in: ['user-1'] } });
     mockFindOrderIdByNoOrAlias.mockResolvedValue(null);
@@ -151,6 +154,7 @@ describe('searchDashboardCustomers', () => {
 
   it('loads one customer history using visible orders and receipts for every role', async () => {
     mockReadCustomerHistory.mockResolvedValue({
+      datesByInvoice: new Map([['invoice-1', { releaseDate: new Date('2026-08-01T00:00:00.000Z') }]]),
       data: {
         customer: { id: 'customer-1', mark: 'PIKIN', name: 'Mamadou Dian Diallo' },
         orderNames: ['PIKIN', 'PIKIN OLD'],
@@ -162,7 +166,7 @@ describe('searchDashboardCustomers', () => {
       {
         id: 'invoice-1',
         invNo: 'INV-001',
-        releaseDate: new Date('2026-08-01T00:00:00.000Z'),
+        releaseDate: null,
         orders: [{
           id: 'order-1',
           orderNo: 'PIKIN-20',
@@ -194,7 +198,9 @@ describe('searchDashboardCustomers', () => {
     expect(result.data.orderNames).toEqual(['PIKIN', 'PIKIN OLD']);
     expect(mockInvoiceFindMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
-        invNo: { notIn: ['Un_Associated', 'DEPOSIT_POOL'] },
+        OR: [{ createdBy: { in: ['user-1'] } }],
+        canceledAt: null,
+        invNo: { notIn: ['DEPOSIT_POOL', 'Un_Associated'] },
       }),
     }));
     expect(result.data.outstanding).toMatchObject({

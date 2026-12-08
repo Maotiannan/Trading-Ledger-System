@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useSyncExternalStore } from 'react';
+import { useRequestText } from '@/components/workspace/hooks/use-request-text';
 import { useStore } from '@/lib/store';
 import { useLocale, useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
@@ -18,7 +19,8 @@ import {
   type DashboardCardId,
   type DashboardLayoutPreference,
 } from '@/lib/dashboard-layout-preference';
-import { formatOrderNameDisplay, formatUsdAmount } from '@/lib/display-format';
+import { formatOrderNameDisplay, formatUsdAmount, formatUsdCents } from '@/lib/display-format';
+import { formatAppDate } from '@/lib/app-time';
 import {
   ReceiptImagePreviewDialog,
   type ReceiptImagePreviewInfo,
@@ -34,6 +36,7 @@ import { CustomerAnalyticsCard } from './components/customer-analytics-card';
 import { BankTransferSwiftsCard } from './components/bank-transfer-swifts-card';
 import { DashboardCardPagination } from './components/dashboard-card-pagination';
 import { DashboardCustomerDetailDialog } from './components/dashboard-customer-detail-dialog';
+import { ledgerDataRevision, revalidateLedgerData, subscribeLedgerData } from './ledger-data-revalidation';
 import {
   readDashboardSummaryCache,
   rememberDashboardSummary,
@@ -114,7 +117,10 @@ type DashboardCustomerDetailTarget = {
 type DashboardCustomerHistoryResponse = CustomerOrderHistory & {
   orderNames?: string[];
   outstanding?: DashboardCustomerOutstanding | null;
+  sourceDatesStale?: boolean;
 };
+
+type HistoryPagination = { orderPage: number; orderPageSize: number; receiptPage: number; receiptPageSize: number };
 
 const DASHBOARD_LIST_PAGE_SIZE = 10;
 
@@ -140,11 +146,19 @@ type DashboardSummary = {
   }>;
   releasedInvoices: DashboardReleasedInvoice[];
   customerOutstanding: DashboardCustomerOutstanding[];
+  sourceDatesStale?: boolean;
+  outstandingTotals?: { released: number; inTransit: number };
 };
 
 export function Dashboard() {
+  const accountId = useStore().user?.id;
+  return <DashboardContent key={accountId} />;
+}
+
+function DashboardContent() {
   const t = useTranslations('dashboard');
   const tx = useUiText();
+  const requestText = useRequestText(tx);
   const { invoices, receipts, details, deletionRequests, user } = useStore();
   const dashboardRequestGuard = useLatestRequestGuard();
   const customerSearchRequestGuard = useLatestRequestGuard();
@@ -159,7 +173,12 @@ export function Dashboard() {
     pageSizeOptions: customerHistoryReceiptPageSizeOptions,
     savePageSize: saveCustomerHistoryReceiptPageSize,
   } = useListPageSizePreference('customerHistoryReceipts');
-  const [summary, setSummary] = useState<DashboardSummary | null>(null);
+  const [summaryState, setSummary] = useState<{ userId: string | undefined; data: DashboardSummary } | null>(null);
+  const summary = summaryState?.userId === user?.id ? summaryState?.data : null;
+  const revision = useSyncExternalStore(subscribeLedgerData, ledgerDataRevision, () => 0);
+  const [refreshCount, setRefreshCount] = useState(0);
+  const requestRefresh = useCallback(() => setRefreshCount(current => current + 1), []);
+  const historyRequest = useRef<{ userId: string | undefined; target: DashboardCustomerDetailTarget; pagination: HistoryPagination } | null>(null);
   const [layoutState, setLayoutState] = useState<{ userId: string; layout: DashboardLayoutPreference } | null>(() => {
     const cached = user?.id ? readClientUserPreferences(user.id) : null;
     return user && cached ? { userId: user.id, layout: cached.dashboardLayout } : null;
@@ -167,6 +186,7 @@ export function Dashboard() {
   const dashboardLayout = layoutState?.userId === user?.id ? layoutState?.layout : null;
   const [layoutError, setLayoutError] = useState(false);
   const [releasedInvoicePage, setReleasedInvoicePage] = useState(1);
+  const [newestReleasedFirst, setNewestReleasedFirst] = useState(false);
   const [customerOutstandingPage, setCustomerOutstandingPage] = useState(1);
   const [selectedReleasedInvoice, setSelectedReleasedInvoice] = useState<DashboardReleasedInvoice | null>(null);
   const [viewingReceiptImage, setViewingReceiptImage] = useState<ReceiptImagePreviewInfo | null>(null);
@@ -176,32 +196,41 @@ export function Dashboard() {
   const [customerSearchError, setCustomerSearchError] = useState<string | null>(null);
   const [customerDetailTarget, setCustomerDetailTarget] = useState<DashboardCustomerDetailTarget | null>(null);
   const [customerDetailOutstanding, setCustomerDetailOutstanding] = useState<DashboardCustomerOutstanding | null>(null);
-  const [customerHistory, setCustomerHistory] = useState<CustomerOrderHistory | null>(null);
+  const [customerHistory, setCustomerHistory] = useState<DashboardCustomerHistoryResponse | null>(null);
   const [customerHistoryLoading, setCustomerHistoryLoading] = useState(false);
   const [customerHistoryError, setCustomerHistoryError] = useState('');
   const [exporting, setExporting] = useState<'excel' | 'pdf' | null>(null);
   const loadSummary = useCallback(async () => {
     const requestToken = dashboardRequestGuard.nextToken();
+    const requestedRevision = ledgerDataRevision();
     const userId = user?.id;
     if (userId) {
       const cached = readDashboardSummaryCache<DashboardSummary>(userId);
       if (cached) {
-        setSummary(cached.value);
-        if (cached.fresh) return;
+        setSummary({ userId, data: cached.value });
       }
     }
-    const result = await apiCall('dashboard?action=summary');
-    if (!dashboardRequestGuard.isLatest(requestToken)) return;
-    if (result.success && result.data) {
-      const next = result.data as DashboardSummary;
-      if (userId) rememberDashboardSummary(userId, next);
-      setSummary(next);
-    }
+    try {
+      const endpoint = 'dashboard?action=summary';
+      const result = await revalidateLedgerData(userId + ':' + endpoint, () => apiCall(endpoint));
+      if (!dashboardRequestGuard.isLatest(requestToken) || requestedRevision !== ledgerDataRevision()) return;
+      if (result.success && result.data) {
+        const next = result.data as DashboardSummary;
+        if (userId) rememberDashboardSummary(userId, next);
+        setSummary({ userId, data: next });
+      }
+    } catch { /* The last successfully loaded summary remains visible. */ }
   }, [dashboardRequestGuard, user?.id]);
 
   useEffect(() => {
     void loadSummary();
-  }, [loadSummary]);
+  }, [loadSummary, revision, refreshCount]);
+
+  useEffect(() => {
+    const onVisibilityChange = () => { if (document.visibilityState === 'visible') requestRefresh(); };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [requestRefresh]);
 
   const loadDashboardPreferences = useCallback(async () => {
     const userId = user?.id;
@@ -247,7 +276,11 @@ export function Dashboard() {
 
   const releasedInvoiceTotalPages = Math.max(1, Math.ceil(releasedInvoices.length / DASHBOARD_LIST_PAGE_SIZE));
   const customerOutstandingTotalPages = Math.max(1, Math.ceil(customerOutstanding.length / DASHBOARD_LIST_PAGE_SIZE));
-  const paginatedReleasedInvoices = releasedInvoices.slice(
+  const sortedReleasedInvoices = newestReleasedFirst
+    ? [...releasedInvoices].sort((a, b) => b.releaseDate.localeCompare(a.releaseDate) || a.invNo.localeCompare(b.invNo))
+    : releasedInvoices;
+  const outstandingTotals = summary?.outstandingTotals ?? { released: 0, inTransit: 0 };
+  const paginatedReleasedInvoices = sortedReleasedInvoices.slice(
     (releasedInvoicePage - 1) * DASHBOARD_LIST_PAGE_SIZE,
     releasedInvoicePage * DASHBOARD_LIST_PAGE_SIZE,
   );
@@ -367,29 +400,26 @@ export function Dashboard() {
 
   const loadCustomerHistory = useCallback(async (
     target: DashboardCustomerDetailTarget,
-    pagination: {
-      orderPage: number;
-      orderPageSize: number;
-      receiptPage: number;
-      receiptPageSize: number;
-    },
+    pagination: HistoryPagination,
+    background = false,
   ) => {
     if (!target.customerId) return;
     const userId = user?.id;
+    historyRequest.current = { userId, target, pagination };
+    const requestedRevision = ledgerDataRevision();
     const cacheKey = userId
       ? makeCustomerHistoryCacheKey({ userId, customerId: target.customerId, ...pagination })
       : null;
     const cached = cacheKey ? readCustomerHistoryCache(cacheKey) : null;
     if (cached) {
       setCustomerHistory(cached.value);
-      setCustomerDetailOutstanding(cached.value.outstanding ?? target.previewOutstanding);
+      setCustomerDetailOutstanding(cached.value.outstanding === undefined ? target.previewOutstanding : cached.value.outstanding);
       if (cached.value.orderNames?.length) {
         setCustomerDetailTarget((current) => current?.customerId === target.customerId
           ? { ...current, title: cached.value.orderNames!.join(' / ') }
           : current);
       }
       setCustomerHistoryLoading(false);
-      if (cached.fresh) return;
     }
     const requestToken = customerHistoryRequestGuard.nextToken();
     const searchParams = new URLSearchParams({
@@ -401,36 +431,44 @@ export function Dashboard() {
       receiptPageSize: String(pagination.receiptPageSize),
     });
 
-    setCustomerHistoryLoading(!cached);
+    setCustomerHistoryLoading(!cached && !background);
     setCustomerHistoryError('');
     try {
-      const result = await apiCall(`dashboard/customer-history-search?${searchParams.toString()}`);
-      if (!customerHistoryRequestGuard.isLatest(requestToken)) return;
+      const endpoint = `dashboard/customer-history-search?${searchParams.toString()}`;
+      const result = await revalidateLedgerData(userId + ':' + endpoint, () => apiCall(endpoint));
+      if (!customerHistoryRequestGuard.isLatest(requestToken) || requestedRevision !== ledgerDataRevision()) return;
       if (result.success && result.data) {
         const data = result.data as DashboardCustomerHistoryResponse;
         if (cacheKey) rememberCustomerHistory(cacheKey, data);
         setCustomerHistory(data);
-        setCustomerDetailOutstanding(data.outstanding ?? target.previewOutstanding);
+        setCustomerDetailOutstanding(data.outstanding === undefined ? target.previewOutstanding : data.outstanding);
         if (data.orderNames?.length) {
           setCustomerDetailTarget((current) => current?.customerId === target.customerId
             ? { ...current, title: data.orderNames!.join(' / ') }
             : current);
         }
       } else {
-        setCustomerHistoryError(String(result.message || result.error || tx('加载失败', 'Load failed')));
+        setCustomerHistoryError(String(result.message || result.error || requestText('加载失败', 'Load failed')));
       }
     } catch (error) {
-      if (customerHistoryRequestGuard.isLatest(requestToken)) {
-        setCustomerHistoryError(getErrorMessage(error, tx('加载失败', 'Load failed')));
+      if (customerHistoryRequestGuard.isLatest(requestToken) && requestedRevision === ledgerDataRevision()) {
+        setCustomerHistoryError(getErrorMessage(error, requestText('加载失败', 'Load failed')));
       }
     } finally {
-      if (customerHistoryRequestGuard.isLatest(requestToken)) {
+      if (customerHistoryRequestGuard.isLatest(requestToken) && requestedRevision === ledgerDataRevision()) {
         setCustomerHistoryLoading(false);
       }
     }
-  }, [customerHistoryRequestGuard, tx, user?.id]);
+  }, [customerHistoryRequestGuard, requestText, user?.id]);
+
+  useEffect(() => {
+    const current = historyRequest.current;
+    if (current && current.userId === user?.id) void loadCustomerHistory(current.target, current.pagination, true);
+  }, [loadCustomerHistory, user?.id, revision, refreshCount]);
 
   const openCustomerDetail = useCallback((target: DashboardCustomerDetailTarget) => {
+    historyRequest.current = null;
+    customerHistoryRequestGuard.nextToken();
     setCustomerDetailTarget(target);
     setCustomerDetailOutstanding(target.previewOutstanding);
     setCustomerHistory(null);
@@ -442,7 +480,7 @@ export function Dashboard() {
       receiptPage: 1,
       receiptPageSize: customerHistoryReceiptPageSize,
     });
-  }, [customerHistoryOrderPageSize, customerHistoryReceiptPageSize, loadCustomerHistory]);
+  }, [customerHistoryOrderPageSize, customerHistoryReceiptPageSize, customerHistoryRequestGuard, loadCustomerHistory]);
 
   const openCustomerHistory = useCallback((customer: DashboardCustomerSearchItem) => {
     openCustomerDetail({
@@ -530,9 +568,18 @@ export function Dashboard() {
     if (cardId === 'released-unpaid-invoices') {
       return (
         <Card>
-          <CardHeader>
-            <CardTitle>{tx('已放单未结清发票', 'Released Unpaid Invoices')}</CardTitle>
-            <CardDescription>{tx('按放单已过去天数从久到近排序', 'Sorted by days since release, oldest first')}</CardDescription>
+          <CardHeader className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+            <div className="space-y-2">
+              <CardTitle>{tx('已放单未结清发票', 'Released Unpaid Invoices')}</CardTitle>
+              <Button variant="outline" size="sm" aria-pressed={newestReleasedFirst} onClick={() => {
+                setNewestReleasedFirst(current => !current);
+                setReleasedInvoicePage(1);
+              }}>{newestReleasedFirst ? tx('最新放单优先', 'Most recently released') : tx('最久优先', 'Oldest first')}</Button>
+            </div>
+            <div className="text-sm tabular-nums sm:text-right">
+              <p className="font-semibold">{tx('总计', 'Total')}: {formatUsdCents(outstandingTotals.released)}</p>
+              <p className="text-muted-foreground">{releasedInvoices.length} {tx('张账单', 'invoices')}</p>
+            </div>
           </CardHeader>
           <CardContent className="flex min-h-[520px] flex-col space-y-3">
             <div className="overflow-x-auto rounded-md border">
@@ -557,9 +604,9 @@ export function Dashboard() {
                           {invoice.invNo}
                         </button>
                       </TableCell>
-                      <TableCell>{new Date(invoice.releaseDate).toLocaleDateString()}</TableCell>
+                      <TableCell>{formatAppDate(invoice.releaseDate)}</TableCell>
                       <TableCell>{invoice.daysSinceRelease}</TableCell>
-                      <TableCell className="font-medium text-red-600">{formatUsdAmount(invoice.outstanding)}</TableCell>
+                      <TableCell className="font-medium text-red-600">{formatUsdCents(invoice.outstanding)}</TableCell>
                     </TableRow>
                   ))}
                   {releasedInvoices.length === 0 && (
@@ -588,9 +635,15 @@ export function Dashboard() {
     if (cardId === 'customer-outstanding-ranking') {
       return (
         <Card>
-          <CardHeader>
-            <CardTitle>{tx('客户欠款排行', 'Customer Outstanding Ranking')}</CardTitle>
-            <CardDescription>{tx('按客人 ORDER_NAME 汇总所有未结清余额', 'Outstanding balance grouped by customer ORDER_NAME')}</CardDescription>
+          <CardHeader className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+            <div className="space-y-1">
+              <CardTitle>{tx('客户欠款排行', 'Customer Outstanding Ranking')}</CardTitle>
+              <CardDescription>{tx('按客人 ORDER_NAME 汇总所有未结清余额', 'Outstanding balance grouped by customer ORDER_NAME')}</CardDescription>
+            </div>
+            <div className="text-sm font-semibold tabular-nums sm:text-right">
+              <p>{tx('已放单总计', 'Released Total')}: {formatUsdCents(outstandingTotals.released)}</p>
+              <p>{tx('运输中总计', 'In Transit Total')}: {formatUsdCents(outstandingTotals.inTransit)}</p>
+            </div>
           </CardHeader>
           <CardContent className="flex min-h-[520px] flex-col space-y-3">
             <div className="overflow-x-auto rounded-md border">
@@ -622,7 +675,7 @@ export function Dashboard() {
                         </button>
                       </TableCell>
                       <TableCell>{customer.orders.length}</TableCell>
-                      <TableCell className="font-medium text-red-600">{formatUsdAmount(customer.totalOutstanding)}</TableCell>
+                      <TableCell className="font-medium text-red-600">{formatUsdCents(customer.totalOutstanding)}</TableCell>
                     </TableRow>
                   ))}
                   {customerOutstanding.length === 0 && (
@@ -750,7 +803,7 @@ export function Dashboard() {
     }
 
     if (cardId === 'customer-analytics') {
-      return <CustomerAnalyticsCard />;
+      return <CustomerAnalyticsCard key={user?.id} userId={user?.id} refreshKey={revision + ':' + refreshCount} />;
     }
 
     if (cardId === 'recent-receipts') {
@@ -838,6 +891,10 @@ export function Dashboard() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 className="text-2xl font-bold">{t('title')}</h2>
         <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={requestRefresh}>
+            <RefreshCw className="mr-2 h-4 w-4" aria-hidden />
+            {tx('刷新仪表盘', 'Refresh Dashboard')}
+          </Button>
           <Button
             variant="outline"
             onClick={() => handleExport('excel')}
@@ -858,6 +915,9 @@ export function Dashboard() {
           </Button>
         </div>
       </div>
+      {summary?.sourceDatesStale && <p role="status" className="text-sm text-muted-foreground">
+        {tx('部分来源账单日期暂未核实，统计使用上次已知日期。', 'Some source invoice dates are unverified. Totals use the last known dates.')}
+      </p>}
       {visibleDashboardSections.map(renderDashboardSection)}
       {!dashboardLayout && <div className="min-h-64 rounded-lg border p-6" data-testid="dashboard-layout-placeholder" aria-busy={!layoutError}>
         {layoutError ? <Button variant="outline" onClick={() => void loadDashboardPreferences()}>{tx('重试加载布局', 'Retry loading layout')}</Button> : <Loader2 className="h-5 w-5 animate-spin" />}
@@ -933,6 +993,7 @@ export function Dashboard() {
         }}
         onOpenChange={(open) => {
           if (open) return;
+          historyRequest.current = null;
           customerHistoryRequestGuard.nextToken();
           setCustomerDetailTarget(null);
           setCustomerDetailOutstanding(null);

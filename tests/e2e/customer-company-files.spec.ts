@@ -67,11 +67,16 @@ test('company attachments append directly, survive reopening, and need no list G
   await expect(dialog.getByText(fixtures.at(-1)!.name, { exact: true })).toHaveCount(0);
   expect(listRequests).toHaveLength(0);
   await dialog.getByRole('button', { name: /取消|Cancel/i }).click();
+  const reopenedList = page.waitForResponse((res) => {
+    const url = new URL(res.url());
+    return res.request().method() === 'GET' && url.pathname === '/api/customer'
+      && url.searchParams.get('action') === 'company-files' && res.ok();
+  });
   await open();
+  await reopenedList;
   await expect(input).toBeEnabled();
   await expect(dialog.getByText(fixtures[0].name, { exact: true })).toBeVisible();
   await expect(dialog.getByText(fixtures.at(-1)!.name, { exact: true })).toHaveCount(0);
-  expect(listRequests).toHaveLength(1);
 
   const evidence = JSON.stringify(timings, null, 2);
   console.log('CUSTOMER_COMPANY_FILE_TIMINGS ' + JSON.stringify(timings));

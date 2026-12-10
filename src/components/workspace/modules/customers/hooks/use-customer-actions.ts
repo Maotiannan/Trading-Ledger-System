@@ -129,7 +129,7 @@ export function useCustomerActions({
     setEditing(null);
     invalidateLedgerData();
     resetForm();
-    void loadFixes().catch(() => undefined);
+    void loadFixes();
     const refreshed = await loadCustomers().catch(() => false);
     if (refreshed === false) {
       alert(tx('客户已保存，但列表刷新失败，请重新加载列表。', 'Customer saved, but the list could not be refreshed. Reload the list.'));
@@ -245,7 +245,7 @@ export function useCustomerActions({
       resetImportTable();
       setCustomerImportMessage(String(result?.message || getApiErrorMessage(result, tx('导入完成', 'Import completed'))));
       setShowCustomerImportIssues(true);
-      void loadFixes().catch(() => undefined);
+      void loadFixes();
       await loadCustomers();
     } catch (error) {
       alert(getErrorMessage(error, tx('导入失败', 'Import failed')));
@@ -307,7 +307,7 @@ export function useCustomerActions({
       }
       setCustomerImportRows((prev) => mergeCustomerImportRowViews(prev, fallbackResults));
       setCustomerImportMessage(String(result?.message || getApiErrorMessage(result, tx('重试完成', 'Retry completed'))));
-      void loadFixes().catch(() => undefined);
+      void loadFixes();
       await loadCustomers();
     } catch (error) {
       alert(getErrorMessage(error, tx('导入失败', 'Import failed')));

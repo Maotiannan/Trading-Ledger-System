@@ -201,11 +201,15 @@ export function CustomerManager() {
       setFixOrders(Array.isArray(cachedResult.data.orders) ? cachedResult.data.orders : []);
       setFixReceipts(Array.isArray(cachedResult.data.receipts) ? cachedResult.data.receipts : []);
     }
-    const result = await apiCall(endpoint);
-    if (fixesRequestGuard.isLatest(token) && result.success && result.data) {
-      setFixOrders(Array.isArray(result.data.orders) ? result.data.orders : []);
-      setFixReceipts(Array.isArray(result.data.receipts) ? result.data.receipts : []);
-      rememberPrefetchedApiResult(endpoint, result);
+    try {
+      const result = await apiCall(endpoint);
+      if (fixesRequestGuard.isLatest(token) && result.success && result.data) {
+        setFixOrders(Array.isArray(result.data.orders) ? result.data.orders : []);
+        setFixReceipts(Array.isArray(result.data.receipts) ? result.data.receipts : []);
+        rememberPrefetchedApiResult(endpoint, result);
+      }
+    } catch {
+      // This secondary refresh must not turn a successful customer write into a save error.
     }
   }, [fixesRequestGuard]);
 
@@ -255,7 +259,7 @@ export function CustomerManager() {
   }, [customerRequestGuard, defaultOwnerId, loadCustomers]);
 
   useEffect(() => {
-    void loadFixes().catch(() => undefined);
+    void loadFixes();
     void loadOwnerOptions().catch(() => undefined);
   }, [loadFixes, loadOwnerOptions]);
 

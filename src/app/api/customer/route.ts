@@ -159,8 +159,16 @@ export const GET = withAuth(async (request: NextRequest, currentUser) => {
   }
 
   if (action === 'company-files') {
-    const result = await listCustomerCompanyFiles(currentUser, trimStr(searchParams.get('customerId')));
-    return createApiSuccessResponse(result, request);
+    try {
+      const result = await listCustomerCompanyFiles(currentUser, trimStr(searchParams.get('customerId')));
+      return createApiSuccessResponse(result, request);
+    } catch (error) {
+      return toApiErrorResponse(error, {
+        code: apiErrorCodes.INTERNAL_ERROR,
+        status: 500,
+        message: '服务器错误',
+      }, request);
+    }
   }
 
   if (action === 'import-template') {

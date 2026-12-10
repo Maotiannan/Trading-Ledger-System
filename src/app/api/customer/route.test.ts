@@ -31,6 +31,8 @@ jest.mock('@/lib/customer-read-service', () => ({
   listCustomers: jest.fn(),
 }));
 
+jest.mock('@/lib/customer-company-file-service', () => ({ listCustomerCompanyFiles: jest.fn() }));
+
 jest.mock('@/lib/user-preference-service', () => ({
   getUserPreferences: jest.fn(),
 }));
@@ -38,6 +40,8 @@ jest.mock('@/lib/user-preference-service', () => ({
 jest.mock('@/lib/db', () => ({ db: {} }));
 
 import { GET } from '@/app/api/customer/route';
+import { createApiError } from '@/lib/api-error';
+import { listCustomerCompanyFiles } from '@/lib/customer-company-file-service';
 import { getCustomerOrderNameHistory } from '@/lib/customer-read-service';
 import { getUserPreferences } from '@/lib/user-preference-service';
 
@@ -89,4 +93,16 @@ describe('customer order history route', () => {
       },
     );
   });
+});
+
+it('returns the company-file scope denial as a 404 rather than an unhandled exception', async () => {
+  jest.mocked(listCustomerCompanyFiles).mockRejectedValueOnce(createApiError({
+    status: 404, code: 'RESOURCE_NOT_FOUND', message: '客户不存在或无权限',
+  }));
+  const response = await GET({
+    url: 'https://example.com/api/customer?action=company-files&customerId=foreign',
+    headers: { get: () => null },
+  } as never);
+  expect(response.status).toBe(404);
+  expect(await response.json()).toMatchObject({ success: false, code: 'RESOURCE_NOT_FOUND' });
 });

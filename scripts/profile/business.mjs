@@ -9,6 +9,7 @@ import { chromium } from '@playwright/test';
 import { ApiTestContext } from '../../tests/api/isolated/helpers/context.mjs';
 import signedReceipt from '../../tests/api/isolated/cases/65-receipt-generator-flow.case.mjs';
 import receiptApproval from '../../tests/api/isolated/cases/66-receipt-edit-approval.case.mjs';
+import companyFiles from '../../tests/api/isolated/cases/99-customer-company-files.case.mjs';
 const t=new ApiTestContext();
 assert.equal(new URL(t.baseUrl).hostname,'127.0.0.1');
 const meta=process.env.METRICS_DIR;
@@ -38,6 +39,15 @@ try{
   await measure('ocr-first-12MP',recognize);
   await measure('ocr-overlap-2',()=>Promise.all([recognize(),recognize()]));
   assert.equal(fs.readFileSync(path.join(meta,'ocr.jsonl'),'utf8').trim().split('\n').length,3);
+  if (process.env.PROFILE_CANDIDATE_FEATURES === '1') {
+    const fixture = new ApiTestContext();
+    const ocrLog = path.join(meta, 'ocr.jsonl');
+    const before = fs.statSync(ocrLog).size;
+    try {
+      await measure('company-files-no-ocr', () => companyFiles(fixture));
+      assert.equal(fs.statSync(ocrLog).size, before, 'neither company-file action may call OCR');
+    } finally { fixture.destroy(); }
+  }
   let receiptId;
   await measure('receipt-attach-and-download',async()=>{
     const r=await t.request('POST','/api/receipt',{json:{action:'confirm',imagePath:image.path,imageName:image.name,receiptNo:'PROFILE-OCR',

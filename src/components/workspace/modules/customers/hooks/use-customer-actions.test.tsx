@@ -246,6 +246,51 @@ describe('useCustomerActions', () => {
     expect(clearCustomerHistoryCache).toHaveBeenCalledTimes(1);
   });
 
+  it('distinguishes a successful save from a failed list refresh', async () => {
+    mockApiCall.mockResolvedValueOnce({ success: true, data: { id: 'cust-1' } });
+    const setImportOwnerId = jest.fn();
+    const setForm = jest.fn();
+
+    loadCustomers.mockRejectedValueOnce(new Error('Read failed'));
+    const { result } = renderHook(() => useCustomerActions({
+      tx,
+      isAdmin: true,
+      defaultOwnerId: 'admin-1',
+      importOwnerId: 'sales-1',
+      editing: null,
+      fixingTarget: null,
+      form: { ...formState, ownerId: 'sales-1', companyContact: 'Company contact desk' },
+      latestFailedRows: [],
+      loadCustomers,
+      loadFixes,
+      setOwnerOptions,
+      setImportOwnerId,
+      setForm,
+      setShowCreate,
+      setEditing,
+      setFixingTarget,
+      setCustomerImporting,
+      setCustomerImportRows,
+      setShowCustomerImportIssues,
+      setCustomerIssueSubmitting,
+      setCustomerImportMessage,
+      customerImportInputRef: { current: null },
+      resetForm,
+      resetImportTable,
+    }));
+
+    await act(async () => {
+      await result.current.handleCreateOrUpdate();
+    });
+
+    expect(setShowCreate).toHaveBeenCalledWith(false);
+    expect(setEditing).toHaveBeenCalledWith(null);
+    expect(resetForm).toHaveBeenCalled();
+    expect(loadCustomers).toHaveBeenCalled();
+    expect(window.alert).toHaveBeenCalledWith('客户已保存，但列表刷新失败，请重新加载列表。');
+    expect(window.alert).not.toHaveBeenCalledWith('保存失败');
+  });
+
   it('shows alert when create fails', async () => {
     mockApiCall.mockResolvedValueOnce({ success: false, error: '保存失败' });
     const setImportOwnerId = jest.fn();

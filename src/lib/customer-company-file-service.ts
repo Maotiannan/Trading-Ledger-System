@@ -1,5 +1,4 @@
 import { rm } from 'fs/promises';
-import { TextDecoder } from 'util';
 import {
   UploadedAssetAttachmentType,
   UploadedAssetCategory,
@@ -10,10 +9,7 @@ import { apiErrorCodes, createApiError } from '@/lib/api-error';
 import { customerAccessWhere } from '@/lib/customer-scope';
 import { db } from '@/lib/db';
 import { logger } from '@/lib/logger';
-import { recognizeCustomerCompanyDocument, recognizeCustomerCompanyText } from '@/lib/ocr';
-import { toOcrDataUrl } from '@/lib/ocr-input';
 import type { CurrentUser } from '@/lib/request-auth';
-import type { CustomerCompanyFileOcrResult } from '@/lib/types';
 import { resolveUploadedAssetAbsolutePath, stageUploadedAsset } from '@/lib/uploaded-asset-service';
 
 export type CustomerCompanyFileSummary = {
@@ -24,17 +20,6 @@ export type CustomerCompanyFileSummary = {
   sizeBytes: number;
   createdAt: string;
 };
-
-const EMPTY_OCR_RESULT: CustomerCompanyFileOcrResult = {
-  companyName: null,
-  companyAddress: null,
-  city: null,
-};
-
-function trimNullable(value: unknown): string | null {
-  const text = String(value ?? '').trim();
-  return text || null;
-}
 
 function ensureManager(currentUser: CurrentUser): void {
   if (currentUser.role !== UserRole.ADMIN && currentUser.role !== UserRole.SALES) {
@@ -85,59 +70,6 @@ function toFileSummary(row: {
   };
 }
 
-function isTextUpload(file: File): boolean {
-  const name = String(file.name || '').toLowerCase();
-  const mime = String(file.type || '').toLowerCase();
-  return mime.startsWith('text/') || name.endsWith('.txt');
-}
-
-function isUnsupportedOfficeUpload(file: File): boolean {
-  const name = String(file.name || '').toLowerCase();
-  return /\.(doc|docx|xls|xlsx)$/i.test(name);
-}
-
-async function recognizeCustomerFile(file: File): Promise<{ ocrResult: CustomerCompanyFileOcrResult; recognitionMessage: string | null }> {
-  if (isUnsupportedOfficeUpload(file)) {
-    return {
-      ocrResult: EMPTY_OCR_RESULT,
-      recognitionMessage: '文件已保存；当前Office文件类型暂不自动识别，请手动维护公司信息。',
-    };
-  }
-
-  try {
-    if (isTextUpload(file)) {
-      const buffer = Buffer.from(await file.arrayBuffer());
-      const text = new TextDecoder('utf-8', { fatal: false }).decode(buffer);
-      const result = await recognizeCustomerCompanyText(text);
-      return {
-        ocrResult: {
-          companyName: trimNullable(result.companyName),
-          companyAddress: trimNullable(result.companyAddress),
-          city: trimNullable(result.city),
-        },
-        recognitionMessage: null,
-      };
-    }
-
-    const ocrInput = await toOcrDataUrl(file);
-    const result = await recognizeCustomerCompanyDocument(ocrInput);
-    return {
-      ocrResult: {
-        companyName: trimNullable(result.companyName),
-        companyAddress: trimNullable(result.companyAddress),
-        city: trimNullable(result.city),
-      },
-      recognitionMessage: null,
-    };
-  } catch (error) {
-    logger.error('Customer company file OCR failed', { error, fileName: file.name, fileType: file.type });
-    return {
-      ocrResult: EMPTY_OCR_RESULT,
-      recognitionMessage: '文件已保存，但AI识别失败，请手动维护公司信息。',
-    };
-  }
-}
-
 export async function listCustomerCompanyFiles(currentUser: CurrentUser, customerId: string) {
   const customer = await getAccessibleCustomer(currentUser, customerId);
   const rows = await db.uploadedAsset.findMany({
@@ -164,10 +96,11 @@ export async function listCustomerCompanyFiles(currentUser: CurrentUser, custome
   };
 }
 
-export async function recognizeAndAttachCustomerCompanyFile(input: {
+export async function uploadAndAttachCustomerCompanyFile(input: {
   currentUser: CurrentUser;
   customerId: string;
   file: File;
+  legacyResponse?: boolean;
 }) {
   const customer = await getAccessibleCustomer(input.currentUser, input.customerId);
   const saved = await stageUploadedAsset({
@@ -176,7 +109,7 @@ export async function recognizeAndAttachCustomerCompanyFile(input: {
     createdBy: input.currentUser.id,
   });
 
-  const attachResult = await db.uploadedAsset.updateMany({
+  const attached = await db.uploadedAsset.update({
     where: {
       path: saved.path,
       status: UploadedAssetStatus.STAGED,
@@ -188,31 +121,21 @@ export async function recognizeAndAttachCustomerCompanyFile(input: {
       expiresAt: null,
     },
   });
-  if (attachResult.count !== 1) {
-    throw createApiError({ code: apiErrorCodes.INTERNAL_ERROR, status: 500, message: '客户公司文件绑定失败' });
-  }
-
-  const { ocrResult, recognitionMessage } = await recognizeCustomerFile(input.file);
 
   return {
     data: {
-      file: {
-        id: null,
-        path: saved.path,
-        name: saved.name,
-        mimeType: saved.mimeType,
-        sizeBytes: saved.sizeBytes,
-        createdAt: new Date().toISOString(),
-      },
-      ocrResult,
-      recognitionMessage,
-      currentValues: {
-        companyName: customer.companyName || '',
-        companyAddress: customer.companyAddress || '',
-        city: customer.city || '',
-      },
+      file: toFileSummary(attached),
+      ...(input.legacyResponse ? {
+        ocrResult: { companyName: null, companyAddress: null, city: null },
+        recognitionMessage: null,
+        currentValues: {
+          companyName: customer.companyName || '',
+          companyAddress: customer.companyAddress || '',
+          city: customer.city || '',
+        },
+      } : {}),
     },
-    message: recognitionMessage || '客户公司文件已上传并识别',
+    message: '客户公司文件已上传',
   };
 }
 

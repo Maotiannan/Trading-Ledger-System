@@ -9,11 +9,9 @@ import { db } from '@/lib/db';
 import {
   deleteCustomerCompanyFile,
   listCustomerCompanyFiles,
-  recognizeAndAttachCustomerCompanyFile,
+  uploadAndAttachCustomerCompanyFile,
 } from '@/lib/customer-company-file-service';
 import { stageUploadedAsset } from '@/lib/uploaded-asset-service';
-import { recognizeCustomerCompanyDocument } from '@/lib/ocr';
-import { toOcrDataUrl } from '@/lib/ocr-input';
 import { logger } from '@/lib/logger';
 
 jest.mock('fs/promises', () => ({ rm: jest.fn() }));
@@ -21,13 +19,11 @@ jest.mock('@/lib/uploaded-asset-service', () => ({
   stageUploadedAsset: jest.fn(),
   resolveUploadedAssetAbsolutePath: jest.fn((path: string) => `/abs${path}`),
 }));
-jest.mock('@/lib/ocr-input', () => ({ toOcrDataUrl: jest.fn() }));
-jest.mock('@/lib/ocr', () => ({ recognizeCustomerCompanyDocument: jest.fn() }));
 jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn() } }));
 jest.mock('@/lib/db', () => ({
   db: {
     customer: { findFirst: jest.fn() },
-    uploadedAsset: { findMany: jest.fn(), findFirst: jest.fn(), updateMany: jest.fn() },
+    uploadedAsset: { findMany: jest.fn(), findFirst: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
   },
 }));
 
@@ -65,15 +61,9 @@ describe('customer-company-file-service', () => {
       mimeType: 'application/pdf',
       sizeBytes: 12,
     });
-    (toOcrDataUrl as jest.Mock).mockResolvedValue('data:application/pdf;base64,abc');
-    (recognizeCustomerCompanyDocument as jest.Mock).mockResolvedValue({
-      companyName: 'NEW CO',
-      companyAddress: 'NEW ADDRESS',
-      city: 'NEW CITY',
-    });
     (db.uploadedAsset.updateMany as jest.Mock).mockResolvedValue({ count: 1 });
     (db.uploadedAsset.findMany as jest.Mock).mockResolvedValue([]);
-    (db.uploadedAsset.findFirst as jest.Mock).mockResolvedValue({
+    const asset = {
       id: 'asset-1',
       path: '/upload/images/customers/files/company.pdf',
       name: 'company.pdf',
@@ -81,43 +71,48 @@ describe('customer-company-file-service', () => {
       sizeBytes: 12,
       createdAt: new Date('2026-06-30T00:00:00.000Z'),
       attachedId: 'customer-1',
-    });
+    };
+    (db.uploadedAsset.findFirst as jest.Mock).mockResolvedValue(asset);
+    (db.uploadedAsset.update as jest.Mock).mockResolvedValue(asset);
     (rm as jest.Mock).mockResolvedValue(undefined);
   });
 
-  it('saves a company file, attaches it to the customer, and returns OCR fields with current values', async () => {
-    const result = await recognizeAndAttachCustomerCompanyFile({
-      currentUser: adminUser,
-      customerId: 'customer-1',
-      file: makeFile(),
-    });
+  it.each([
+    ['company.pdf', 'application/pdf'],
+    ['company.png', 'image/png'],
+    ['company.txt', 'text/plain'],
+    ['company.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+  ])('attaches %s and returns the persisted summary without reading it for OCR', async (name, type) => {
+    const file = makeFile(name, type);
+    const readBytes = jest.spyOn(file, 'arrayBuffer');
+    const result = await uploadAndAttachCustomerCompanyFile({ currentUser: adminUser, customerId: 'customer-1', file });
 
     expect(stageUploadedAsset).toHaveBeenCalledWith({
-      file: expect.anything(),
+      file,
       category: UploadedAssetCategory.CUSTOMER_FILE,
       createdBy: 'admin-1',
     });
-    expect(db.uploadedAsset.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({
-        path: '/upload/images/customers/files/company.pdf',
-        status: UploadedAssetStatus.STAGED,
-      }),
-      data: expect.objectContaining({
+    expect(db.uploadedAsset.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { path: '/upload/images/customers/files/company.pdf', status: UploadedAssetStatus.STAGED },
+      data: {
         status: UploadedAssetStatus.ATTACHED,
         attachedType: UploadedAssetAttachmentType.CUSTOMER_FILE,
         attachedId: 'customer-1',
-      }),
+        expiresAt: null,
+      },
     }));
-    expect(result.data.ocrResult).toEqual({
-      companyName: 'NEW CO',
-      companyAddress: 'NEW ADDRESS',
-      city: 'NEW CITY',
-    });
-    expect(result.data.currentValues).toEqual({
-      companyName: 'OLD CO',
-      companyAddress: 'OLD ADDRESS',
-      city: 'OLD CITY',
-    });
+    expect(result.data.file).toMatchObject({ id: 'asset-1', createdAt: '2026-06-30T00:00:00.000Z' });
+    expect(result.data).not.toHaveProperty('ocrResult');
+    expect(readBytes).not.toHaveBeenCalled();
+  });
+
+  it('leaves staged data for recovery rather than deleting bytes on an uncertain attach failure', async () => {
+    const error = new Error('connection dropped');
+    (db.uploadedAsset.update as jest.Mock).mockRejectedValueOnce(error);
+    await expect(uploadAndAttachCustomerCompanyFile({
+      currentUser: adminUser, customerId: 'customer-1', file: makeFile(),
+    })).rejects.toBe(error);
+    expect(rm).not.toHaveBeenCalled();
   });
 
   it('lists only attached company files for the accessible customer', async () => {

@@ -30,9 +30,10 @@ import {
 import {
   deleteCustomerCompanyFile,
   listCustomerCompanyFiles,
-  recognizeAndAttachCustomerCompanyFile,
+  uploadAndAttachCustomerCompanyFile,
 } from '@/lib/customer-company-file-service';
 import { logger } from '@/lib/logger';
+import { UploadValidationError } from '@/lib/upload';
 import { getUserPreferences } from '@/lib/user-preference-service';
 
 function trimStr(value: unknown): string {
@@ -158,8 +159,16 @@ export const GET = withAuth(async (request: NextRequest, currentUser) => {
   }
 
   if (action === 'company-files') {
-    const result = await listCustomerCompanyFiles(currentUser, trimStr(searchParams.get('customerId')));
-    return createApiSuccessResponse(result, request);
+    try {
+      const result = await listCustomerCompanyFiles(currentUser, trimStr(searchParams.get('customerId')));
+      return createApiSuccessResponse(result, request);
+    } catch (error) {
+      return toApiErrorResponse(error, {
+        code: apiErrorCodes.INTERNAL_ERROR,
+        status: 500,
+        message: '服务器错误',
+      }, request);
+    }
   }
 
   if (action === 'import-template') {
@@ -218,17 +227,21 @@ export const POST = withAuth(async (request: NextRequest, currentUser) => {
     if (contentType.includes('multipart/form-data')) {
       const formData = await request.formData();
       const action = trimStr(formData.get('action'));
-      if (action === 'recognize-company-file') {
+      if (action === 'upload-company-file' || action === 'recognize-company-file') {
         const file = formData.get('file');
         if (!(file instanceof File)) {
           return badRequest('请上传客户公司文件', apiErrorCodes.INVALID_FILE_TYPE, undefined, request);
         }
-        const result = await recognizeAndAttachCustomerCompanyFile({
+        const saveStartedAt = performance.now();
+        const result = await uploadAndAttachCustomerCompanyFile({
           currentUser,
           customerId: trimStr(formData.get('customerId')),
           file,
+          legacyResponse: action === 'recognize-company-file',
         });
-        return createApiSuccessResponse(result, request);
+        const response = createApiSuccessResponse(result, request);
+        response.headers.set('Server-Timing', `company_file_save;dur=${(performance.now() - saveStartedAt).toFixed(1)}`);
+        return response;
       }
 
       if (action !== 'import-excel') {
@@ -399,6 +412,9 @@ export const POST = withAuth(async (request: NextRequest, currentUser) => {
 
     return badRequest('未知操作', apiErrorCodes.INVALID_ACTION, { action }, request);
   } catch (error) {
+    if (error instanceof UploadValidationError) {
+      return badRequest(error.message, apiErrorCodes.INVALID_FILE_TYPE, undefined, request);
+    }
     logger.error('Customer POST error', error);
     return toApiErrorResponse(error, {
       code: apiErrorCodes.INTERNAL_ERROR,

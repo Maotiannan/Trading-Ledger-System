@@ -203,7 +203,7 @@ export function CustomerList({
                     </TableCell>
                   )}
                   <TableCell>
-                    <Button size="sm" variant="ghost" onClick={() => onEdit(row)}>
+                    <Button size="sm" variant="ghost" aria-label={tx('编辑客户', 'Edit customer')} onClick={() => onEdit(row)}>
                       <Pencil className="h-4 w-4" />
                     </Button>
                     {isAdmin && (

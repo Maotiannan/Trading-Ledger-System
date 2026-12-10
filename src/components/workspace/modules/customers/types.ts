@@ -41,15 +41,3 @@ export type CustomerCompanyFileSummary = {
   sizeBytes: number;
   createdAt: string;
 };
-
-export type CustomerCompanyFileOverwriteField = {
-  key: 'companyName' | 'companyAddress' | 'city';
-  label: string;
-  currentValue: string;
-  nextValue: string;
-  selected: boolean;
-};
-
-export type CustomerCompanyFileOverwriteProposal = {
-  fields: CustomerCompanyFileOverwriteField[];
-};

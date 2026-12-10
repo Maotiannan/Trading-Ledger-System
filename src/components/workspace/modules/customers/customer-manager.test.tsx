@@ -1,14 +1,10 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { CustomerManager } from './customer-manager';
 import { apiCall } from '@/components/workspace/shared';
 
 const mockSaveOrderPageSize = jest.fn();
 const mockSaveReceiptPageSize = jest.fn();
-const mockRequestGuard = {
-  nextToken: jest.fn(() => Symbol('request')),
-  isLatest: jest.fn(() => true),
-};
 const mockLoadOwnerOptions = jest.fn(async () => undefined);
 const mockHandleCreateOrUpdate = jest.fn();
 const mockHandleDelete = jest.fn();
@@ -35,7 +31,7 @@ jest.mock('@/components/workspace/shared', () => ({
   rememberPrefetchedApiResult: jest.fn((_: string, result: unknown) => result),
   getApiErrorMessage: jest.fn((error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback)),
   getErrorMessage: jest.fn((error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback)),
-  useLatestRequestGuard: () => mockRequestGuard,
+  useLatestRequestGuard: jest.requireActual('@/components/workspace/hooks/use-latest-request-guard').useLatestRequestGuard,
   useUiText: () => (zh: string) => zh,
 }));
 
@@ -99,7 +95,10 @@ jest.mock('./hooks', () => ({
 }));
 
 jest.mock('./components', () => ({
-  CustomerToolbar: () => null,
+  CustomerToolbar: ({ search, onSearchChange, onSearchSubmit }: import('./components/customer-toolbar').CustomerToolbarProps) => (
+    <input aria-label="customer search" value={search} onChange={(event) => onSearchChange(event.currentTarget.value)}
+      onKeyDown={(event) => { if (event.key === 'Enter') onSearchSubmit?.(event.currentTarget.value); }} />
+  ),
   CustomerFixDialog: () => null,
   CustomerFixQueue: () => null,
   CustomerFormDialog: () => null,
@@ -129,15 +128,18 @@ jest.mock('./components', () => ({
     </div>
   ) : null,
   CustomerList: ({
+    customers,
     onOpenConsignees,
     onOpenOrderNameHistory,
     onOpenNotificationEmails,
   }: {
+    customers: Array<Record<string, unknown>>;
     onOpenConsignees: (row: Record<string, unknown>) => void;
     onOpenOrderNameHistory: (row: Record<string, unknown>, orderName: string) => void;
     onOpenNotificationEmails: (row: Record<string, unknown>) => void;
   }) => (
     <>
+      <span data-testid="customer-results">{customers.map(row => String(row.name)).join(",")}</span>
       <button type="button" onClick={() => onOpenConsignees({ id: 'customer-1', mark: 'MAB', name: 'Customer' })}>
         open consignees
       </button>
@@ -431,5 +433,47 @@ describe('CustomerManager order history pagination', () => {
     await waitFor(() => expect(mockApiCall).toHaveBeenCalledWith(expect.stringContaining(
       'orderPage=1&orderPageSize=15&receiptPage=1&receiptPageSize=5',
     )));
+  });
+});
+
+describe('CustomerManager search', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.useFakeTimers();
+  });
+  afterEach(() => jest.useRealTimers());
+
+  it('debounces typing, ignores a late response before the debounce, and deduplicates Enter', async () => {
+    let resolveOld!: (result: unknown) => void;
+    let resolveNext!: (result: unknown) => void;
+    const old = new Promise(resolve => { resolveOld = resolve; });
+    const next = new Promise(resolve => { resolveNext = resolve; });
+    mockApiCall.mockImplementation((endpoint: string) => {
+      if (endpoint === 'customer?search=old') return old;
+      if (endpoint === 'customer?search=new') return next;
+      return Promise.resolve({ success: true, data: endpoint === 'customer' ? [{ name: 'Initial' }] : {} });
+    });
+
+    render(<CustomerManager />);
+    const field = screen.getByLabelText('customer search');
+    await act(async () => undefined);
+    fireEvent.change(field, { target: { value: 'old' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    fireEvent.change(field, { target: { value: 'n' } });
+    fireEvent.change(field, { target: { value: 'ne' } });
+    fireEvent.change(field, { target: { value: 'new' } });
+    await act(async () => resolveOld({ success: true, data: [{ name: 'Old response' }] }));
+    expect(screen.getByTestId('customer-results')).toHaveTextContent('Initial');
+    expect(mockApiCall.mock.calls.map(([endpoint]) => endpoint)).toEqual(['customer', 'customer/fixes', 'customer?search=old']);
+    await act(async () => { jest.advanceTimersByTime(275); });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await act(async () => resolveNext({ success: true, data: [{ name: 'New response' }] }));
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(screen.getByTestId('customer-results')).toHaveTextContent('New response');
+    expect(mockApiCall.mock.calls.map(([endpoint]) => endpoint)).toEqual([
+      'customer', 'customer/fixes', 'customer?search=old', 'customer?search=new',
+    ]);
+    expect(mockLoadOwnerOptions).toHaveBeenCalledTimes(1);
   });
 });

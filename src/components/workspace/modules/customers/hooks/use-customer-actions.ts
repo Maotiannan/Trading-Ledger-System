@@ -30,7 +30,7 @@ export type CustomerActionDeps = {
   fixExistingCustomerId?: string;
   form: CustomerFormState;
   latestFailedRows: CustomerImportRowView[];
-  loadCustomers: () => Promise<void>;
+  loadCustomers: () => Promise<boolean | void>;
   loadFixes: () => Promise<void>;
   setOwnerOptions: (options: CustomerOwnerOption[]) => void;
   setImportOwnerId: (value: string | ((prev: string) => string)) => void;
@@ -95,6 +95,7 @@ export function useCustomerActions({
   }, [defaultOwnerId, isAdmin, setForm, setImportOwnerId, setOwnerOptions]);
 
   const handleCreateOrUpdate = useCallback(async () => {
+    let phoneConflict: boolean;
     try {
       const payload = {
         ...(editing ? { action: 'update', id: editing.id } : { action: 'create' }),
@@ -118,18 +119,25 @@ export function useCustomerActions({
         alert(getErrorMessage(result, tx('保存失败', 'Save failed')));
         return;
       }
-      setShowCreate(false);
-      setEditing(null);
-      invalidateLedgerData();
-      resetForm();
-      await loadCustomers();
-      if (result.data?.phoneConflict) {
-        alert(tx('手机号冲突，请修改', 'Phone number conflict, please update it.'));
-      }
+      phoneConflict = Boolean(result.data?.phoneConflict);
     } catch (error) {
       alert(getErrorMessage(error, tx('保存失败', 'Save failed')));
+      return;
     }
-  }, [defaultOwnerId, editing, form, importOwnerId, isAdmin, loadCustomers, resetForm, setEditing, setShowCreate, tx]);
+
+    setShowCreate(false);
+    setEditing(null);
+    invalidateLedgerData();
+    resetForm();
+    void loadFixes().catch(() => undefined);
+    const refreshed = await loadCustomers().catch(() => false);
+    if (refreshed === false) {
+      alert(tx('客户已保存，但列表刷新失败，请重新加载列表。', 'Customer saved, but the list could not be refreshed. Reload the list.'));
+    }
+    if (phoneConflict) {
+      alert(tx('手机号冲突，请修改', 'Phone number conflict, please update it.'));
+    }
+  }, [defaultOwnerId, editing, form, importOwnerId, isAdmin, loadCustomers, loadFixes, resetForm, setEditing, setShowCreate, tx]);
 
   const handleDelete = useCallback(async (id: string) => {
     if (!isAdmin) return;
@@ -237,6 +245,7 @@ export function useCustomerActions({
       resetImportTable();
       setCustomerImportMessage(String(result?.message || getApiErrorMessage(result, tx('导入完成', 'Import completed'))));
       setShowCustomerImportIssues(true);
+      void loadFixes().catch(() => undefined);
       await loadCustomers();
     } catch (error) {
       alert(getErrorMessage(error, tx('导入失败', 'Import failed')));
@@ -250,6 +259,7 @@ export function useCustomerActions({
     importOwnerId,
     isAdmin,
     loadCustomers,
+    loadFixes,
     resetImportTable,
     setCustomerImportMessage,
     setCustomerImportRows,
@@ -297,6 +307,7 @@ export function useCustomerActions({
       }
       setCustomerImportRows((prev) => mergeCustomerImportRowViews(prev, fallbackResults));
       setCustomerImportMessage(String(result?.message || getApiErrorMessage(result, tx('重试完成', 'Retry completed'))));
+      void loadFixes().catch(() => undefined);
       await loadCustomers();
     } catch (error) {
       alert(getErrorMessage(error, tx('导入失败', 'Import failed')));
@@ -309,6 +320,7 @@ export function useCustomerActions({
     isAdmin,
     latestFailedRows,
     loadCustomers,
+    loadFixes,
     setCustomerImportMessage,
     setCustomerImportRows,
     setCustomerIssueSubmitting,

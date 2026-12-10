@@ -1,12 +1,10 @@
 'use client';
 
-import { useRequestText } from '@/components/workspace/hooks/use-request-text';
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useStore } from '@/lib/store';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   apiCall,
-  apiUploadCall,
   getApiErrorMessage,
   getErrorMessage,
   peekPrefetchedApiResult,
@@ -30,7 +28,6 @@ import {
   type CustomerOrderHistory,
 } from './components';
 import type { CustomerNotificationEmailItem, CustomerNotificationLanguage, CustomerOwnerOption } from './types';
-import type { CustomerCompanyFileOverwriteProposal, CustomerCompanyFileSummary } from './types';
 import { useCustomerActions, useCustomerForms, useCustomerImportColumns } from './hooks';
 import { useListPageSizePreference } from '@/components/workspace/modules/shared/use-list-page-size-preference';
 import { parseNotificationEmail } from '@/lib/email/email-address';
@@ -79,6 +76,9 @@ export function CustomerManager() {
   const [fixExistingCustomerId, setFixExistingCustomerId] = useState('');
   const [fixCustomerSearching, setFixCustomerSearching] = useState(false);
   const [search, setSearch] = useState('');
+  const searchInput = useRef('');
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const requestedSearch = useRef<{ query: string; token: number } | null>(null);
   const [orderHistoryOpen, setOrderHistoryOpen] = useState(false);
   const [orderHistoryLoading, setOrderHistoryLoading] = useState(false);
   const [orderHistoryError, setOrderHistoryError] = useState('');
@@ -99,11 +99,8 @@ export function CustomerManager() {
   const [notificationEmailLoading, setNotificationEmailLoading] = useState(false);
   const [notificationEmailSubmitting, setNotificationEmailSubmitting] = useState(false);
   const [notificationEmailError, setNotificationEmailError] = useState('');
-  const [companyFiles, setCompanyFiles] = useState<CustomerCompanyFileSummary[]>([]);
-  const [companyFileUploading, setCompanyFileUploading] = useState(false);
-  const [companyFileError, setCompanyFileError] = useState('');
-  const [companyFileProposal, setCompanyFileProposal] = useState<CustomerCompanyFileOverwriteProposal | null>(null);
   const customerRequestGuard = useLatestRequestGuard();
+  const fixesRequestGuard = useLatestRequestGuard();
   const orderHistoryRequestGuard = useLatestRequestGuard();
   const notificationEmailRequestGuard = useLatestRequestGuard();
   const {
@@ -147,25 +144,57 @@ export function CustomerManager() {
   const customerImportTable = useImportResultTable(customerImportRows);
   const customerImportColumns = useCustomerImportColumns(updateCustomerImportIssue);
 
-  const loadCustomers = useCallback(async (searchOverride?: string) => {
-    const requestToken = customerRequestGuard.nextToken();
-    const trimmedSearch = (searchOverride ?? search).trim();
-    const endpoint = `customer${trimmedSearch ? `?search=${encodeURIComponent(trimmedSearch)}` : ''}`;
-    const cachedResult = trimmedSearch ? null : peekPrefetchedApiResult<{ success?: boolean; data?: Array<Record<string, unknown>> }>(endpoint);
-    if (cachedResult?.success && Array.isArray(cachedResult.data)) {
-      if (customerRequestGuard.isLatest(requestToken)) {
-        setCustomers(cachedResult.data);
+  const requestCustomers = useCallback(async (query: string, force = false) => {
+    const previous = requestedSearch.current;
+    if (!force && previous?.query === query && customerRequestGuard.isLatest(previous.token)) return true;
+    const token = customerRequestGuard.nextToken();
+    requestedSearch.current = { query, token };
+    const endpoint = query ? `customer?search=${encodeURIComponent(query)}` : 'customer';
+    const cached = query ? null : peekPrefetchedApiResult<{ success?: boolean; data?: Array<Record<string, unknown>> }>(endpoint);
+    if (cached?.success && Array.isArray(cached.data) && customerRequestGuard.isLatest(token)) {
+      setCustomers(cached.data);
+    }
+    try {
+      const result = await apiCall(endpoint);
+      if (!customerRequestGuard.isLatest(token)) return true;
+      if (result.success) {
+        setCustomers(Array.isArray(result.data) ? result.data : []);
+        if (!query) rememberPrefetchedApiResult(endpoint, result);
+        return true;
       }
+    } catch {
+      if (!customerRequestGuard.isLatest(token)) return true;
     }
-    const result = await apiCall(endpoint);
-    if (!customerRequestGuard.isLatest(requestToken)) return;
-    if (result.success) setCustomers(Array.isArray(result.data) ? result.data : []);
-    if (result.success && !trimmedSearch) {
-      rememberPrefetchedApiResult(endpoint, result);
+    requestedSearch.current = null;
+    return false;
+  }, [customerRequestGuard]);
+
+  const loadCustomers = useCallback(() => {
+    clearTimeout(searchTimer.current);
+    return requestCustomers(searchInput.current, true);
+  }, [requestCustomers]);
+
+  const updateSearch = (value: string, immediate = false) => {
+    setSearch(value);
+    const query = value.trim();
+    const changed = query !== searchInput.current;
+    if (changed) {
+      searchInput.current = query;
+      // Invalidate as soon as the input changes, not when the debounce expires.
+      customerRequestGuard.nextToken();
+    } else if (!immediate) {
+      return;
     }
-  }, [customerRequestGuard, search]);
+    clearTimeout(searchTimer.current);
+    if (immediate) {
+      void requestCustomers(query);
+    } else {
+      searchTimer.current = setTimeout(() => void requestCustomers(query), 275);
+    }
+  };
 
   const loadFixes = useCallback(async () => {
+    const token = fixesRequestGuard.nextToken();
     const endpoint = 'customer/fixes';
     const cachedResult = peekPrefetchedApiResult<{ success?: boolean; data?: { orders?: Array<Record<string, unknown>>; receipts?: Array<Record<string, unknown>> } }>(endpoint);
     if (cachedResult?.success && cachedResult.data) {
@@ -173,12 +202,12 @@ export function CustomerManager() {
       setFixReceipts(Array.isArray(cachedResult.data.receipts) ? cachedResult.data.receipts : []);
     }
     const result = await apiCall(endpoint);
-    if (result.success && result.data) {
+    if (fixesRequestGuard.isLatest(token) && result.success && result.data) {
       setFixOrders(Array.isArray(result.data.orders) ? result.data.orders : []);
       setFixReceipts(Array.isArray(result.data.receipts) ? result.data.receipts : []);
       rememberPrefetchedApiResult(endpoint, result);
     }
-  }, []);
+  }, [fixesRequestGuard]);
 
   const {
     loadOwnerOptions,
@@ -218,12 +247,17 @@ export function CustomerManager() {
   });
 
   useEffect(() => {
-    void Promise.resolve().then(() => {
-      void loadCustomers();
-      void loadFixes();
-      void loadOwnerOptions();
-    });
-  }, [loadCustomers, loadFixes, loadOwnerOptions]);
+    void loadCustomers();
+    return () => {
+      clearTimeout(searchTimer.current);
+      customerRequestGuard.nextToken();
+    };
+  }, [customerRequestGuard, defaultOwnerId, loadCustomers]);
+
+  useEffect(() => {
+    void loadFixes().catch(() => undefined);
+    void loadOwnerOptions().catch(() => undefined);
+  }, [loadFixes, loadOwnerOptions]);
 
   useEffect(() => {
     if (!fixingTarget) {
@@ -282,129 +316,6 @@ export function CustomerManager() {
       return rowTokens.some((token) => phoneTokens.includes(token));
     });
   })();
-  const editingCustomerId = editing ? String(editing.id || '') : '';
-
-  const requestText = useRequestText(tx);
-  const loadCompanyFiles = useCallback(async (customerId: string) => {
-    const id = customerId.trim();
-    if (!id) {
-      setCompanyFiles([]);
-      return;
-    }
-    try {
-      const result = await apiCall(`customer?action=company-files&customerId=${encodeURIComponent(id)}`);
-      if (result.success && Array.isArray(result.data)) {
-        setCompanyFiles(result.data as CustomerCompanyFileSummary[]);
-      }
-    } catch (error) {
-      setCompanyFileError(getApiErrorMessage(error, requestText('加载客户公司文件失败', 'Failed to load customer company files.')));
-    }
-  }, [requestText]);
-
-  useEffect(() => {
-    if (!editingCustomerId) {
-      setCompanyFiles((prev) => (prev.length > 0 ? [] : prev));
-      setCompanyFileError((prev) => (prev ? '' : prev));
-      setCompanyFileProposal((prev) => (prev ? null : prev));
-      return;
-    }
-    void loadCompanyFiles(editingCustomerId);
-  }, [editingCustomerId, loadCompanyFiles]);
-
-  const buildCompanyFileProposal = useCallback((ocrResult: Record<string, unknown>) => {
-    const labels = {
-      companyName: 'COMPANY_NAME',
-      companyAddress: 'COMPANY_ADDRESS',
-      city: 'CITY',
-    } as const;
-    const keys = Object.keys(labels) as Array<keyof typeof labels>;
-    const proposalFields: CustomerCompanyFileOverwriteProposal['fields'] = [];
-    const directPatch: Partial<typeof form> = {};
-
-    for (const key of keys) {
-      const nextValue = String(ocrResult[key] || '').trim();
-      if (!nextValue) continue;
-      const currentValue = String(form[key] || '').trim();
-      if (!currentValue) {
-        directPatch[key] = nextValue;
-      } else if (currentValue !== nextValue) {
-        proposalFields.push({
-          key,
-          label: labels[key],
-          currentValue,
-          nextValue,
-          selected: true,
-        });
-      }
-    }
-
-    if (Object.keys(directPatch).length > 0) {
-      setForm((prev) => ({ ...prev, ...directPatch }));
-    }
-    setCompanyFileProposal(proposalFields.length > 0 ? { fields: proposalFields } : null);
-  }, [form, setForm]);
-
-  const handleCompanyFileUpload = useCallback(async (file: File) => {
-    const customerId = editing ? String(editing.id || '') : '';
-    if (!customerId) return;
-    setCompanyFileUploading(true);
-    setCompanyFileError('');
-    try {
-      const formData = new FormData();
-      formData.append('action', 'recognize-company-file');
-      formData.append('customerId', customerId);
-      formData.append('file', file);
-      const result = await apiUploadCall('customer', formData);
-      if (!result.success) throw result;
-      await loadCompanyFiles(customerId);
-      const data = (result.data && typeof result.data === 'object') ? result.data as Record<string, unknown> : {};
-      const ocrResult = (data.ocrResult && typeof data.ocrResult === 'object') ? data.ocrResult as Record<string, unknown> : {};
-      const recognitionMessage = String(data.recognitionMessage || '').trim();
-      if (recognitionMessage) {
-        setCompanyFileError(recognitionMessage);
-      }
-      buildCompanyFileProposal(ocrResult);
-    } catch (error) {
-      setCompanyFileError(getApiErrorMessage(error, tx('上传客户公司文件失败', 'Failed to upload customer company file.')));
-    } finally {
-      setCompanyFileUploading(false);
-    }
-  }, [buildCompanyFileProposal, editing, loadCompanyFiles, tx]);
-
-  const handleCompanyFileDelete = useCallback(async (assetId: string) => {
-    const customerId = editing ? String(editing.id || '') : '';
-    if (!customerId || !assetId) return;
-    setCompanyFileUploading(true);
-    setCompanyFileError('');
-    try {
-      const result = await apiCall('customer', {
-        method: 'POST',
-        body: JSON.stringify({ action: 'delete-company-file', assetId }),
-      });
-      if (!result.success) throw result;
-      await loadCompanyFiles(customerId);
-    } catch (error) {
-      setCompanyFileError(getApiErrorMessage(error, tx('删除客户公司文件失败', 'Failed to delete customer company file.')));
-    } finally {
-      setCompanyFileUploading(false);
-    }
-  }, [editing, loadCompanyFiles, tx]);
-
-  const applyCompanyFileOcrProposal = useCallback((keys: Array<CustomerCompanyFileOverwriteProposal['fields'][number]['key']>) => {
-    if (!companyFileProposal) return;
-    const selected = new Set(keys);
-    const patch: Partial<typeof form> = {};
-    for (const field of companyFileProposal.fields) {
-      if (selected.has(field.key)) {
-        patch[field.key] = field.nextValue;
-      }
-    }
-    if (Object.keys(patch).length > 0) {
-      setForm((prev) => ({ ...prev, ...patch }));
-    }
-    setCompanyFileProposal(null);
-  }, [companyFileProposal, setForm]);
-
   const loadOrderNameHistory = useCallback(async (
     target: { customerId: string; orderName: string },
     pagination: {
@@ -752,11 +663,8 @@ export function CustomerManager() {
         tx={tx}
         inputRef={customerImportInputRef}
         onFileChange={(file) => void handleCustomerExcelImport(file)}
-        onSearchChange={setSearch}
-        onSearchSubmit={(value) => {
-          setSearch(value);
-          void loadCustomers(value);
-        }}
+        onSearchChange={updateSearch}
+        onSearchSubmit={(value) => updateSearch(value, true)}
         onImportOwnerChange={setImportOwnerId}
         onDownloadTemplate={downloadCustomerImportTemplate}
         onOpenImport={() => customerImportInputRef.current?.click()}
@@ -810,18 +718,11 @@ export function CustomerManager() {
         ownerOptions={ownerOptions}
         tx={tx}
         phoneConflict={formPhoneConflict}
+        accountId={user?.id}
         phoneConflictMessage={phoneConflictMessage}
-        companyFiles={companyFiles}
-        companyFileUploading={companyFileUploading}
-        companyFileError={companyFileError}
-        companyFileProposal={companyFileProposal}
         onOpenChange={setShowCreate}
         onFormChange={(updater) => setForm(updater)}
         onSubmit={handleCreateOrUpdate}
-        onCompanyFileUpload={handleCompanyFileUpload}
-        onCompanyFileDelete={handleCompanyFileDelete}
-        onApplyCompanyFileOcrProposal={applyCompanyFileOcrProposal}
-        onDismissCompanyFileOcrProposal={() => setCompanyFileProposal(null)}
       />
 
       <CustomerFixDialog

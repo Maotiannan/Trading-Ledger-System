@@ -263,7 +263,7 @@ GET /api/upload-image?path=/upload/images/...
 
 普通业务图片上传支持 JPG、JPEG、PNG、WEBP、HEIC、HEIF。
 
-SWIFT、Payment Agent 附件和客户公司文件额外支持 PDF、DOC、DOCX、XLS、XLSX、TXT。客户公司文件的自动识别优先支持图片、PDF 和 TXT；Office 文件先保存绑定，暂不自动识别。
+SWIFT、Payment Agent 附件和客户公司文件额外支持 PDF、DOC、DOCX、XLS、XLSX、TXT。客户公司文件只校验、追加保存和绑定，不调用 OCR 或自动填写客户资料。新版页面使用 `upload-company-file`，上传响应的 `data.file` 包含已保存的 ID 和创建时间；旧 `recognize-company-file` 入口仍可上传，返回空 OCR 字段及 `recognitionMessage: null`。收据、付款明细和 SWIFT 的识别不变。
 
 系统会检查文件扩展名和文件内容是否匹配，避免伪装文件进入业务链路。
 

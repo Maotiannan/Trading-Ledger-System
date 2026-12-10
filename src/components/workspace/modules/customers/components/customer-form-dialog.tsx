@@ -1,90 +1,13 @@
 'use client';
 
-import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
-import type {
-  CustomerCompanyFileOverwriteProposal,
-  CustomerCompanyFileSummary,
-  CustomerFormState,
-  CustomerOwnerOption,
-} from '../types';
-
-type CustomerCompanyFileOverwriteKey = CustomerCompanyFileOverwriteProposal['fields'][number]['key'];
-
-function CustomerCompanyFileOverwritePanel({
-  proposal,
-  tx,
-  onApply,
-  onDismiss,
-}: {
-  proposal: CustomerCompanyFileOverwriteProposal;
-  tx: (zh: string, en: string) => string;
-  onApply?: (keys: CustomerCompanyFileOverwriteKey[]) => void;
-  onDismiss?: () => void;
-}) {
-  const [selectedOverwriteKeys, setSelectedOverwriteKeys] = useState<CustomerCompanyFileOverwriteKey[]>(
-    () => proposal.fields.filter((field) => field.selected).map((field) => field.key),
-  );
-  const selectedOverwriteKeySet = useMemo(() => new Set(selectedOverwriteKeys), [selectedOverwriteKeys]);
-
-  const toggleOverwriteKey = (key: CustomerCompanyFileOverwriteKey, checked: boolean) => {
-    setSelectedOverwriteKeys((prev) => {
-      if (checked) return Array.from(new Set([...prev, key]));
-      return prev.filter((item) => item !== key);
-    });
-  };
-
-  return (
-    <div className="rounded-lg border border-amber-200 bg-amber-50 p-4">
-      <section
-        role="dialog"
-        aria-labelledby="customer-company-file-overwrite-title"
-        className="space-y-4"
-      >
-        <div className="mb-4 space-y-2">
-          <h2 id="customer-company-file-overwrite-title" className="text-lg font-semibold">
-            {tx('确认是否覆盖客户信息', 'Confirm customer field overwrite')}
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            {tx('AI识别结果不会自动覆盖已有信息，请逐项确认。', 'AI results will not overwrite existing values automatically. Confirm each field.')}
-          </p>
-        </div>
-        <div className="space-y-3">
-          {proposal.fields.map((field) => (
-            <label key={field.key} className="flex items-start gap-3 rounded-md border p-3 text-sm">
-              <input
-                type="checkbox"
-                className="mt-1"
-                checked={selectedOverwriteKeySet.has(field.key)}
-                onChange={(event) => toggleOverwriteKey(field.key, event.target.checked)}
-              />
-              <span className="min-w-0 flex-1 space-y-1">
-                <span className="block font-medium">{field.label}</span>
-                <span className="grid gap-1 md:grid-cols-2">
-                  <span className="rounded bg-muted px-2 py-1">
-                    {tx('原值', 'Current')}: <span className="font-medium">{field.currentValue || '-'}</span>
-                  </span>
-                  <span className="rounded bg-emerald-50 px-2 py-1 text-emerald-900">
-                    {tx('识别值', 'Recognized')}: <span className="font-medium">{field.nextValue || '-'}</span>
-                  </span>
-                </span>
-              </span>
-            </label>
-          ))}
-        </div>
-        <div className="mt-5 flex justify-end gap-2">
-          <Button variant="outline" onClick={() => onDismiss?.()}>{tx('不覆盖', 'Do not overwrite')}</Button>
-          <Button onClick={() => onApply?.(selectedOverwriteKeys)}>{tx('应用所选覆盖', 'Apply selected overwrites')}</Button>
-        </div>
-      </section>
-    </div>
-  );
-}
+import type { CustomerFormState, CustomerOwnerOption } from '../types';
+import { CustomerCompanyFiles } from './customer-company-files';
 
 export type CustomerFormDialogProps = {
   open: boolean;
@@ -95,17 +18,10 @@ export type CustomerFormDialogProps = {
   tx: (zh: string, en: string) => string;
   phoneConflict: boolean;
   phoneConflictMessage: string;
-  companyFiles?: CustomerCompanyFileSummary[];
-  companyFileUploading?: boolean;
-  companyFileError?: string;
-  companyFileProposal?: CustomerCompanyFileOverwriteProposal | null;
+  accountId?: string;
   onOpenChange: (open: boolean) => void;
   onFormChange: (updater: (prev: CustomerFormState) => CustomerFormState) => void;
   onSubmit: () => void;
-  onCompanyFileUpload?: (file: File) => void;
-  onCompanyFileDelete?: (assetId: string) => void;
-  onApplyCompanyFileOcrProposal?: (keys: Array<CustomerCompanyFileOverwriteProposal['fields'][number]['key']>) => void;
-  onDismissCompanyFileOcrProposal?: () => void;
 };
 
 export function CustomerFormDialog({
@@ -117,22 +33,12 @@ export function CustomerFormDialog({
   tx,
   phoneConflict,
   phoneConflictMessage,
-  companyFiles = [],
-  companyFileUploading = false,
-  companyFileError = '',
-  companyFileProposal = null,
+  accountId,
   onOpenChange,
   onFormChange,
   onSubmit,
-  onCompanyFileUpload,
-  onCompanyFileDelete,
-  onApplyCompanyFileOcrProposal,
-  onDismissCompanyFileOcrProposal,
 }: CustomerFormDialogProps) {
-  const proposalKey = useMemo(
-    () => companyFileProposal?.fields.map((field) => `${field.key}:${field.currentValue}->${field.nextValue}:${field.selected}`).join('|') || '',
-    [companyFileProposal],
-  );
+  const customerId = open ? String(editing?.id || '') : '';
 
   return (
     <>
@@ -248,68 +154,8 @@ export function CustomerFormDialog({
                 </div>
               </>
             )}
-            {editing && (
-              <div className="space-y-3 rounded-md border p-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-sm font-medium">{tx('公司文件', 'Company Files')}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {tx('新文件会追加保存，不会覆盖旧文件。', 'New files are appended and never overwrite old files.')}
-                    </p>
-                  </div>
-                  <div>
-                    <Label htmlFor="customer-company-file-upload" className="sr-only">
-                      {tx('上传公司文件', 'Upload company file')}
-                    </Label>
-                    <Input
-                      id="customer-company-file-upload"
-                      aria-label={tx('上传公司文件', 'Upload company file')}
-                      type="file"
-                      accept="image/*,.pdf,.txt,.doc,.docx,.xls,.xlsx"
-                      disabled={companyFileUploading}
-                      onChange={(event) => {
-                        const file = event.target.files?.[0];
-                        if (file) onCompanyFileUpload?.(file);
-                        event.target.value = '';
-                      }}
-                    />
-                  </div>
-                </div>
-                {companyFileError && <p className="text-sm text-red-600">{companyFileError}</p>}
-                <div className="space-y-2">
-                  {companyFiles.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">{tx('当前没有公司文件', 'No company files yet.')}</p>
-                  ) : companyFiles.map((file) => (
-                    <div key={file.id} className="flex min-w-0 items-center justify-between gap-2 rounded-md bg-muted/50 px-3 py-2 text-sm">
-                      <div className="min-w-0">
-                        <p className="truncate font-medium">{file.name}</p>
-                        <p className="text-xs text-muted-foreground">{Math.max(1, Math.round(file.sizeBytes / 1024))} KB</p>
-                      </div>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        aria-label={tx('删除文件', 'Delete file')}
-                        onClick={() => onCompanyFileDelete?.(file.id)}
-                        disabled={companyFileUploading}
-                      >
-                        {tx('删除', 'Delete')}
-                      </Button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+            {customerId && <CustomerCompanyFiles key={`${accountId}:${customerId}`} customerId={customerId} tx={tx} />}
           </div>
-          {companyFileProposal && (
-            <CustomerCompanyFileOverwritePanel
-              key={proposalKey}
-              proposal={companyFileProposal}
-              tx={tx}
-              onApply={onApplyCompanyFileOcrProposal}
-              onDismiss={onDismissCompanyFileOcrProposal}
-            />
-          )}
           <DialogFooter>
             <Button variant="outline" onClick={() => onOpenChange(false)}>{tx('取消', 'Cancel')}</Button>
             <Button onClick={onSubmit}>{tx('保存', 'Save')}</Button>

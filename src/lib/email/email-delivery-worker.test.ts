@@ -1,3 +1,5 @@
+import { prepareNotificationInvoiceDates } from '@/lib/integrations/mucont-invoice-metadata';
+jest.mock('@/lib/integrations/mucont-invoice-metadata', () => ({ prepareNotificationInvoiceDates: jest.fn() }));
 import {
   EmailAttemptStatus,
   EmailDeliveryStatus,
@@ -234,6 +236,18 @@ describe('email-delivery-worker', () => {
       if (originalApiKey === undefined) delete process.env.RESEND_API_KEY;
       else process.env.RESEND_API_KEY = originalApiKey;
     }
+  });
+
+  it('defers unverified dates before claiming or sending', async () => {
+    const state = makeWorkerState();
+    mockTransactionClient = state.client;
+    Object.assign(mockDb, state.client);
+    jest.mocked(prepareNotificationInvoiceDates).mockRejectedValueOnce(new Error('stale'));
+    const send = jest.fn();
+    const result = await dispatchQueuedEmailDeliveries({ workerId: 'test', limit: 10, now, provider: provider(send) });
+    expect(prepareNotificationInvoiceDates).toHaveBeenCalledWith({ notificationIds: ['notification-1'] });
+    expect(result.claimed).toBe(0);
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('claims a queued delivery, records an accepted attempt, and sends only frozen fields', async () => {

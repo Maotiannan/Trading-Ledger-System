@@ -12,6 +12,7 @@ jest.mock('@/lib/order-balance-lock', () => ({
 }));
 
 import { UserRole } from '@prisma/client';
+import { rematchAllOrders } from './invoice-rematch-service';
 import { db } from '@/lib/db';
 import { recordAuditEvent, recordAuditEventInTransaction } from '@/lib/audit';
 import { resolveCustomer } from '@/lib/customer-matching';
@@ -636,6 +637,37 @@ describe('invoice-service', () => {
       expect.objectContaining({ sourceOrderId: 'pool-unique' }),
     ]);
     expect(result.targetInvoices).toEqual([{ id: 'inv-1', invNo: 'INV-1' }]);
+  });
+
+  it('propagates a resolved customer only to the matching group and its visible receipts', async () => {
+    const group = [
+      { id: 'a', invoiceId: 'i', orderNo: 'TEST-1-01', customerId: 'customer' },
+      { id: 'b', invoiceId: 'j', orderNo: 'TEST-1-02' },
+    ];
+    mockDb.order.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce(group).mockResolvedValue([]);
+    mockDb.receipt.findMany.mockResolvedValueOnce([
+      { id: 'same', orderNo: 'TEST-1-03' }, { id: 'other', orderNo: 'TEST-2-03' },
+    ]).mockResolvedValue([]);
+    mockDb.order.updateMany.mockResolvedValue({ count: 2 });
+    mockDb.receipt.updateMany.mockResolvedValue({ count: 1 });
+    expect(await rematchAllOrders(['sales-1'], 'sales-1')).toMatchObject({ customerSyncedCount: 3 });
+    expect(mockDb.receipt.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: { in: ['same'] } }),
+      data: expect.objectContaining({ customerId: 'customer' }),
+    });
+    expect(mockRefreshOrderLinkedNotifications).toHaveBeenCalledWith(mockDb, {
+      orderIds: ['a', 'b'], invoiceIds: ['i', 'j'], receiptIds: ['same'], actorId: 'sales-1',
+    });
+  });
+
+  it('aborts a duplicate merge if one order leaves scope after locking', async () => {
+    mockDb.order.findMany.mockResolvedValueOnce(['a', 'b'].map(id => ({
+      id, orderNo: 'DUP-01', invoiceId: id, invoice: { invNo: 'INV-' + id },
+    })));
+    mockDb.order.count.mockResolvedValueOnce(1);
+    await expect(rematchAllOrders(['sales-1'], 'sales-1')).rejects.toMatchObject({ status: 409 });
+    expect(mockDb.receipt.updateMany).not.toHaveBeenCalled();
+    expect(mockDb.order.delete).not.toHaveBeenCalled();
   });
 
   it('rematches invoices, returns summary, and records audit', async () => {

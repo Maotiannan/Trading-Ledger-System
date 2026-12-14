@@ -61,7 +61,7 @@ export function RecoverySettingsCard({ tx, config, saving, onFieldChange, onSave
         <TableHead>{tx('清理日期', 'Deleted')}</TableHead><TableHead>{tx('恢复截止', 'Restore before')}</TableHead><TableHead>{tx('操作', 'Actions')}</TableHead>
       </TableRow></TableHeader>
       <TableBody>{entries.map((entry) => <TableRow key={entry.id}>
-        <TableCell className="max-w-64 break-all">{entry.kind === 'STAGED_ASSET' ? tx('暂存附件', 'Staged upload') : tx('待签名收据', 'Signing draft')}<div className="text-xs text-muted-foreground">{entry.resourceId}</div></TableCell>
+        <TableCell className="max-w-64 break-all">{entry.kind === 'CUSTOMER_FILE' ? tx('客户公司附件', 'Customer company file') : entry.kind === 'STAGED_ASSET' ? tx('暂存附件', 'Staged upload') : tx('待签名收据', 'Signing draft')}<div className="text-xs text-muted-foreground">{entry.resourceId}</div></TableCell>
         <TableCell className="whitespace-nowrap">{formatAppDate(entry.deletedAt)}</TableCell><TableCell className="whitespace-nowrap">{formatAppDate(entry.recoverableUntil)}</TableCell>
         <TableCell><Button size="sm" variant="outline" disabled={busy} onClick={() => { void restore(entry.id); }}>{tx('恢复', 'Restore')}</Button></TableCell>
       </TableRow>)}</TableBody>

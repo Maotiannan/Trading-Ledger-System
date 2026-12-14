@@ -77,5 +77,11 @@ export default async function run(t) {
   const remaining = (await t.request('GET', byCustomer, { expectedStatus: 200 })).data.data;
   assert.equal(remaining.length, 7);
   assert(!remaining.some(file => file.id === first.id));
+  await post({ action: 'delete-company-file', assetId: first.id });
+  const entries = (await t.request('GET', '/api/recovery', { expectedStatus: 200 })).data.data
+    .filter(row => row.kind === 'CUSTOMER_FILE' && row.resourceId === first.id);
+  assert.equal(entries.length, 1);
+  await t.request('POST', '/api/recovery', { json: { id: entries[0].id }, expectedStatus: 200 });
+  assert.equal((await read(first.path, t.cookieHeader())).status, 200);
   await t.logout();
 }

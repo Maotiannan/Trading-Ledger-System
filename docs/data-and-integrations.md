@@ -376,3 +376,27 @@ Dashboard 报表、批量导入模板和审计 CSV 可按请求生成并直接�
 输入完整组合编号仍匹配组合订单，只有组合订单存在时输入其子编号仍回填完整组合编号。
 上下文中的多个完整同名候选继续保留原有候选处理规则，本次不新增候选选择流程。
 此规则不改写历史收据、不删除别名，也不改变余额公式或备份范围。
+
+## 发票交付与日期核验
+
+V1/V2 自动重放以同一 generationId、批次、发布序号与完整请求哈希的持久回执为准。
+IGNORED_STALE 仍返回 IGNORED_STALE；不能仅凭后续同计划 APPLIED 证明旧生成成功。
+只有原 APPLIED 才能返回 DUPLICATE；V2 同时核实计划 id/version/hash、批次及 Ledger
+发票归属。SUPERSEDED 只能佐证历史应用，不能证明是当前发布。未知或冲突不放行新件。
+手工重同步仍需原有权限、版本与意图核验。升级时先使消费方拒绝证据不足的重复回执；
+回退接收方时保留消费方保护，不删除交付记录。
+
+物流日期按批次核验。来源缺失、旧版本、同版内容冲突或超时只允许显示带提示的历史值；
+历史核验时间不是本次成功证据。邮件与 WhatsApp 遇到未核实来源时暂缓，不以查看代替发送。
+
+## 内部财务追踪契约 v1（非 HTTP 接口）
+
+仅限已验证 Ledger 登录用户。投递服务凭据不代表用户，不能跨系统代查。
+输入示例：`{"invoiceBatchId":"b1","billingGroupId":"g1","generationId":"gen9","publicationSequence":9}`。
+同时校验当前发布、冻结组及当前订单和发票权限，不按显示号推断关联。
+available 回显身份；USD 整数分示例：invoiceCents 10000（原发布组金额），
+receivableCents 11000（本端现行应收），receivedCents 1300（有效直接抵扣），
+prepaymentCents 2000（有效预付款抵扣），transferredCents 700（有效转入），
+outstandingCents 7000（有符号余额）。三类抵扣互斥，不代表期间现金流。
+forbidden / not_found / stale / unavailable 不带金额；非 USD 不换算。
+目前只可跳转至 Ledger 登录后的 /invoices 手工检索，未提供跨端身份委托、深链或新权限。

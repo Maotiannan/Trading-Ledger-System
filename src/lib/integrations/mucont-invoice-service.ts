@@ -1,54 +1,25 @@
-import { Prisma, UserRole } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { runFinancialTransaction, type DbTransactionClient } from '@/lib/transaction';
 import { lockOrderBalances } from '@/lib/order-balance-lock';
-import { updateOrderBalance, calculateLiveOrderBalance } from '@/lib/order-balance-service';
-import { authorizeAllocationWrite } from '@/lib/prepayments/write-context';
-import { planFundingPools } from '@/lib/prepayments/service';
-import type { FinancialSnapshot } from '@/lib/prepayments/contract';
+import { updateOrderBalance } from '@/lib/order-balance-service';
 import { recordAuditEventInTransaction } from '@/lib/audit';
 import { normalizeOrderNo, splitCompositeOrderNo } from '@/lib/order-alias';
 import { serializeOrderTokens } from '@/lib/tokenizer';
-import { buildInvoiceVisibilityWhere, buildOrderVisibilityWhere } from '@/lib/resource-visibility';
 import { getHierarchyScope } from '@/lib/user-hierarchy';
 import type { CurrentUser } from '@/lib/request-auth';
 import { customerBusinessSelect, customerOrderName } from '@/lib/customer-business-label';
-import { renameInvoiceNumber, syncInvoiceNumberReferences, validateInvoiceNumber } from '@/lib/invoice-number';
+import { syncInvoiceNumberReferences } from '@/lib/invoice-number';
 import { invoiceConflict, invoicePayloadHash, MucontInvoiceError, parseInvoiceGeneration, type InvoiceGeneration } from './mucont-invoice-contract';
 import { validateGroupChanges } from '@/lib/prepayments/group-cancellation';
 
+import { invoiceRevision, invoiceRevisionInclude, requireWholeInvoice, writeAliases } from './mucont-invoice-access';
+
+export { editSourceInvoiceOrder } from './mucont-invoice-edit';
+export { invoiceRevision, invoiceRevisionInclude, requireWholeInvoice } from './mucont-invoice-access';
+
 type Tx = DbTransactionClient;
 type CustomerGroup = InvoiceGeneration['customers'][number];
-export const invoiceRevisionInclude = { orders: { orderBy: { id: 'asc' as const } }, mucontSource: true };
-export function invoiceRevision(invoice: {
-  id: string; invNo: string; createdBy: string; managedById?: string | null;
-  orders: Array<{ id: string; orderNo: string; amount: unknown; customerId: string | null; createdBy: string | null; managedById?: string | null }>;
-  mucontSource?: { publicationSequence: number; generationId: string | null } | null;
-}) {
-  // Source metadata reads and balance cache repairs must not cause false edit conflicts.
-  return invoicePayloadHash({
-    id: invoice.id, invNo: invoice.invNo, owner: invoice.managedById || invoice.createdBy,
-    sequence: invoice.mucontSource?.publicationSequence, generation: invoice.mucontSource?.generationId,
-    orders: [...invoice.orders].sort((a, b) => a.id.localeCompare(b.id)).map((row) => ({
-      id: row.id, orderNo: row.orderNo, amount: String(row.amount), customerId: row.customerId,
-      owner: row.managedById || row.createdBy,
-    })),
-  });
-}
-
-export async function requireWholeInvoice(user: CurrentUser, invoiceId: string, write = false, tx: Tx = db) {
-  if (write && user.role !== UserRole.ADMIN) throw new MucontInvoiceError(403, 'FORBIDDEN', 'Administrator permission required.');
-  const scope = await getHierarchyScope(user, tx);
-  const owners = [...scope.ownerVisibleIds];
-  const invoice = await tx.invoice.findFirst({
-    where: { id: invoiceId, ...buildInvoiceVisibilityWhere(owners, true) }, include: invoiceRevisionInclude,
-  });
-  if (!invoice) throw new MucontInvoiceError(404, 'INVOICE_NOT_FOUND', 'Invoice is not available.');
-  const visible = await tx.order.count({ where: { invoiceId, ...buildOrderVisibilityWhere(owners, true) } });
-  if (visible !== invoice.orders.length) throw new MucontInvoiceError(403, 'PARTIAL_INVOICE_SCOPE', 'Full invoice access is required.');
-  return invoice;
-}
-
 function displayOrder(group: CustomerGroup) {
   const value = [...new Set(group.orderRefs.map((row) => row.displayOrderNo))].join('/');
   if (value.length > 191) invoiceConflict('Combined ORDER NO exceeds the current ledger field limit (191).');
@@ -58,15 +29,6 @@ function groupAliases(group: CustomerGroup) {
   // Original source numbers may be shared by later shipments. Only shipment
   // display references can occupy the ledger's globally unique alias space.
   return [...new Set(group.orderRefs.flatMap((row) => splitCompositeOrderNo(row.displayOrderNo)).map(normalizeOrderNo))];
-}
-async function writeAliases(tx: Tx, orderId: string, aliases: string[], fundingPools: string[] = []) {
-  const occupiedOrder = await tx.order.findFirst({ where: { canceledAt: null, id: { notIn: [orderId, ...fundingPools] }, orderNo: { in: aliases } } });
-  if (occupiedOrder) invoiceConflict('A displayed ORDER NO is already used by another financial order.');
-  if (fundingPools.length) await tx.orderAlias.deleteMany({ where: { orderId: { in: fundingPools }, aliasNo: { in: aliases } } });
-  const occupied = await tx.orderAlias.findFirst({ where: { aliasNo: { in: aliases }, orderId: { not: orderId } } });
-  if (occupied) invoiceConflict('An ORDER NO alias is already linked to a different financial order.');
-  await tx.orderAlias.deleteMany({ where: { orderId } });
-  await tx.orderAlias.createMany({ data: [...new Set(aliases)].map((aliasNo) => ({ aliasNo, orderId })) });
 }
 async function serviceActor(tx: Tx) {
   const id = process.env.MUCONT_INVOICE_ACTOR_ID;
@@ -236,6 +198,7 @@ export type ManualIntent = { requestId: string; expectedRevision: string; invoic
 export type InvoiceFundingHooks = {
   rawInput: unknown;
   formatResponse: (response: Record<string, unknown>) => Record<string, unknown>;
+  verifyReplay: (tx: Tx, invoiceId: string) => Promise<void>;
   beforeApply: (tx: Tx, actorId: string) => Promise<string[]>;
   afterApply: (tx: Tx, invoiceId: string, actorId: string) => Promise<void>;
 };
@@ -273,8 +236,19 @@ export async function acceptInvoiceGeneration(input: unknown, manual?: ManualInt
           invoiceBatchId_publicationSequence: { invoiceBatchId: snapshot.invoiceBatchId, publicationSequence: snapshot.publicationSequence },
         } });
         if (sequence && sequence.generationId !== snapshot.generationId) invoiceConflict('Publication sequence was reused.');
-        let result: 'APPLIED' | 'DUPLICATE' | 'IGNORED_STALE' = previous && !manual ? 'DUPLICATE'
-          : snapshot.publicationSequence < source.publicationSequence ? 'IGNORED_STALE' : 'APPLIED';
+        // Plan reuse cannot turn a rejected publication into an applied generation.
+        let result: 'APPLIED' | 'DUPLICATE' | 'IGNORED_STALE' =
+          snapshot.publicationSequence < source.publicationSequence ? 'IGNORED_STALE' : 'APPLIED';
+        if (previous && !manual) {
+          if (previous.generationId !== snapshot.generationId || previous.invoiceBatchId !== snapshot.invoiceBatchId
+            || previous.publicationSequence !== snapshot.publicationSequence) invoiceConflict('Generation identity mismatch.');
+          if (previous.result === 'IGNORED_STALE') result = 'IGNORED_STALE';
+          else {
+            if (previous.result !== 'APPLIED' || !source.invoiceId) invoiceConflict('Generation application is unverified.');
+            if (funding) await funding.verifyReplay(tx, source.invoiceId);
+            result = 'DUPLICATE';
+          }
+        }
         if (manual && result === 'IGNORED_STALE') invoiceConflict('Latest-generated response is older than the applied generation.');
         if (result === 'APPLIED' && snapshot.documentVersion < source.documentVersion) result = 'IGNORED_STALE';
         const fundingPools = result === 'APPLIED' && funding ? await funding.beforeApply(tx, actor.id) : undefined;
@@ -305,57 +279,4 @@ export async function acceptInvoiceGeneration(input: unknown, manual?: ManualInt
       throw error;
     }
   }
-}
-
-export async function editSourceInvoiceOrder(user: CurrentUser, payload: {
-  orderId: string; invNo?: string; orderNo?: string; amount?: number; customerId?: string | null;
-  customerMark?: string | null; customerName?: string | null; customerPhone?: string | null; customerCity?: string | null;
-}) {
-  const link = await db.mucontInvoiceGroup.findUnique({ where: { orderId: payload.orderId }, include: { source: true } });
-  if (!link) return null;
-  return runFinancialTransaction(async (tx) => {
-    await tx.$queryRaw`SELECT invoiceBatchId FROM MucontInvoiceSource WHERE invoiceBatchId = ${link.invoiceBatchId} FOR UPDATE`;
-    const currentLink = await tx.mucontInvoiceGroup.findUnique({ where: { orderId: payload.orderId }, include: { source: true } });
-    if (!currentLink || currentLink.invoiceBatchId !== link.invoiceBatchId || currentLink.source.invoiceId !== link.source.invoiceId) {
-      invoiceConflict('Source identity changed. Refresh before editing.');
-    }
-    const invoice = await requireWholeInvoice(user, currentLink.source.invoiceId!, true, tx);
-    await lockOrderBalances(tx, invoice.orders.map((row) => row.id));
-    const before = await tx.order.findUniqueOrThrow({ where: { id: payload.orderId } });
-    if (payload.customerId !== undefined && payload.customerId !== before.customerId) invoiceConflict('Changing a source group customer requires explicit reconciliation.');
-    for (const field of ['customerMark', 'customerName', 'customerPhone', 'customerCity'] as const) {
-      if (payload[field] !== undefined && (payload[field] ?? '').trim() !== (before[field] ?? '').trim()) {
-        invoiceConflict('Customer details on a source invoice are read-only. Use Customer Management.');
-      }
-    }
-    const orderNo = payload.orderNo?.trim() || before.orderNo;
-    if (orderNo.length > 191 || (payload.amount !== undefined && (!Number.isFinite(payload.amount) || payload.amount < 0))) {
-      throw new MucontInvoiceError(422, 'INVALID_ORDER', 'Invalid ORDER NO or amount.');
-    }
-    const invNo = payload.invNo === undefined ? invoice.invNo : payload.invNo.trim();
-    let fundingPools: string[] = [];
-    if (before.paymentAllocationMode) {
-      if (await tx.prepaymentPlan.findFirst({ where: { invoiceBatchId: link.invoiceBatchId, state: 'RESERVED' } })) {
-        invoiceConflict('Complete or cancel the pending invoice generation before editing locally.');
-      }
-      const paid = before.amount.minus(await calculateLiveOrderBalance(before.id, tx));
-      if (new Prisma.Decimal(payload.amount ?? before.amount).lt(paid)) invoiceConflict('Receivable cannot be reduced below the amount already paid.');
-      const plan = await tx.prepaymentPlan.findFirst({ where: { invoiceBatchId: link.invoiceBatchId, state: 'APPLIED' }, orderBy: { version: 'desc' } });
-      if (plan) fundingPools = await planFundingPools(tx, plan.snapshot as unknown as FinancialSnapshot);
-      authorizeAllocationWrite(tx);
-    }
-    validateInvoiceNumber(invNo);
-    const data = await tx.order.update({ where: { id: before.id }, data: {
-      orderNo, tokens: serializeOrderTokens(orderNo), amount: payload.amount ?? before.amount,
-    } });
-    const refs = currentLink.orderRefs as Array<{ sourceOrderNo: string; displayOrderNo: string }>;
-    await writeAliases(tx, before.id, [...new Set([...splitCompositeOrderNo(orderNo),
-      ...refs.flatMap((row) => splitCompositeOrderNo(row.displayOrderNo))].map(normalizeOrderNo))], fundingPools);
-    await updateOrderBalance(before.id, tx, { actorId: user.id, source: 'MUCONT_INVOICE_LOCAL_EDIT' });
-    await renameInvoiceNumber(tx, invoice, invNo);
-    await recordAuditEventInTransaction(tx, { action: 'MUCONT_INVOICE_LOCAL_EDIT', actorId: user.id, targetType: 'INVOICE', targetId: invoice.id,
-      metadata: { orderId: before.id, before: { invNo: invoice.invNo, orderNo: before.orderNo, amount: String(before.amount) },
-        after: { invNo, orderNo, amount: String(data.amount) } } });
-    return { data, message: 'Source invoice updated locally; receipts are unchanged.' };
-  });
 }

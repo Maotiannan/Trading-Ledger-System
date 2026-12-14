@@ -38,6 +38,8 @@ const customJestConfig = {
     'src/lib/customer-read-service.ts',
     'src/lib/init-service.ts',
     'src/lib/invoice-service.ts',
+    'src/lib/invoice-import-service.ts',
+    'src/lib/invoice-rematch-service.ts',
     'src/lib/invoice-write.ts',
     'src/lib/invoice-read-service.ts',
     'src/lib/report-service.ts',
@@ -195,7 +197,7 @@ const customJestConfig = {
       lines: 70,
       statements: 70,
     },
-    './src/lib/invoice-service.ts': {
+    './src/lib/invoice{,-import,-rematch}-service.ts': {
       branches: 50,
       functions: 55,
       lines: 60,

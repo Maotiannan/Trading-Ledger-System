@@ -181,3 +181,6 @@ An application rollback does not require dropping the additive email schema. Dat
 ### Outstanding verification from the contact rollout
 
 The shared six EN/FR templates, contact settings and narrow-screen preview shipped. Controlled mailbox receipt was recorded; provider delivery is not evidence that a production webhook updated the correct delivery. No additional sample send was requested. Before any new activation, verify domain/credentials through their protected source, webhook receipt and idempotency, admin-only review, no pending test deliveries, last backup and the current outbound/test switches. Do not auto-approve accumulated items. Do not infer the current switches or callback status from a historical plan.
+
+投递队列认领前再次核验关联的 MU Contract 物流日期。来源未核实时不认领、不消耗发送尝试，
+保留原审批快照，待来源恢复后由正常队列重试。排查时核对来源可用性和版本，不用历史核验时间代替本次确认。

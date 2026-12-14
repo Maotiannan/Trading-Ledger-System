@@ -31,6 +31,13 @@ export async function acceptPrepaymentGeneration(input: unknown, manual?: Manual
   const result = await acceptInvoiceGeneration(legacy, manual, historyUser, {
     rawInput: body,
     formatResponse: response => generationResponseSchema.parse({ ...response, schemaVersion: 2, plan: body.plan }),
+    verifyReplay: async (tx, invoiceId) => {
+      const plan = await tx.prepaymentPlan.findUnique({ where: { id: body.plan.planId },
+        select: { id: true, invoiceBatchId: true, version: true, planHash: true, state: true, ledgerInvoiceId: true } });
+      if (!plan || plan.id !== body.plan.planId || plan.invoiceBatchId !== body.snapshot.invoiceBatchId
+        || plan.version !== body.plan.version || plan.planHash !== body.plan.hash || plan.ledgerInvoiceId !== invoiceId
+        || !['APPLIED', 'SUPERSEDED'].includes(plan.state)) conflict('Generation payment evidence mismatch.', 'PREPAYMENT_PLAN_CONFLICT');
+    },
     beforeApply: async tx => {
       await validatePlanForApplication(tx, body.plan, body.snapshot);
       const pools = await planFundingPools(tx, body.snapshot);

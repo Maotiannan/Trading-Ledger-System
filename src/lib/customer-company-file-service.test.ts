@@ -12,7 +12,9 @@ import {
   uploadAndAttachCustomerCompanyFile,
 } from '@/lib/customer-company-file-service';
 import { stageUploadedAsset } from '@/lib/uploaded-asset-service';
-import { logger } from '@/lib/logger';
+import { archiveForRecovery } from '@/lib/recovery-service';
+jest.mock('@/lib/recovery-service', () => ({ archiveForRecovery: jest.fn() }));
+jest.mock('@/lib/transaction', () => ({ runInTransaction: (fn: (tx: unknown) => unknown) => fn(db) }));
 
 jest.mock('fs/promises', () => ({ rm: jest.fn() }));
 jest.mock('@/lib/uploaded-asset-service', () => ({
@@ -22,7 +24,7 @@ jest.mock('@/lib/uploaded-asset-service', () => ({
 jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn() } }));
 jest.mock('@/lib/db', () => ({
   db: {
-    customer: { findFirst: jest.fn() },
+    $queryRaw: jest.fn(), customer: { findFirst: jest.fn() },
     uploadedAsset: { findMany: jest.fn(), findFirst: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
   },
 }));
@@ -70,7 +72,7 @@ describe('customer-company-file-service', () => {
       mimeType: 'application/pdf',
       sizeBytes: 12,
       createdAt: new Date('2026-06-30T00:00:00.000Z'),
-      attachedId: 'customer-1',
+      status: 'ATTACHED', attachedId: 'customer-1',
     };
     (db.uploadedAsset.findFirst as jest.Mock).mockResolvedValue(asset);
     (db.uploadedAsset.update as jest.Mock).mockResolvedValue(asset);
@@ -131,29 +133,19 @@ describe('customer-company-file-service', () => {
     expect(result.data).toEqual([{ id: 'asset-1', path: '/upload/images/customers/files/a.pdf', name: 'a.pdf', mimeType: 'application/pdf', sizeBytes: 100, createdAt: '2026-06-30T00:00:00.000Z' }]);
   });
 
-  it('marks the file deleted and removes the NAS source file when deleting a customer company file', async () => {
+  it('archives without unlinking and accepts repeated deletes', async () => {
     await deleteCustomerCompanyFile(adminUser, 'asset-1');
-
-    expect(rm).toHaveBeenCalledWith('/abs/upload/images/customers/files/company.pdf', { force: true });
-    expect(db.uploadedAsset.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ id: 'asset-1', status: UploadedAssetStatus.ATTACHED }),
-      data: expect.objectContaining({ status: UploadedAssetStatus.DELETED, deletedAt: expect.any(Date) }),
-    }));
+    (db.uploadedAsset.findFirst as jest.Mock).mockResolvedValueOnce({ status: 'DELETED', attachedId: 'customer-1' });
+    await deleteCustomerCompanyFile(adminUser, 'asset-1');
+    expect(archiveForRecovery).toHaveBeenCalledTimes(1);
+    expect(rm).not.toHaveBeenCalled();
   });
 
-  it('keeps the file attached when the NAS source file cannot be removed', async () => {
-    (rm as jest.Mock).mockRejectedValueOnce(new Error('permission denied'));
-
-    await expect(deleteCustomerCompanyFile(adminUser, 'asset-1')).rejects.toMatchObject({
-      code: 'INTERNAL_ERROR',
-      status: 500,
-    });
-
-    expect(db.uploadedAsset.updateMany).not.toHaveBeenCalled();
-    expect(logger.error).toHaveBeenCalledWith('Delete customer company file source failed', expect.objectContaining({
-      assetId: 'asset-1',
-      path: '/upload/images/customers/files/company.pdf',
-    }));
+  it('never unlinks bytes on database failure', async () => {
+    (db.uploadedAsset.update as jest.Mock).mockRejectedValueOnce(new Error('db failed'));
+    await expect(deleteCustomerCompanyFile(adminUser, 'asset-1')).rejects.toThrow('db failed');
+    expect(archiveForRecovery).not.toHaveBeenCalled();
+    expect(rm).not.toHaveBeenCalled();
   });
 
   it('rejects company file operations when the customer is outside the user scope', async () => {

@@ -4,7 +4,7 @@ import { invoiceSourceFetch } from './mucont-invoice-upstream';
 import { readInvoiceSourceMetadata, prepareNotificationInvoiceDates } from './mucont-invoice-metadata';
 jest.mock('@/lib/integrations/mucont-invoice-upstream', () => ({ invoiceSourceFetch: jest.fn() }));
 jest.mock('@/lib/db', () => ({ db: {
-  mucontInvoiceSource: { findMany: jest.fn(), findUniqueOrThrow: jest.fn(), update: jest.fn() },
+  mucontInvoiceSource: { findMany: jest.fn(), updateMany: jest.fn(), update: jest.fn() },
   invoice: { update: jest.fn() }, $transaction: jest.fn(), $queryRaw: jest.fn(),
 } }));
 const metadata = { invoiceBatchId: 'batch', availability: 'available', metadataVersion: 2, sourceUpdatedAt: '2026-11-11T00:00:00Z',
@@ -13,7 +13,6 @@ const source = { invoiceId: 'invoice', invoiceBatchId: 'batch', metadata, metada
 beforeEach(() => {
   jest.clearAllMocks();
   (db.mucontInvoiceSource.findMany as jest.Mock).mockResolvedValue([source]);
-  (db.mucontInvoiceSource.findUniqueOrThrow as jest.Mock).mockResolvedValue(source);
   (db.mucontInvoiceSource.update as jest.Mock).mockResolvedValue(source);
   (db.$transaction as jest.Mock).mockImplementation((callback) => callback(db));
   (invoiceSourceFetch as jest.Mock).mockResolvedValue({ json: async () => ({ schemaVersion: 1, items: [metadata] }) });
@@ -73,4 +72,34 @@ it('keeps unverified dates and skips remaining batches after the interactive dea
   expect(db.invoice.update).not.toHaveBeenCalled();
   expect(result.size).toBe(101);
   expect(result.get('invoice-100')).toMatchObject({ stale: true, metadata: { releaseDate: '2026-11-01' } });
+});
+
+it('keeps v2 unverified after not_found and a late v1, including at dispatch', async () => {
+  const missing = { invoiceBatchId: 'batch', availability: 'not_found' };
+  const late = { ...metadata, metadataVersion: 1 };
+  (invoiceSourceFetch as jest.Mock).mockResolvedValueOnce({ json: async () => ({ schemaVersion: 1, items: [missing] }) })
+    .mockResolvedValue({ json: async () => ({ schemaVersion: 1, items: [late] }) });
+  await readInvoiceSourceMetadata(['invoice']);
+  const cached = { ...source, metadataAvailability: 'not_found' };
+  (db.mucontInvoiceSource.findMany as jest.Mock).mockResolvedValue([cached]);
+  expect((await readInvoiceSourceMetadata(['invoice'])).get('invoice')).toMatchObject({
+    stale: true, availability: 'not_found', metadata, readAt: source.metadataReadAt,
+  });
+  await expect(prepareNotificationInvoiceDates({ notificationIds: ['n'] })).rejects.toMatchObject({ status: 503 });
+});
+it('rejects a source mapping that disappears between notification lookup and verification', async () => {
+  (db.mucontInvoiceSource.findMany as jest.Mock).mockResolvedValueOnce([source]).mockResolvedValueOnce([]);
+  await expect(prepareNotificationInvoiceDates({ notificationIds: ['n'] })).rejects.toMatchObject({ status: 503 });
+});
+it('measures a batch of 100 identical already projected versions', async () => {
+  const rows = Array.from({ length: 100 }, (_, i) => ({ ...source, invoiceId: 'i' + i, invoiceBatchId: 'b' + i,
+    metadata: { ...metadata, invoiceBatchId: 'b' + i }, invoice: { shipDate: new Date('2026-10-01'),
+      releaseDate: new Date('2026-11-01'), estimatedArrivalDate: null } }));
+  (db.mucontInvoiceSource.findMany as jest.Mock).mockResolvedValue(rows);
+  (db.mucontInvoiceSource.update as jest.Mock).mockImplementation(({ where }) => rows.find(r => r.invoiceBatchId === where.invoiceBatchId));
+  (invoiceSourceFetch as jest.Mock).mockResolvedValue({ json: async () => ({ schemaVersion: 1, items: rows.map(r => r.metadata) }) });
+  const result = await readInvoiceSourceMetadata(rows.map(r => r.invoiceId));
+  expect([...result.values()].filter(r => !r.stale)).toHaveLength(100);
+  expect(db.mucontInvoiceSource.updateMany).toHaveBeenCalledTimes(1);
+  expect([db.$transaction, db.mucontInvoiceSource.update, db.invoice.update].map(fn => (fn as jest.Mock).mock.calls.length)).toEqual([1, 0, 0]);
 });

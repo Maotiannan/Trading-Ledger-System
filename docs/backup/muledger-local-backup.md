@@ -67,3 +67,15 @@ Unsubmitted signatures exist only in the operator's encrypted browser storage. T
 The complete SQL dump covers the new `BalanceTransfer` lifecycle and receipt references, the `TRANSFERRED` receipt state, signing and recovery snapshots, mutation intents and audit. The existing `UPLOAD_HOST_DIR/receipts/generated/` archive contains the final image and both signatures, including voided documents. No new volume or storage path is required.
 
 On an isolated restore verify a legacy transfer, a reserved transfer with an original pending session, a completed split and a voided document. Compare both order amounts/balances, reservations, original detail rows, the signed artifacts and their hashes, and confirm retry returns the original signing session. A rollback to 1.0.251 after signed transfers have been written is **not** safe: that application does not understand the transferred status, reservations, or split contributions. Before writes, assess app-only rollback on the migrated copy; after writes, stop transfer traffic and prefer a compatible forward fix. Restoring a pre-migration snapshot would discard intervening writes and requires separate authorization and reconciliation.
+
+### Customer company file recovery
+
+Deleting a company attachment archives its UploadedAsset association as a CUSTOMER_FILE
+RecoveryEntry in the same transaction. Bytes stay under UPLOAD_HOST_DIR until expiry.
+RECOVERY_RETENTION_DAYS (1–15, default 15) is frozen per entry. No migration or new
+backup root. Restore the matching full MySQL and upload snapshots together. In isolation,
+check the customer owner, asset ID/path, deletion timestamp, expiry and file hash;
+verify private download is denied before admin restore and succeeds after it. Check
+expired entries with lastError and retry normal maintenance without extending expiry.
+Before rollback to a build unaware of CUSTOMER_FILE, pause cleanup and resolve remaining
+recoverable entries with a compatible build; old physical deletions cannot be retroactively restored.

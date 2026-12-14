@@ -1,4 +1,5 @@
-import { rm } from 'fs/promises';
+import { runInTransaction } from '@/lib/transaction';
+import { archiveForRecovery } from '@/lib/recovery-service';
 import {
   UploadedAssetAttachmentType,
   UploadedAssetCategory,
@@ -8,9 +9,8 @@ import {
 import { apiErrorCodes, createApiError } from '@/lib/api-error';
 import { customerAccessWhere } from '@/lib/customer-scope';
 import { db } from '@/lib/db';
-import { logger } from '@/lib/logger';
 import type { CurrentUser } from '@/lib/request-auth';
-import { resolveUploadedAssetAbsolutePath, stageUploadedAsset } from '@/lib/uploaded-asset-service';
+import { stageUploadedAsset } from '@/lib/uploaded-asset-service';
 
 export type CustomerCompanyFileSummary = {
   id: string;
@@ -146,45 +146,23 @@ export async function deleteCustomerCompanyFile(currentUser: CurrentUser, assetI
     throw createApiError({ code: apiErrorCodes.BAD_REQUEST, status: 400, message: '缺少文件ID' });
   }
 
-  const asset = await db.uploadedAsset.findFirst({
-    where: {
-      id,
-      category: UploadedAssetCategory.CUSTOMER_FILE,
-      attachedType: UploadedAssetAttachmentType.CUSTOMER_FILE,
-      status: UploadedAssetStatus.ATTACHED,
-    },
-    select: {
-      id: true,
-      path: true,
-      attachedId: true,
-    },
-  });
-  if (!asset || !asset.attachedId) {
-    throw createApiError({ code: apiErrorCodes.RESOURCE_NOT_FOUND, status: 404, message: '客户公司文件不存在' });
-  }
-
-  await getAccessibleCustomer(currentUser, asset.attachedId);
-  try {
-    await rm(resolveUploadedAssetAbsolutePath(asset.path), { force: true });
-  } catch (error) {
-    logger.error('Delete customer company file source failed', { assetId: asset.id, path: asset.path, error });
-    throw createApiError({
-      code: apiErrorCodes.INTERNAL_ERROR,
-      status: 500,
-      message: '客户公司文件源文件删除失败，请检查NAS挂载目录',
-    });
-  }
-
-  await db.uploadedAsset.updateMany({
-    where: {
-      id: asset.id,
-      status: UploadedAssetStatus.ATTACHED,
-    },
-    data: {
-      status: UploadedAssetStatus.DELETED,
-      deletedAt: new Date(),
-    },
-  });
-
-  return { message: '客户公司文件已删除' };
+  return runInTransaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM UploadedAsset WHERE id = ${id} FOR UPDATE`;
+    const asset = await tx.uploadedAsset.findFirst({ where: {
+      id, category: 'CUSTOMER_FILE', attachedType: 'CUSTOMER_FILE', status: { in: ['ATTACHED', 'DELETED'] },
+    } });
+    if (!asset?.attachedId) throw createApiError({ code: apiErrorCodes.RESOURCE_NOT_FOUND, status: 404, message: '客户公司文件不存在' });
+    const customerId = asset.attachedId;
+    await tx.$queryRaw`SELECT id FROM Customer WHERE id = ${customerId} FOR UPDATE`;
+    const customer = await tx.customer.findFirst({ where: { id: customerId, ...customerAccessWhere(currentUser) },
+      select: { ownerId: true } });
+    if (!customer) throw createApiError({ code: apiErrorCodes.RESOURCE_NOT_FOUND, status: 404, message: '客户不存在或无权限' });
+    if (asset.status === 'ATTACHED') {
+      const now = new Date();
+      await tx.uploadedAsset.update({ where: { id, status: 'ATTACHED' }, data: { status: 'DELETED', deletedAt: now } });
+      await archiveForRecovery(tx, { kind: 'CUSTOMER_FILE', resourceId: asset.id, ownerId: customer.ownerId,
+        actorId: currentUser.id, snapshot: { customerId, path: asset.path }, files: [asset.path], now });
+    }
+    return { message: '客户公司文件已删除' };
+  }, { isolationLevel: 'ReadCommitted' });
 }

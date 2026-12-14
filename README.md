@@ -4,6 +4,8 @@
 
 源码版本见 [package.json 的 version](package.json)。要确认自己正在使用的版本，打开本站 **Settings → Current Version（设置 → 当前版本）**；[本机默认设置页](https://localhost/settings)。发布分支或 Git 版本不能证明站点已经更新。
 
+客户公司附件误删后请在保留期内联系管理员使用恢复区。发票交付重试、物流日期核验与内部财务读取边界见[数据与接口说明](docs/data-and-integrations.md)。
+
 ## 按任务查找
 
 | 我想做什么 | 从这里开始 |

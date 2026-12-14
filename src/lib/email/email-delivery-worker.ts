@@ -1,3 +1,5 @@
+import { prepareNotificationInvoiceDates } from '@/lib/integrations/mucont-invoice-metadata';
+import { logger } from '@/lib/logger';
 import {
   EmailAttemptStatus,
   EmailDeliveryStatus,
@@ -227,7 +229,7 @@ export async function dispatchQueuedEmailDeliveries(input: {
     },
     orderBy: [{ nextAttemptAt: 'asc' }, { createdAt: 'asc' }],
     take: limit,
-    select: { id: true },
+    select: { id: true, notificationId: true },
   });
 
   const result = {
@@ -240,6 +242,12 @@ export async function dispatchQueuedEmailDeliveries(input: {
     uncertain: 0,
   };
   for (const candidate of candidates) {
+    try {
+      await prepareNotificationInvoiceDates({ notificationIds: [candidate.notificationId] });
+    } catch {
+      logger.warn('Email source dates unverified; dispatch deferred', { deliveryId: candidate.id });
+      continue;
+    }
     const claim = await claimDelivery(candidate.id, { workerId: input.workerId, now, leaseMs });
     if (!claim) continue;
     result.claimed += 1;

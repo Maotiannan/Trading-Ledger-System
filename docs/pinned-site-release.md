@@ -13,3 +13,50 @@ This procedure is for a **previously adopted** fixed-image MuLedger site. If the
 Do not cold-build on a shared application host without a measured budget. The **ARM64 image profile** Actions workflow uses a separate native Linux ARM64 runner on a public repository. On a short branch it compares with its main ancestor; manual runs accept the prior application commit/tag. The workflow uses only tracked sources and synthetic fixtures. It does not push a registry image or deploy.
 
 BuildKit verifies the actual compiler cgroup (memory, zero swap, two CPUs and one build step at a time). A candidate is exercised both with the generic migration entry point on empty MariaDB and as the site's `node server.js` on isolated MySQL. The latter uses the existing schema test adapter, not a migration. Compare cold build memory (including anonymous memory, separate from page cache), image sizes, and application latency/RSS independently. The one-day artifact contains the **tested** Docker image, image ID/revision, and transport checksum. Verify all three and the packaged version before considering it for a fixed-image release. An artifact is not permission to switch the site.
+
+### Independent staff configuration window
+
+First finish the schema and normal fixed-image release on a compatible version
+with staff access still disabled. Do not combine a configuration change with a
+different image. Keep the original registered override immutable, and preserve
+the existing private environment source and its permissions. Freeze edits from
+preview through verification. No change to the common Compose file is required.
+
+In the same version directory register a separate, private, immutable
+`site.staff.override.json` matching `site.override.json` except for exactly four
+app environment entries. Prefer a dedicated absolute private app env_file (0600
+in a 0700 directory; no pre-existing keys, never in Git). Preserve the original
+file and digest before any future changes. Exchange fresh, independent 32-byte
+lowercase hex values via a protected channel: MUCONT_STAFF_SERVICE_TOKEN for
+Cont to Ledger and MUCONT_HANDOVER_SERVICE_TOKEN for Ledger to Cont.
+MUCONT_STAFF_CALLBACK_URL must match the approved HTTPS Cont origin plus
+`/platform/auth/staff/callback`; verify the hostname independently.
+MUCONT_HANDOVER_BASE_URL must be the origin of MU_CONTRACT_SYNC_BASE_URL, no
+path or trailing slash. Confirm private connectivity before enabling access.
+Never log expanded Compose output or token values.
+
+From maintained main, with VERSION set to the deployed version:
+```bash
+PLAIN="$PWD/out/site-releases/$VERSION/site.override.json"
+STAFF="$PWD/out/site-releases/$VERSION/site.staff.override.json"
+bash scripts/rebuild-local-app.sh --check-only &&
+bash scripts/rebuild-local-app.sh --staff-preview "$STAFF"
+```
+Review the four names, unchanged image/version, old/new configuration hashes
+and approvalSha256. Record time, operator, authorization and sanitized output
+privately. Only with separate approval, supply that reviewed digest as APPROVAL
+to `bash scripts/rebuild-local-app.sh --staff-apply "$STAFF" "$APPROVAL"`.
+It rechecks the running identity and rendered configuration, and replaces only
+app. Allow a short interruption; verify readiness, parity, mounts and unchanged
+peer service IDs before reopening writes. A refusal is a stop, not permission
+to run Compose directly.
+
+To disable the integration on a healthy compatible release, coordinate a pause
+of Cont access and outstanding handovers. Repeat check-only, then
+`bash scripts/rebuild-local-app.sh --staff-preview "$PLAIN"` and, when approved,
+`bash scripts/rebuild-local-app.sh --staff-rollback "$PLAIN" "$REVERSE_APPROVAL"`
+with the fresh reverse digest. This is not a database or account rollback.
+If readiness prevents preflight, stop and follow the authorized recovery record.
+For later image releases and image rollbacks keep the same variant filename and
+unchanged settings in each version directory. Never restore an incompatible
+authenticator or downgrade billing keys; see the [recovery guide](backup/muledger-local-backup.md).

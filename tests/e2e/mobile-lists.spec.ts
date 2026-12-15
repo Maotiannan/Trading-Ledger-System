@@ -56,6 +56,14 @@ for (const language of ['zh','en']) for (const section of ['invoice','orders','r
       if (language==='zh' && width===844) expect.soft(metrics.complete).toBeGreaterThanOrEqual(3);
       if (language==='zh' && width===1024) expect.soft(metrics.complete).toBeGreaterThanOrEqual(section==='invoice'?6:7);
       expect.soft(await first.innerText()).toContain('12,500');
+      if (section!=='invoice' && width<1280) {
+        const lines = await first.locator('[data-more]').evaluate(button => {
+          const range = document.createRange();
+          range.selectNodeContents(button);
+          return range.getClientRects().length;
+        });
+        expect(lines).toBe(1);
+      }
       if (section!=='invoice') expect.soft(await first.evaluate(el=>getComputedStyle(el).display)).toBe(width>=1280?'table-row':'grid');
     }
     expect(requests).toBe(count);

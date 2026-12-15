@@ -33,6 +33,7 @@
   }
   .list .number { font-weight: 600; }
   .list .money { text-align: right; font-weight: 600; }
+  .list .more button { white-space: nowrap; min-width: 44px; padding-inline: 6px; }
   .list .actions { grid-column: 1 / -1; }
   .list .actions > div { flex-wrap: wrap; }
   .list .extra { display: none; }
@@ -52,7 +53,7 @@
   .orders .pi { grid-area: 3 / 2 / 4 / 3; }
   .orders .date { grid-area: 3 / 1 / 4 / 2; }
   .orders .more { grid-area: 3 / 3 / 4 / 4; justify-self: end; }
-  .receipts tr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 48px; }
+  .receipts tr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 58px; }
   .receipts .money { grid-column: 2 / 4; }
   .receipts .order { grid-area: 2 / 1; }
   .receipts .payer { grid-area: 3 / 1 / 4 / 3; }
@@ -86,7 +87,7 @@
 
 @container workspace (560px <= width < 1120px) {
   .list.orders tr, .list.receipts tr {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto 56px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto 58px;
     padding-block: 6px;
     column-gap: 14px;
   }

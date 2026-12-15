@@ -54,7 +54,31 @@ export function verifyRuntime(app, running, cfg, imageEnv) {
   insist(!app.ports?.length && !Object.keys(running.HostConfig.PortBindings ?? {}).length, 'Unexpected app port publishing');
 }
 
-function check(envFile, override) {
+const staffKeys = ['MUCONT_STAFF_CALLBACK_URL', 'MUCONT_HANDOVER_BASE_URL',
+  'MUCONT_STAFF_SERVICE_TOKEN', 'MUCONT_HANDOVER_SERVICE_TOKEN'];
+
+export function compareStaffConfigs(current, next, sourceRoot, direction) {
+  insist(['enable', 'disable'].includes(direction), 'Unknown staff configuration direction');
+  const plain = direction === 'enable' ? current : next;
+  const staff = structuredClone(direction === 'enable' ? next : current);
+  const env = staff.services.app.environment;
+  insist(staffKeys.every(key => !Object.hasOwn(plain.services.app.environment, key) &&
+    typeof env[key] === 'string' && env[key].trim() === env[key] && env[key]), 'Expected exactly four new staff settings');
+  const [callback, base, incoming, outgoing] = staffKeys.map(key => env[key]);
+  const origin = URL.parse(env.MU_CONTRACT_SYNC_BASE_URL)?.origin;
+  const url = URL.parse(callback);
+  insist(url?.protocol === 'https:' && callback === url.origin + '/platform/auth/staff/callback',
+    'Expected fixed HTTPS staff callback');
+  insist(origin && base === origin && /^https?:/.test(base), 'Expected existing integration origin');
+  for (const key of staffKeys) delete env[key];
+  insist([incoming, outgoing].every(value => /^[a-f0-9]{64}$/.test(value) &&
+    !Object.values(env).includes(value)) && incoming !== outgoing, 'Expected independent 32-byte hex staff settings');
+  insist(compareReleaseConfigs(plain, staff, sourceRoot).length === 0,
+    'Staff settings require the identical release and build context');
+  return staffKeys.map(key => 'app.environment.' + key);
+}
+
+function check(envFile, override, direction) {
   const ids = docker(['ps', '-q', '--filter', 'label=com.docker.compose.project=' + project, '--filter', 'label=com.docker.compose.service=app']).split(/\s+/);
   insist(ids.length === 1 && ids[0], 'Expected one running app');
   const [running] = docker(['inspect', ids[0]], true);
@@ -64,18 +88,19 @@ function check(envFile, override) {
   const render = (dir, list) => docker(['compose', '--project-directory', dir, '--env-file', realpathSync(envFile),
     '-p', project, ...list.flatMap(f => ['-f', f]), 'config', '--format', 'json'], true);
   const current = render(cwd, files), next = render(root, [path.join(root, 'docker-compose.yml'), realpathSync(override)]);
-  const changed = compareReleaseConfigs(current, next, root);
+  const changed = direction ? compareStaffConfigs(current, next, root, direction) : compareReleaseConfigs(current, next, root);
+  const evidence = direction ? { direction, approvalSha256: digest([direction, running.Id, files, override, current, next]) } : {};
   const app = current.services.app;
   verifyRuntime(app, running, current, docker(['image', 'inspect', '--format', '{{json .Config.Env}}', running.Image], true));
   insist(docker(['image', 'inspect', '--format', '{{.Id}}', next.services.app.image]) === next.services.app.image, 'Candidate image is not present locally');
-  return { changed, services: Object.keys(current.services), currentFiles: files.length, candidateFiles: 2,
+  return { ...evidence, changed, services: Object.keys(current.services), currentFiles: files.length, candidateFiles: 2,
     oldConfigSha256: digest(current), newConfigSha256: digest(next), appEnvironmentKeysChecked: Object.keys(app.environment).length,
     currentImage: app.image, candidateImage: next.services.app.image, currentVersion: app.labels[label], candidateVersion: next.services.app.labels[label] };
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    insist(process.argv.length === 4, 'Usage: node scripts/check-site-compose.mjs ENV_FILE SITE_OVERRIDE');
-    console.log(JSON.stringify(check(process.argv[2], process.argv[3]), null, 2));
+    insist(process.argv.length === 4 || (process.argv.length === 5 && ['enable','disable'].includes(process.argv[4])), 'Usage: node scripts/check-site-compose.mjs ENV_FILE SITE_OVERRIDE [enable|disable]');
+    console.log(JSON.stringify(check(process.argv[2], process.argv[3], process.argv[4]), null, 2));
   } catch (err) { console.error('[site-preflight] ' + err.message); process.exitCode = 1; }
 }

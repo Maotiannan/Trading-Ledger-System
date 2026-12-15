@@ -55,22 +55,32 @@ check_release_source() {
 registered_override() {
   local f="$1" version
   version="$(basename "$(dirname "$f")")"
-  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$f" = "$SITE_DIR/$version/site.override.json" && -f "$f" ]] &&
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && ( "$f" = "$SITE_DIR/$version/site.override.json" || "$f" = "$SITE_DIR/$version/site.staff.override.json" ) && -f "$f" ]] &&
     [[ "$(node -p 'require("fs").realpathSync(process.argv[1])' "$f")" = "$f" ]]
 }
 
 run_pinned() {
   local mode="${1:-}" target="${2:-$PINNED_OVERRIDE}" report key id
+  local direction="" approval="${3:-}"
   local -a clean=("PATH=$PATH" "HOME=$HOME")
   for key in TMPDIR DOCKER_CONFIG DOCKER_HOST DOCKER_CONTEXT; do
     if printenv "$key" >/dev/null; then clean+=("$key=$(printenv "$key")"); fi
   done
   case "$mode" in
-    --check-only|--release|--rollback) ;;
+    --check-only|--release|--rollback)
+      [[ "$(basename "$target")" = "$(basename "$PINNED_OVERRIDE")" ]] || refuse "Release cannot switch staff configuration."
+      ;;
+    --staff-preview|--staff-apply|--staff-rollback)
+      [[ "$(dirname "$target")" = "$(dirname "$PINNED_OVERRIDE")" ]] || refuse "Staff changes require the active version."
+      case "$(basename "$PINNED_OVERRIDE"):$(basename "$target"):$mode" in
+        site.override.json:site.staff.override.json:--staff-preview|site.override.json:site.staff.override.json:--staff-apply) direction=enable ;;
+        site.staff.override.json:site.override.json:--staff-preview|site.staff.override.json:site.override.json:--staff-rollback) direction=disable ;;
+        *) refuse "Invalid staff change direction." ;;
+      esac ;;
     *) refuse "Site uses a fixed image. Preflight, then supply --release or --rollback and the registered override." ;;
   esac
   registered_override "$target" || refuse "Target must be a registered, immutable site override."
-  report="$(node scripts/check-site-compose.mjs "$SITE_DIR/site.env" "$target")" || refuse "Pinned release parity check failed; no change."
+  report="$(node scripts/check-site-compose.mjs "$SITE_DIR/site.env" "$target" ${direction:+"$direction"})" || refuse "Pinned release parity check failed; no change."
   printf '%s\n' "$report"
   node -e '
     const [mode, file, json] = process.argv.slice(1), r = JSON.parse(json);
@@ -80,6 +90,16 @@ run_pinned() {
        (version !== require("./package.json").version || diff < 0 || (!diff && r.candidateImage !== r.currentImage))) ||
        (mode === "--rollback" && diff >= 0)) process.exit(1);
   ' -- "$mode" "$target" "$report" || refuse "Version/direction does not match the registered target."
+  if [[ -n "$direction" ]]; then
+    if [[ "$mode" = "--staff-preview" ]]; then log 'Staff preview passed; nothing was changed.'; return; fi
+    node -e '
+      const [approval, report, direction] = process.argv.slice(1);
+      const r = JSON.parse(report);
+      if (!/^[a-f0-9]{64}$/.test(approval) || approval !== r.approvalSha256 || direction !== r.direction ||
+          r.currentImage !== r.candidateImage || r.currentVersion !== r.candidateVersion) process.exit(1);
+    ' -- "$approval" "$report" "$direction" || refuse "Staff preview is missing or stale."
+    log "Approved staff change direction=$direction digest=$approval"
+  fi
   if [[ "$mode" = "--check-only" ]]; then log 'Pinned preflight passed; nothing was changed.'; return; fi
   if [[ "$target" = "$PINNED_OVERRIDE" ]]; then log 'Selected release is already running; no change.'; return; fi
   local -a site=(env -i "${clean[@]}" docker compose --project-directory "$ROOT_DIR" --env-file "$SITE_DIR/site.env" -p trading-ledger-system -f "$ROOT_DIR/docker-compose.yml" -f "$target")
@@ -170,12 +190,12 @@ wait_for_app() {
 }
 
 case "$#:${1:-}" in
-  0:|1:--check-only|2:--release|2:--rollback) ;;
-  *) log 'Usage: scripts/rebuild-local-app.sh [--check-only | --release SITE_OVERRIDE | --rollback SITE_OVERRIDE]' >&2; exit 2 ;;
+  0:|1:--check-only|2:--release|2:--rollback|2:--staff-preview|3:--staff-apply|3:--staff-rollback) ;;
+  *) log 'Usage: scripts/rebuild-local-app.sh [--check-only | --release SITE_OVERRIDE | --rollback SITE_OVERRIDE | --staff-preview TARGET | --staff-apply TARGET DIGEST | --staff-rollback TARGET DIGEST]' >&2; exit 2 ;;
 esac
 check_release_source
 if [[ -n "$PINNED_OVERRIDE" ]]; then run_pinned "$@"; exit 0; fi
-if [[ "$#" = 2 ]]; then refuse "Site release flags require an already-adopted, registered site configuration."; fi
+if [[ "$#" -ge 2 ]]; then refuse "Site release flags require an already-adopted, registered site configuration."; fi
 if [ "${1:-}" = "--check-only" ]; then log 'Preflight passed; nothing was changed.'; exit 0; fi
 
 log 'checking local environment'

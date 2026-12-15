@@ -9,6 +9,9 @@ import { syncCustomerOrderNames } from '@/lib/customer-order-name-service';
 import { CollaborationCreditError } from './collaboration-credit-http';
 import { toCollaborationCreditRecord } from './collaboration-credit-record';
 import { encodeCreditCursor, parseCreditPageInput } from './collaboration-credit-service';
+import { canWriteCredit } from '@/lib/staff/policy';
+import { StaffDenied, staffSession } from '@/lib/staff/session';
+import type { DbTransactionClient } from '@/lib/transaction';
 
 const DOMAIN = 'collaboration-credit-records-v2';
 const select = { id: true, companyName: true, credit: true, companyAddress: true, companyContact: true,
@@ -83,15 +86,44 @@ export async function readCreditRecordV2(id: string) {
   return toCollaborationCreditRecordV2(source);
 }
 
-export async function writeCreditRecordV2(id: string, input: unknown, principalId: string) {
+type CreditStaffAuthorization = { staffSession: string | null; ownerUserId: string | null };
+
+async function authorizeCreditWrite(tx: DbTransactionClient, id: string, auth: CreditStaffAuthorization) {
+  const enabled = [process.env.MUCONT_STAFF_SERVICE_TOKEN, process.env.MUCONT_STAFF_CALLBACK_URL,
+    process.env.MUCONT_HANDOVER_BASE_URL, process.env.MUCONT_HANDOVER_SERVICE_TOKEN].some(value => value !== undefined);
+  if (!enabled && auth.staffSession === null && auth.ownerUserId === null) return null;
+  if (!auth.staffSession || !auth.ownerUserId) {
+    throw new CollaborationCreditError(403, 'STAFF_SESSION_REQUIRED', 'An authorized staff session is required.');
+  }
+  const denied = () => new CollaborationCreditError(403, 'STAFF_SCOPE_FORBIDDEN', 'Credit writeback is outside the authorized staff scope.');
+  if (!/^[A-Za-z0-9_-]{43}$/.test(auth.staffSession)) throw denied();
+  // Serialize against tree changes, logout and customer reassignment before consulting a cached intent.
+  const sessionId = createHash('sha256').update(auth.staffSession).digest('hex');
+  await tx.$queryRaw`SELECT id FROM User ORDER BY id LOCK IN SHARE MODE`;
+  await tx.$queryRaw`SELECT id FROM MutationIntent WHERE id = ${sessionId} LOCK IN SHARE MODE`;
+  const [customer] = await tx.$queryRaw<{ownerId:string}[]>`SELECT ownerId FROM Customer WHERE id = ${id} FOR UPDATE`;
+  if (!customer || customer.ownerId !== auth.ownerUserId) throw denied();
+  const { snapshot } = await staffSession(tx, auth.staffSession).catch(error => {
+    if (error instanceof StaffDenied) throw denied();
+    throw error;
+  });
+  const [setting] = snapshot.role === 'SALES'
+    ? await tx.$queryRaw<{value:string}[]>`SELECT value FROM SystemSetting WHERE \`key\` = 'SALES_CAN_VIEW_EXTENDED_CUSTOMER_FIELDS' LOCK IN SHARE MODE`
+    : [];
+  if (!canWriteCredit(snapshot, customer.ownerId, setting?.value.toLowerCase() === 'true')) throw denied();
+  return { staffActor: snapshot.userId, staffOwnerUserId: customer.ownerId };
+}
+
+export async function writeCreditRecordV2(id: string, input: unknown, principalId: string, authorization: CreditStaffAuthorization = { staffSession: null, ownerUserId: null }) {
   idCheck(id);
   const payload = parseCreditWriteback(input);
   // Read the current row after lock acquisition, not an earlier transaction snapshot.
   return runInTransaction(async tx => {
-    const principal = await tx.user.findUnique({ where: { id: principalId }, select: { role: true, disabledAt: true } });
-    if (!principal || principal.role !== 'ADMIN' || principal.disabledAt) throw new CollaborationCreditError(503, 'SERVICE_UNAVAILABLE', 'Writeback audit principal is unavailable.');
-    return executeMutationIntent(tx, { actorId: `collaboration:mucont:${principalId}`, kind: 'COLLABORATION_CREDIT_WRITEBACK', requestId: payload.requestId, payload: { creditRecordId: id, ...payload } }, async () => {
-      await tx.$queryRaw`SELECT id FROM Customer WHERE id = ${id} FOR UPDATE`;
+    const delegation = await authorizeCreditWrite(tx, id, authorization);
+    const principal = await tx.user.findUnique({ where: { id: principalId }, select: { role: true, disabledAt: true, ledgerAccess: true } });
+    if (!principal?.ledgerAccess || principal.role !== 'ADMIN' || principal.disabledAt) throw new CollaborationCreditError(503, 'SERVICE_UNAVAILABLE', 'Writeback audit principal is unavailable.');
+    return executeMutationIntent(tx, { actorId: `collaboration:mucont:${principalId}`, kind: 'COLLABORATION_CREDIT_WRITEBACK', requestId: payload.requestId, payload: { creditRecordId: id, ...payload, ...delegation } }, async () => {
+      if (!delegation) await tx.$queryRaw`SELECT id FROM Customer WHERE id = ${id} FOR UPDATE`;
       const source = await tx.customer.findUnique({ where: { id }, select: { ...select, ownerId: true } });
       if (!source) throw new CollaborationCreditError(404, 'CREDIT_RECORD_NOT_FOUND', 'Credit source does not exist.');
       const before = toCollaborationCreditRecordV2(source);
@@ -120,7 +152,7 @@ export async function writeCreditRecordV2(id: string, input: unknown, principalI
       const record = toCollaborationCreditRecordV2(updated);
       const audit = await tx.auditLog.create({ data: { actorId: principalId, action: 'COLLABORATION_CREDIT_WRITEBACK', targetType: 'CUSTOMER', targetId: id,
         metadata: { service: 'mucont', scope: 'credit-records:write', requestId: payload.requestId, confirmation: payload.confirmation,
-          externalActor: payload.actor, before, after: record } } });
+          externalActor: payload.actor, ...delegation, before, after: record } } });
       return { written: true, requestId: payload.requestId, auditId: audit.id, record } as Prisma.InputJsonObject;
     });
   }, { isolationLevel: 'ReadCommitted' });

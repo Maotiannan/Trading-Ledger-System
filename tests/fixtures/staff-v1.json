@@ -165,6 +165,8 @@
       "response": {
         "customer": {
           "id": "buyer-b",
+          "ownerUserId": "sales-b",
+          "canWriteCredit": false,
           "mark": "SAMPLE-B",
           "name": "Example Buyer",
           "orderName": "Example Order",
@@ -175,6 +177,16 @@
         }
       }
     }
+  },
+  "creditWriteback": {
+    "method": "POST",
+    "path": "/api/integrations/collaboration/v2/credit-records/buyer-b/writeback",
+    "headers": {
+      "Authorization": "Bearer <credit-write-credential>",
+      "X-Staff-Session": "<branch-b-session>",
+      "X-Staff-Owner-Id": "sales-b"
+    },
+    "authorizedCustomer": { "id": "buyer-b", "ownerUserId": "sales-b", "canWriteCredit": true }
   },
   "handover": {
     "base": "/integrations/muledger/v1/handovers/",

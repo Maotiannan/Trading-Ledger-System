@@ -5,7 +5,7 @@ import { parseJsonRequest } from '@/lib/http-body';
 import { runInTransaction } from '@/lib/transaction';
 import { authenticateService, exchangeCode, staffSession, StaffDenied } from '@/lib/staff/session';
 import { handoverAuthority } from '@/lib/staff/handover';
-import { allowsRead, directoryOptions, staffSelect } from '@/lib/staff/policy';
+import { canWriteCredit, allowsRead, directoryOptions, staffSelect } from '@/lib/staff/policy';
 
 const id = z.string().min(1).max(191);
 const customers = z.union([
@@ -44,10 +44,15 @@ async function handle(request: NextRequest, action:string) {
         const {customerId}=z.strictObject({customerId:id}).parse(body);
         const customer=await tx.customer.findFirst({
           where:{id:customerId,ownerId:{in:owners}},
-          select:{id:true,mark:true,name:true,orderName:true,phone:true,city:true,consignee:true},
+          select:{id:true,ownerId:true,mark:true,name:true,orderName:true,phone:true,city:true,consignee:true},
         });
         if (!customer) throw new StaffDenied();
-        return {customer:{...customer,destinationCountry:null}};
+        const {ownerId: ownerUserId, ...fields} = customer;
+        const setting = snapshot.role === 'SALES' ? await tx.systemSetting.findUnique({
+          where: {key:'SALES_CAN_VIEW_EXTENDED_CUSTOMER_FIELDS'}, select: {value:true},
+        }) : null;
+        return {customer:{...fields, ownerUserId, destinationCountry:null,
+          canWriteCredit:canWriteCredit(snapshot, ownerUserId, setting?.value.toLowerCase() === 'true')}};
       }
       const input=customers.parse(body);
       const limit='customerIds' in input ? input.customerIds.length : input.limit;

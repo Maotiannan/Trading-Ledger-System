@@ -220,6 +220,8 @@
           }
         ],
         "parameters": [
+          { "in": "header", "name": "X-Staff-Session", "description": "Required in staff mode", "schema": { "type": "string" } },
+          { "in": "header", "name": "X-Staff-Owner-Id", "description": "Confirmed customer owner; required in staff mode", "schema": { "type": "string" } },
           {
             "name": "creditRecordId",
             "in": "path",
@@ -368,6 +370,7 @@
               }
             }
           },
+          "403": { "description": "Missing, revoked or unauthorized staff delegation" },
           "404": {
             "description": "See V2 error contract",
             "content": {

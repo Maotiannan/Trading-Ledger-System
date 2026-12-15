@@ -1,4 +1,4 @@
-import { directoryOptions, allowsRead, staffSnapshot, type Staff } from './policy';
+import { canWriteCredit, directoryOptions, allowsRead, staffSnapshot, type Staff } from './policy';
 
 function row(id:string,level:number,parentId:string|null):Staff {
   return {id,level,parentId,name:id,role:level<3?'ADMIN':level===3?'SALES':'USER',disabledAt:null,sessionVersion:1,
@@ -15,6 +15,22 @@ test('downward ownership is not ancestor visibility',()=>{
   expect(allowsRead(x,'factory','y')).toBe(true);
   expect(allowsRead(x,'product','y')).toBe(false);
   expect(allowsRead(x,'factory','unknown')).toBe(false);
+});
+test('credit write requires both site grants, finance/customer write features and owner scope',()=>{
+  const admin=staffSnapshot(rows,'a')!;
+  expect(canWriteCredit(admin,'x')).toBe(true);
+  expect(canWriteCredit(admin,'root')).toBe(false);
+  expect(canWriteCredit(admin,'y')).toBe(false);
+  expect(canWriteCredit({...admin,ledgerAccess:false},'x')).toBe(false);
+  expect(canWriteCredit({...admin,contAccess:false},'x')).toBe(false);
+  for (const denied of ['customer.read','customer.write','finance.read','finance.write']) {
+    expect(canWriteCredit({...admin,features:admin.features.filter(f=>f!==denied)},'x')).toBe(false);
+  }
+  const sales={...staffSnapshot(rows,'x')!,features:admin.features};
+  expect(canWriteCredit(sales,'x')).toBe(false);
+  expect(canWriteCredit(sales,'x',true)).toBe(true);
+  expect(canWriteCredit(sales,'z',true)).toBe(false);
+  expect(canWriteCredit({...staffSnapshot(rows,'z')!,features:admin.features},'z',true)).toBe(false);
 });
 test('only the target branch can narrow the global rule',()=>{
   const list=rows.map(u=>u.id==='b'?{...u,staffPolicy:{visibility:{factory:'BRANCH',product:'ALL'}}}:u);

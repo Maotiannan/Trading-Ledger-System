@@ -336,3 +336,64 @@ test('deployment manifest requires an approved pair and a fresh digest, never a 
   ]);
   expect(await db.auditLog.count({where:{action:'staff.bootstrap.export',targetId:branch.id}})).toBe(1);
 });
+
+test('staff credit checks live authority before write and before returning an idempotent result', async () => {
+  const staff = await import('@/app/api/integrations/mucont/v1/staff/[action]/route');
+  const write = await import('@/app/api/integrations/collaboration/v2/credit-records/[creditRecordId]/writeback/route');
+  const {readCreditRecordV2} = await import('@/lib/integrations/collaboration-credit-v2');
+  const {authorizeCode,exchangeCode} = await import('@/lib/staff/session');
+  const branch = await db.user.create({data:{email:label()+'@example.invalid',password,role:'ADMIN',level:2,parentId:actor.id,contAccess:true}});
+  const customer = await db.customer.create({data:{mark:label(),normalizedMark:label(),orderName:label(),name:'sample',
+    phone:'000',city:'sample',ownerId:branch.id,createdBy:branch.id}});
+  const config = {
+    MUCONT_STAFF_SERVICE_TOKEN:'isolated-staff-service-credential-1234567890',
+    COLLABORATION_CREDIT_WRITE_TOKEN:'isolated-credit-writes-credential-1234567890',
+    COLLABORATION_CREDIT_WRITE_ACTOR_ID:actor.id,
+  };
+  const previous = Object.keys(config).map(k=>[k,process.env[k]] as const);
+  Object.assign(process.env,config);
+  try {
+    const codeVerifier = 'x'.repeat(43);
+    const code = await authorizeCode(branch.id,branch.sessionVersion,createHash('sha256').update(codeVerifier).digest('base64url'));
+    const {session} = await exchangeCode({code,codeVerifier});
+    const detail = async () => staff.POST(new NextRequest('http://isolated.local/api/integrations/mucont/v1/staff/customerDetail',{
+      method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+config.MUCONT_STAFF_SERVICE_TOKEN,'x-staff-session':session},
+      body:JSON.stringify({customerId:customer.id}),
+    }),{params:Promise.resolve({action:'customerDetail'})});
+    const result = await (await detail()).json();
+    expect(result.customer).toMatchObject({ownerUserId:branch.id,canWriteCredit:true});
+    expect(result.customer).not.toHaveProperty('ownerId');
+    const source = await readCreditRecordV2(customer.id);
+    const body = {requestId:label(),confirmation:'MODIFY_WRITEBACK_CONFIRM',expectedSourceVersion:source.sourceVersion,
+      actor:{id:'cont-actor',name:'Synthetic'},fields:{phone:'001'}};
+    const headers = {'x-staff-session':session,'x-staff-owner-id':branch.id};
+    const send = (extra:Record<string,string>)=>write.POST(new NextRequest('http://isolated.local/api/integrations/collaboration/v2/credit-records/'+customer.id+'/writeback',{
+      method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+config.COLLABORATION_CREDIT_WRITE_TOKEN,...extra},
+      body:JSON.stringify(body),
+    }),{params:Promise.resolve({creditRecordId:customer.id})});
+    for (const denied of [{} as Record<string,string>,{'x-staff-session':session},{...headers,'x-staff-owner-id':actor.id}]) {
+      expect((await send(denied)).status).toBe(403);
+    }
+    const first = await send(headers);
+    expect(first.status).toBe(200);
+    expect(await (await send(headers)).json()).toEqual(await first.json());
+    await db.user.update({where:{id:branch.id},data:{ledgerAccess:false}});
+    expect((await (await detail()).json()).customer.canWriteCredit).toBe(false);
+    expect((await send(headers)).status).toBe(403);
+    await db.user.update({where:{id:branch.id},data:{ledgerAccess:true}});
+    await db.customer.update({where:{id:customer.id},data:{ownerId:actor.id}});
+    expect((await detail()).status).toBe(403);
+    expect((await send(headers)).status).toBe(403);
+    await db.customer.update({where:{id:customer.id},data:{ownerId:branch.id}});
+    await db.user.update({where:{id:branch.id},data:{sessionVersion:{increment:1}}});
+    expect((await send(headers)).status).toBe(403);
+    const audits=await db.auditLog.findMany({where:{targetId:customer.id,action:'COLLABORATION_CREDIT_WRITEBACK'}});
+    expect(audits).toHaveLength(1);
+    expect(audits[0].metadata).toMatchObject({staffActor:branch.id,staffOwnerUserId:branch.id});
+    expect(JSON.stringify(audits)).not.toContain(session);
+  } finally {
+    for (const [key,value] of previous) {
+      if (value===undefined) delete process.env[key]; else process.env[key]=value;
+    }
+  }
+});

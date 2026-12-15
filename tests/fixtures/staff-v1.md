@@ -16,6 +16,8 @@ Shared finance (separate contract): under /api/integrations/mucont/v3 use POST p
 
 POST customerDetail requires the same service and current staff session as customers. Use the exact authorized customerId; unavailable and out-of-scope both return 403 ACCESS_DENIED. A historical Cont document or shared order number grants no customer access. Ledger stores city, not a verified destination country; destinationCountry is null. Cont must obtain the recipient shipment country explicitly, not infer it from city or the original owner.
 
+The customerDetail response additionally returns `ownerUserId` and `canWriteCredit`. The latter is true only when the current staff session has both site grants, customer and finance read/write features, and the owner is in its current visible scope. V2 credit writeback must echo the exact owner in `X-Staff-Owner-Id` and carry `X-Staff-Session`; once `MUCONT_STAFF_SERVICE_TOKEN` is configured, missing or stale staff authorization is rejected and never falls back to the service ADMIN.
+
 For product grants, POST directory with optional managedOwnerId (see managedDirectory).
 Cont resolves this ID from the product, never from a browser assertion. The actor must
 manage that owner or be the owner. Return strict descendants only, excluding the owner;
@@ -33,3 +35,15 @@ Check purpose, audience, current validity (900s maximum), distinct IDs and the e
 two-level relationship. Bind nonce, manifest digest and existing target mappings to
 preview and execution. Only explicitly verified seed placeholders may be replaced.
 Reject reuse outside the original migration. This is not a login or bearer credential.
+
+Credit delegation example: the Cont-only sales-b snapshot above returns
+`canWriteCredit:false`. A dual-site branch-b ADMIN with the four grants can
+write buyer-b while sales-b remains in that branch and the customer is visible.
+A SALES user additionally needs the existing extended customer field setting and
+must own the customer; USER cannot edit. Keep the existing dedicated write bearer
+and V2 JSON (actor identifies the Cont operator, not the Ledger authorizer).
+Send both headers on every attempt, including retries. A partial staff configuration
+also requires delegation. 403 STAFF_SESSION_REQUIRED or STAFF_SCOPE_FORBIDDEN
+must stop the operation, never retry as a service principal. Refresh identity and
+customer detail before reconfirming. V1/V2 read tokens remain service-only;
+Cont must scope interactive credit results to authorized customers before display.

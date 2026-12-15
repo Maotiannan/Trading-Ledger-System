@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import {StaffDenied} from '@/lib/staff/session';
 import {db} from '@/lib/db';
-import {previewPrepayments,reservePrepayments,readPrepaymentPlan} from '@/lib/prepayments/service';
+import {previewInTransaction,previewPrepayments,reservePrepayments,readPrepaymentPlan} from '@/lib/prepayments/service';
 import {acceptPrepaymentGeneration} from '@/lib/prepayments/generation';
 import {listOrderTrackers} from '@/lib/order-tracker-service';
 import {findOrderIdByNoOrAlias} from '@/lib/order-alias-db';
@@ -48,6 +49,11 @@ test('one shared invoice keeps same-number groups, trackers, customer scope and 
   firstGroup.orderRefs[0].goodsAmount='40.00';
   await expect(previewPrepayments({...mixed,snapshot:{...mixed.snapshot,customers:[
     {...firstGroup,orderRefs:[...firstGroup.orderRefs,extra]},mixed.snapshot.customers[1]]}},3)).rejects.toMatchObject({status:403});
+  const scope={owners:[b.id],customers:[b.id]};
+  const staffPreview=(payload:unknown)=>db.$transaction(tx=>previewInTransaction(tx,payload,3,scope));
+  const single={schemaVersion:3,snapshot:{...snapshot,invoiceTotal:'60.00',customers:[customers[0]]}};
+  expect((await staffPreview(single)).groups).toEqual((await previewPrepayments(single,3)).groups);
+  await expect(staffPreview(input)).rejects.toBeInstanceOf(StaffDenied);
   const quote=await previewPrepayments(input,3);
   expect(quote.groups.map(g=>g.availableAmount)).toEqual(['0.00','0.00']);
   const reserve={...input,requestId:id(),expectedRevision:quote.revision,previousPlan:null,mode:'RECALCULATE'};

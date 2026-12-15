@@ -1,3 +1,9 @@
+import { financeScope } from '@/lib/staff/finance-scope';
+import { listMucontOrderConflicts } from '@/lib/integrations/mucont-order-conflicts';
+import { MucontInvoiceError } from '@/lib/integrations/mucont-invoice-contract';
+import { previewInTransaction } from '@/lib/prepayments/service';
+import { PrepaymentError } from '@/lib/prepayments/contract';
+import { matchStaffOrder } from '@/lib/staff/customer-match';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db } from '@/lib/db';
@@ -5,10 +11,11 @@ import { parseJsonRequest } from '@/lib/http-body';
 import { runInTransaction } from '@/lib/transaction';
 import { authenticateService, exchangeCode, staffSession, StaffDenied } from '@/lib/staff/session';
 import { handoverAuthority } from '@/lib/staff/handover';
-import { allowsRead, directoryOptions, staffSelect } from '@/lib/staff/policy';
+import { canWriteCredit, allowsRead, directoryOptions, staffSelect } from '@/lib/staff/policy';
 
 const id = z.string().min(1).max(191);
 const customers = z.union([
+  z.strictObject({orderNo:z.string().trim().min(1).max(191)}),
   z.strictObject({customerIds:z.array(id).min(1).max(200)}),
   z.strictObject({search:z.string().max(191),limit:z.number().int().min(1).max(100).default(25),cursor:id.nullish()}),
 ]);
@@ -26,6 +33,11 @@ async function handle(request: NextRequest, action:string) {
   }
   return runInTransaction(async tx=>{
     const {snapshot,users,intent}=await staffSession(tx,request.headers.get('x-staff-session'));
+    if (action==='orderConflicts') return listMucontOrderConflicts(body, tx, financeScope(snapshot));
+    if (action==='prepaymentPreview') {
+      const {schemaVersion} = z.object({schemaVersion:z.union([z.literal(2),z.literal(3)])}).parse(body);
+      return previewInTransaction(tx, body, schemaVersion, financeScope(snapshot));
+    }
     if (action==='introspect') return snapshot;
     if (action==='logout') {
       await tx.mutationIntent.update({where:{id:intent.id},data:{completed:true}});
@@ -44,12 +56,18 @@ async function handle(request: NextRequest, action:string) {
         const {customerId}=z.strictObject({customerId:id}).parse(body);
         const customer=await tx.customer.findFirst({
           where:{id:customerId,ownerId:{in:owners}},
-          select:{id:true,mark:true,name:true,orderName:true,phone:true,city:true,consignee:true},
+          select:{id:true,ownerId:true,mark:true,name:true,orderName:true,phone:true,city:true,consignee:true},
         });
         if (!customer) throw new StaffDenied();
-        return {customer:{...customer,destinationCountry:null}};
+        const {ownerId: ownerUserId, ...fields} = customer;
+        const setting = snapshot.role === 'SALES' ? await tx.systemSetting.findUnique({
+          where: {key:'SALES_CAN_VIEW_EXTENDED_CUSTOMER_FIELDS'}, select: {value:true},
+        }) : null;
+        return {customer:{...fields, ownerUserId, destinationCountry:null,
+          canWriteCredit:canWriteCredit(snapshot, ownerUserId, setting?.value.toLowerCase() === 'true')}};
       }
       const input=customers.parse(body);
+      if ('orderNo' in input) return matchStaffOrder(tx, owners, input.orderNo);
       const limit='customerIds' in input ? input.customerIds.length : input.limit;
       const rows=await tx.customer.findMany({
         where:{ownerId:{in:owners},...('customerIds' in input ? {id:{in:input.customerIds}} : {
@@ -61,13 +79,17 @@ async function handle(request: NextRequest, action:string) {
       return {customers:rows.slice(0,limit),nextCursor:rows.length>limit ? rows[limit-1].id : null};
     }
     throw new StaffDenied();
-  });
+  }, {isolationLevel:"RepeatableRead"});
 }
 
 export async function POST(request:NextRequest, context:{params:Promise<{action:string}>}) {
   try {
     return NextResponse.json(await handle(request,(await context.params).action),{headers});
   } catch (error) {
+    if (error instanceof PrepaymentError || error instanceof MucontInvoiceError) {
+      const status = error.status === 403 || error.code === 'PREPAYMENT_SOURCE_CONFLICT' ? 403 : error.status;
+      return NextResponse.json({error:{code:status===403?'ACCESS_DENIED':error.code}}, {status,headers});
+    }
     const status=error instanceof StaffDenied ? 403 : error instanceof z.ZodError ? 400 : 503;
     return NextResponse.json({error:{code:status===503?'UNAVAILABLE':status===400?'INVALID_REQUEST':'ACCESS_DENIED'}},{status,headers});
   }

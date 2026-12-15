@@ -256,6 +256,8 @@
                 "INVALID_CURSOR",
                 "AUTH_REQUIRED",
                 "AUTH_INVALID",
+                "STAFF_SESSION_REQUIRED",
+                "STAFF_SCOPE_FORBIDDEN",
                 "CREDIT_RECORD_NOT_FOUND",
                 "RATE_LIMITED",
                 "SERVICE_UNAVAILABLE",

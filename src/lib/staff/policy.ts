@@ -77,6 +77,14 @@ export function staffSnapshot(users: Staff[], userId: string) {
 }
 
 export type StaffSnapshot = NonNullable<ReturnType<typeof staffSnapshot>>;
+export function canWriteCredit(snapshot: StaffSnapshot, ownerId: string, salesExtended = false) {
+  const editable = snapshot.role === 'ADMIN' ||
+    (snapshot.role === 'SALES' && ownerId === snapshot.userId && salesExtended);
+  return editable && snapshot.ledgerAccess === true && snapshot.contAccess === true &&
+    snapshot.features.includes('customer.read') && snapshot.features.includes('customer.write') &&
+    snapshot.features.includes('finance.read') && snapshot.features.includes('finance.write') &&
+    snapshot.ownerVisibleIds.includes(ownerId) && allowsRead(snapshot, 'customer', ownerId);
+}
 export function allowsRead(s: StaffSnapshot, resource:string, ownerId:string) {
   if (!s.features.includes(resource+'.read') || !Object.hasOwn(s.branchIdsByOwner,ownerId)) return false;
   const branch=s.branchIdsByOwner[ownerId], rule=s.visibility[resource];

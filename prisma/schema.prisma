@@ -219,6 +219,9 @@ model User {
   password     String
   disabledAt   DateTime?
   sessionVersion Int @default(0)
+  ledgerAccess Boolean @default(true)
+  contAccess Boolean @default(false)
+  staffPolicy Json?
   name         String?
   role         UserRole @default(USER)
   level        Int      @default(4)
@@ -397,7 +400,8 @@ model Order {
   @@index([invoiceId])
   @@index([createdBy])
   @@index([orderNo])
-  @@unique([invoiceId, orderNo])
+  billingKey String @default("") @db.VarChar(64)
+  @@unique([invoiceId, orderNo, billingKey])
 }
 
 // Generation receipts and mappings are retained: financial identities cannot be
@@ -728,6 +732,7 @@ model PrepaymentCredit {
 }
 
 model PrepaymentPlan {
+  protocolVersion Int @default(2)
   id String @id @default(cuid())
   invoiceBatchId String @db.VarChar(128)
   version Int

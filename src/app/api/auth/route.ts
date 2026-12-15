@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { previewContHandover, confirmContHandover } from '@/lib/staff/handover';
+import { manageAccess } from '@/lib/staff/management';
 import { validateUser } from '@/lib/auth';
 import { UserRole } from '@prisma/client';
 import { type ApiErrorCode, apiErrorCodes, createApiError } from '@/lib/api-error';
 import { createApiErrorResponse, toApiErrorResponse } from '@/lib/api-error-response';
 import { createApiSuccessResponse } from '@/lib/api-success-response';
-import { getCurrentUser } from '@/lib/request-auth';
+import { getCurrentUser, getStaffIdentity } from '@/lib/request-auth';
 import { clearSessionCookie, createSessionToken, setSessionCookie } from '@/lib/session';
 import { parseJsonRequest } from '@/lib/http-body';
 import { enforceRateLimit } from '@/lib/rate-limit';
@@ -60,7 +62,7 @@ export async function POST(request: NextRequest) {
       }
 
       const user = await validateUser(email, password);
-      if (!user) {
+      if (!user || !user.ledgerAccess) {
         return unauthorized(request, '邮箱或密码错误', apiErrorCodes.INVALID_CREDENTIALS);
       }
 
@@ -86,6 +88,13 @@ export async function POST(request: NextRequest) {
       return createApiSuccessResponse(result, request);
     }
 
+    if (action==='cont-handover-preview' || action==='cont-handover-confirm') {
+      const actor=await getCurrentUser(request);
+      if (!actor || typeof body.recipientId!=='string') return forbidden(request,'无权限');
+      const data=action==='cont-handover-preview' ? await previewContHandover(actor.id,userId,body.recipientId)
+        : await confirmContHandover(actor.id,userId,body.recipientId,String(body.requestId),String(body.fingerprint));
+      return createApiSuccessResponse({data},request);
+    }
     if (['handover-preview', 'handover-confirm', 'reactivate'].includes(action)) {
       const currentUser = await getCurrentUser(request);
       if (!currentUser || ![UserRole.ADMIN, UserRole.SALES].includes(currentUser.role as 'ADMIN' | 'SALES')) return forbidden(request, '无权限');
@@ -99,6 +108,11 @@ export async function POST(request: NextRequest) {
     }
 
     // 创建用户 (管理员/销售)
+    if (['staff-read','staff-preview','staff-save'].includes(action)) {
+      const actor=await getCurrentUser(request);
+      if (!actor || actor.role!=='ADMIN') return forbidden(request,'无权限');
+      return createApiSuccessResponse({data:await manageAccess(actor,userId,action,body.settings,body.revision)},request);
+    }
     if (action === 'create') {
       const currentUser = await getCurrentUser(request);
       if (!currentUser || (currentUser.role !== UserRole.ADMIN && currentUser.role !== UserRole.SALES)) {
@@ -114,6 +128,7 @@ export async function POST(request: NextRequest) {
         password,
         name,
         role: body.role,
+        ledgerAccess:body.ledgerAccess!==false,contAccess:body.contAccess===true,
         parentId: typeof body.parentId === 'string' ? body.parentId : null,
       });
 
@@ -189,7 +204,7 @@ export async function POST(request: NextRequest) {
 
     // 修改自己密码
     if (action === 'change-password') {
-      const currentUser = await getCurrentUser(request);
+      const currentUser = await getStaffIdentity(request);
       if (!currentUser) {
         return unauthorized(request, '未登录');
       }

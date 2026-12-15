@@ -31,7 +31,7 @@ const mockDb = db as unknown as {
 };
 
 const currentUser = {
-  id: 'sales-1',
+  id: 'sales-1', ledgerAccess: true,
   email: 'sales@example.com',
   name: 'Sales',
   role: UserRole.SALES,
@@ -174,6 +174,17 @@ describe('excel-token-service', () => {
       status: 401,
     });
     expect(mockDb.excelApiToken.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('rejects an otherwise valid token after Ledger access is removed', async () => {
+    mockCreatedToken();
+    const generated = await generateExcelApiToken(currentUser, 'Excel desktop');
+    mockDb.excelApiToken.findUnique.mockResolvedValueOnce({
+      id:'token-1', tokenHash:mockDb.excelApiToken.create.mock.calls[0][0].data.tokenHash,
+      revokedAt:null, expiresAt:null, user:{...currentUser,ledgerAccess:false},
+    });
+    await expect(verifyExcelApiTokenFromHeader('Bearer '+generated.token,null)).rejects.toMatchObject({status:401});
+    expect(mockDb.excelApiToken.update).not.toHaveBeenCalled();
   });
 
   it('rejects revoked and expired tokens', async () => {

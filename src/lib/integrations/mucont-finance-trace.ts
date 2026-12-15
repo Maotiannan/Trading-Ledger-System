@@ -5,6 +5,7 @@ import { buildInvoiceVisibilityWhere, buildOrderVisibilityWhere } from '@/lib/re
 import { addMoney, toDecimal, type MoneyInput } from '@/lib/money';
 import { effectiveReceiptAmount, isReceiptIncludedInOrderBalance } from '@/lib/order-balance';
 import { receiptBalanceSelect } from '@/lib/prepayments/balance-select';
+import { sharedGenerationSchema } from '@/lib/prepayments/shared-contract';
 import { generationRequestSchema, identity } from '@/lib/prepayments/contract';
 import { invoicePayloadHash, parseInvoiceGeneration } from './mucont-invoice-contract';
 import type { CurrentUser } from '@/lib/request-auth';
@@ -20,7 +21,7 @@ function cents(amount: MoneyInput) {
 
 // Internal only. A delivery credential is not a delegated Ledger session.
 export async function readGroupFinance(user: CurrentUser | null, input: unknown) {
-  if (!user?.id) return { status: 'forbidden' } as const;
+  if (!user?.id || user.ledgerAccess === false) return { status: 'forbidden' } as const;
   const parsed = traceKey.safeParse(input);
   if (!parsed.success) return { status: 'unavailable' } as const;
   const key = parsed.data;
@@ -55,8 +56,9 @@ export async function readGroupFinance(user: CurrentUser | null, input: unknown)
         return { status: 'unavailable' } as const;
       }
       const v2 = generationRequestSchema.safeParse(record.snapshot);
-      const generation = v2.success ? v2.data : parseInvoiceGeneration(record.snapshot);
-      const snapshot = generation.schemaVersion === 2 ? generation.snapshot : generation;
+      const v3 = sharedGenerationSchema.safeParse(record.snapshot);
+      const generation = v3.success ? v3.data : v2.success ? v2.data : parseInvoiceGeneration(record.snapshot);
+      const snapshot = generation.schemaVersion !== 1 ? generation.snapshot : generation;
       const groups = snapshot.customers.filter(row => row.billingGroupId === billingGroupId);
       if (generation.generationId !== generationId || generation.publicationSequence !== publicationSequence
         || snapshot.invoiceBatchId !== invoiceBatchId || groups.length !== 1 || groups[0].muledgerCustomerId !== link.customerId) {

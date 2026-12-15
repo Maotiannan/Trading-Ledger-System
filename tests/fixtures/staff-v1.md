@@ -1,0 +1,35 @@
+# staff.v1 (proposed integration contract)
+
+Browser: Cont creates a random single-use state and verifier stored against a host-only login attempt; redirect to Ledger GET authorize as in the fixture. No return URL input. Ledger authenticates locally (including Cont-only), then redirects only to the configured absolute Cont callback (fixed path /platform/auth/staff/callback). Cont verifies state before exchanging the code (60 seconds, single use, S256); never send verifier or session in URLs. Strip callback query immediately; no third-party subresources. A cancelled/denied request returns error + original state. Password changes open Ledger /staff/password at top level with no password passing through Cont. No shared cookie domain. Access to the Ledger app requires ledgerAccess, not merely a valid SSO cookie.
+
+Server: paths relative to backchannel.base; POST JSON, bare responses, no cache. Dedicated service bearer plus X-Staff-Session except exchange. The session is a random handle stored server-side only; the browser holds only the local site's HttpOnly Secure session cookie. Introspect before every operation, including download, delivery and background execution; fail closed on unknown version, unavailable authority, expired session, 401, 403 or missing capability. Logout revokes the handle. Password/reset, disablement, changed grants or role invalidate old versions. Never authorize by email, generic service identity or caller-supplied user ID.
+
+Roles ADMIN (level 1 global, 2 branch), SALES (3), USER (4). ownerVisibleIds = self + descendants, never ancestors. ancestorIds is separate. branchIdsByOwner maps owner ID to its level-2 branch (direct children of root without one use their own subtree). Only use for authorization server-side; missing owner falls back to immutable creator, unresolved denies. directoryRevision is an opaque digest; refresh on changes. directory lists only userId, displayName, eligible; search optional, disabled or non-Cont users ineligible. No financial grants from contAccess.
+
+Resources: productCategory, factory, piTemplate, contractTemplate, packingTemplate, letterhead, seal (default ALL); product, customer, pi, contract, packing, worklist, shipment, invoice, billOfLading, finance (default OWNER_UP). Features: <resource>.read, .write, .issue (explicit effective list; not implied by read). finance also requires ledgerAccess. A visibility rule keyed by resource has global and optional branches map keyed by target branch ID. ADMIN_ONLY = level 1 or level 2 for target branch; OWNER_UP = viewer.ownerVisibleIds contains owner; TREE = OWNER_UP or viewer.ancestorIds contains owner; BRANCH = same branch or level 1; ALL = all eligible staff. Apply global AND target owner's branch rule, not viewer branch. Owner-authorized explicit shares are resource-local exceptions, never recursive. File follows parent. No broadening of write/issue rights via visibility. Share recipients get the explicit worklist exception only, not product, buyer or finance details.
+
+Customers: POST customers, exactly one of customerIds (1..200 stable IDs) or search (string incl empty) with optional limit 1..100 default 25, cursor from nextCursor. Ordered by ID. Return only accessible rows, no denied/missing distinction. Never bind by display value. Handover: Cont paths relative to its configured service base, no extra /api in the relative path. Dedicated Ledger→Cont bearer; Cont revalidates via POST handoverAuthority (service only, no staff handle; verify actor scope + both targets, compare directoryRevision). No user-controlled actor. Idempotent preview/execute/status as in JSON; unknown outcome must query status before retry. Payload drift or changed preview: 409. Unknown status never counts as APPLIED.
+
+Server configuration names: MUCONT_STAFF_SERVICE_TOKEN for Cont → Ledger, MUCONT_HANDOVER_SERVICE_TOKEN for Ledger → Cont (independent, each at least 32 characters). MUCONT_HANDOVER_BASE_URL is a private API base, not a public gateway. MUCONT_STAFF_CALLBACK_URL must be absolute HTTPS with the exact fixed callback path and no query or fragment. Never log codes, verifiers or sessions.
+
+Shared finance (separate contract): under /api/integrations/mucont/v3 use POST prepayments/preview, POST prepayment-plans, GET prepayment-plans?requestId=..., GET prepayment-plans/{id}, POST prepayment-plans/{id}/release and POST invoice-generations (including groupChanges). Keep existing delivery authentication independent of both identity secrets. Never retry shared payloads against V1/V2.
+
+POST customerDetail requires the same service and current staff session as customers. Use the exact authorized customerId; unavailable and out-of-scope both return 403 ACCESS_DENIED. A historical Cont document or shared order number grants no customer access. Ledger stores city, not a verified destination country; destinationCountry is null. Cont must obtain the recipient shipment country explicitly, not infer it from city or the original owner.
+
+For product grants, POST directory with optional managedOwnerId (see managedDirectory).
+Cont resolves this ID from the product, never from a browser assertion. The actor must
+manage that owner or be the owner. Return strict descendants only, excluding the owner;
+unknown or unmanaged owners return 403. Recheck eligibility on grant and use, not only
+when rendering choices. This filter never grants write rights. Omit it for worklist shares.
+
+Offline migration only (never staff authentication): verify Ed25519 over the ASCII
+payload in manifest.json {payload,signature}, both unpadded base64url. Pin SHA-256
+of the exact SPKI public.pem bytes through a separate trusted operator channel.
+Decoded UTF-8 example:
+```json
+{"purpose":"muledger-cont-bootstrap-v1","aud":"mucont","nonce":"00000000-0000-4000-8000-000000000001","iat":1800000000,"exp":1800000900,"users":[{"userId":"root","level":1,"parentId":null,"role":"ADMIN","contAccess":true},{"userId":"branch-a","level":2,"parentId":"root","role":"ADMIN","contAccess":true}]}
+```
+Check purpose, audience, current validity (900s maximum), distinct IDs and the exact
+two-level relationship. Bind nonce, manifest digest and existing target mappings to
+preview and execution. Only explicitly verified seed placeholders may be replaced.
+Reject reuse outside the original migration. This is not a login or bearer credential.

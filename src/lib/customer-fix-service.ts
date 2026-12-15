@@ -167,7 +167,7 @@ async function syncSameGroupCustomer(
   if (!groupKey) return 0;
 
   const allOrders = await tx.order.findMany({
-    where: ownerId ? managedOwnershipWhere([ownerId]) : undefined,
+    where: { billingKey:'', ...(ownerId ? managedOwnershipWhere([ownerId]) : {}) },
     select: { id: true, orderNo: true },
   });
   const targetOrderIds = allOrders
@@ -199,7 +199,7 @@ async function syncSameGroupCustomer(
   });
   const receiptCandidates = await tx.receipt.findMany({
     where: {
-      orderNo: { not: null },
+      orderNo: { not: null }, NOT: {order:{billingKey:{not:''}}},
       ...(ownerId ? managedOwnershipWhere([ownerId]) : {}),
     },
     select: { id: true, orderNo: true },

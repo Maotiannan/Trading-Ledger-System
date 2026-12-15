@@ -8,6 +8,8 @@ export type NewUserForm = {
   name: string;
   role: ManagedUserRole;
   parentId: string;
+  ledgerAccess?:boolean;
+  contAccess?:boolean;
 };
 
 export type ParentOption = {

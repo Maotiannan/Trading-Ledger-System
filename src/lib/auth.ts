@@ -83,6 +83,8 @@ export interface UserSession {
   name: string | null;
   role: UserRole;
   sessionVersion: number;
+  ledgerAccess: boolean;
+  contAccess: boolean;
   level: number;
   parentId: string | null;
   createdById: string | null;
@@ -115,6 +117,8 @@ export async function validateUser(email: string, password: string): Promise<Use
     name: user.name,
     role: user.role,
     sessionVersion: user.sessionVersion,
+    ledgerAccess: user.ledgerAccess,
+    contAccess: user.contAccess,
     level: user.level,
     parentId: user.parentId,
     createdById: user.createdById,

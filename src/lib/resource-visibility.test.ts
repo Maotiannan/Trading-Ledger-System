@@ -10,6 +10,8 @@ import {
 describe('resource-visibility', () => {
   it('uses customer owner binding for order/invoice/receipt/detail/swift visibility', () => {
     const ownerIds = ['sales-1'];
+    const restricted = {billingKey:{not:''}, OR:[{managedById:{notIn:ownerIds}},
+      {managedById:null,OR:[{createdBy:null},{createdBy:{notIn:ownerIds}}]}]};
 
     expect(buildCustomerVisibilityWhere(ownerIds)).toEqual({
       OR: [
@@ -23,7 +25,7 @@ describe('resource-visibility', () => {
       canceledAt: null,
       OR: [
         { OR: [{ managedById: { in: ownerIds } }, { managedById: null, createdBy: { in: ownerIds } }] },
-        { customer: { ownerId: { in: ownerIds } } },
+        { billingKey:'', customer: { ownerId: { in: ownerIds } } },
       ],
     });
 
@@ -32,11 +34,12 @@ describe('resource-visibility', () => {
       OR: [
         { OR: [{ managedById: { in: ownerIds } }, { managedById: null, createdBy: { in: ownerIds } }] },
         { orders: { some: { OR: [{ managedById: { in: ownerIds } }, { managedById: null, createdBy: { in: ownerIds } }] } } },
-        { orders: { some: { customer: { ownerId: { in: ownerIds } } } } },
+        { orders: { some: { billingKey:'', customer: { ownerId: { in: ownerIds } } } } },
       ],
     });
 
     expect(buildReceiptVisibilityWhere(ownerIds)).toEqual({
+      NOT:{order:restricted},
       OR: [
         { OR: [{ managedById: { in: ownerIds } }, { managedById: null, createdBy: { in: ownerIds } }] },
         { customer: { ownerId: { in: ownerIds } } },
@@ -46,6 +49,7 @@ describe('resource-visibility', () => {
     });
 
     expect(buildDetailVisibilityWhere(ownerIds)).toEqual({
+      NOT:{items:{some:{receipt:{order:restricted}}}},
       OR: [
         { OR: [{ managedById: { in: ownerIds } }, { managedById: null, createdBy: { in: ownerIds } }] },
         { items: { some: { receipt: { OR: [{ managedById: { in: ownerIds } }, { managedById: null, createdBy: { in: ownerIds } }] } } } },
@@ -54,6 +58,7 @@ describe('resource-visibility', () => {
     });
 
     expect(buildSwiftVisibilityWhere(ownerIds)).toEqual({
+      NOT:{detail:{items:{some:{receipt:{order:restricted}}}}},
       OR: [
         { OR: [{ managedById: { in: ownerIds } }, { managedById: null, createdBy: { in: ownerIds } }] },
         { detail: { OR: [{ managedById: { in: ownerIds } }, { managedById: null, createdBy: { in: ownerIds } }] } },

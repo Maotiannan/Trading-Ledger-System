@@ -12,6 +12,10 @@ import { createApiError } from '@/lib/api-error';
 
 type DbExecutor = Prisma.TransactionClient | typeof db;
 
+function ambiguousOrder(): never {
+  throw createApiError({code:'CONFLICT', status:409, message:'单号对应多笔财务订单，请核对账单及客户后再处理'});
+}
+
 async function findFirstOrderMatch(
   executor: DbExecutor,
   args: NonNullable<Parameters<typeof db.order.findFirst>[0]>
@@ -23,20 +27,17 @@ async function findFirstOrderMatch(
     };
   }).order;
 
-  if (orderDelegate?.findFirst) {
-    return orderDelegate.findFirst(args);
-  }
-
   if (orderDelegate?.findMany) {
     const rows = await orderDelegate.findMany({
       where: args.where,
       select: args.select,
-      take: 1,
+      take: 2,
     } as Parameters<typeof db.order.findMany>[0]);
+    if (rows.length > 1) ambiguousOrder();
     return rows[0] ?? null;
   }
 
-  return null;
+  return orderDelegate?.findFirst?.(args) ?? null;
 }
 
 export async function findOrderIdByNoOrAliasWithExecutor(
@@ -101,14 +102,16 @@ export async function findOrderIdByNoOrAliasWithExecutor(
     select: { id: true, orderNo: true },
   });
 
+  let exactSegment: string | null = null;
   for (const row of compositeFallback) {
     const rowSegments = splitCompositeOrderNo(row.orderNo).map((part) => normalizeOrderNo(part));
     if (rowSegments.some((segment) => candidates.normalizedOrderNos.includes(segment))) {
-      return row.id;
+      if (exactSegment) ambiguousOrder();
+      exactSegment = row.id;
     }
   }
 
-  return null;
+  return exactSegment;
 }
 
 export async function findOrderIdByNoOrAlias(
@@ -133,7 +136,11 @@ export async function mapOrderIdsByOrderNosWithExecutor(
     where: { AND: [...(orderWhere ? [orderWhere] : []), { orderNo: { in: normalizedOrderNos } }] },
     select: { id: true, orderNo: true, paymentAllocationMode: true, invoice: { select: { invNo: true } } },
   });
-  for (const row of orderRows) if (!mapped.has(normalizeOrderNo(row.orderNo))) mapped.set(normalizeOrderNo(row.orderNo), row.id);
+  for (const row of orderRows) {
+    const key = normalizeOrderNo(row.orderNo);
+    if (mapped.has(key)) ambiguousOrder();
+    mapped.set(key, row.id);
+  }
 
   const fundingPools = new Set(orderRows.filter(row => ['DEPOSIT_POOL', 'Un_Associated'].includes(row.invoice?.invNo || '')).map(row => normalizeOrderNo(row.orderNo)));
   const unresolved = normalizedOrderNos.filter(value => !mapped.has(value) || fundingPools.has(value));

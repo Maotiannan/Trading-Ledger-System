@@ -347,9 +347,9 @@ describe('customer-fix-service', () => {
       { managedById: { in: ['sales-1'] } },
       { managedById: null, createdBy: { in: ['sales-1'] } },
     ] };
-    expect(mockDb.order.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: custody }));
+    expect(mockDb.order.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: {billingKey:'', ...custody} }));
     expect(mockDb.receipt.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { orderNo: { not: null }, ...custody },
+      where: { orderNo: { not: null }, NOT:{order:{billingKey:{not:''}}}, ...custody },
     }));
     expect(mockDb.order.update).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: 'order-1' },

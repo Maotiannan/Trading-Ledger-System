@@ -18,6 +18,8 @@ import { invoiceRevision, invoiceRevisionInclude, requireWholeInvoice, writeAlia
 export { editSourceInvoiceOrder } from './mucont-invoice-edit';
 export { invoiceRevision, invoiceRevisionInclude, requireWholeInvoice } from './mucont-invoice-access';
 
+import type { SharedSnapshot } from '@/lib/prepayments/shared-contract';
+import { canonicalHash } from '@/lib/prepayments/contract';
 type Tx = DbTransactionClient;
 type CustomerGroup = InvoiceGeneration['customers'][number];
 function displayOrder(group: CustomerGroup) {
@@ -32,18 +34,18 @@ function groupAliases(group: CustomerGroup) {
 }
 async function serviceActor(tx: Tx) {
   const id = process.env.MUCONT_INVOICE_ACTOR_ID;
-  const actor = id ? await tx.user.findFirst({ where: { id, role: 'ADMIN', disabledAt: null } }) : null;
+  const actor = id ? await tx.user.findFirst({ where: { id, role: 'ADMIN', disabledAt: null, ledgerAccess: true } }) : null;
   if (!actor) throw new MucontInvoiceError(503, 'SERVICE_ACTOR_UNAVAILABLE', 'An active invoice integration administrator must be configured.');
   return actor;
 }
 
-async function planSnapshot(tx: Tx, snapshot: InvoiceGeneration, allowedFundingPools?: string[], replayRemoval = false) {
+async function planSnapshot(tx: Tx, snapshot: InvoiceGeneration, allowedFundingPools?: string[], replayRemoval = false, shared?: SharedSnapshot) {
   const allowFundingPools = allowedFundingPools !== undefined;
   const source = await tx.mucontInvoiceSource.findUnique({
     where: { invoiceBatchId: snapshot.invoiceBatchId }, include: { groups: true },
   }) || { invoiceId: null, groups: [] };
   const customerIds = [...new Set(snapshot.customers.map((row) => row.muledgerCustomerId))];
-  const customers = await tx.customer.findMany({ where: { id: { in: customerIds } }, select: { id: true, ...customerBusinessSelect } });
+  const customers = await tx.customer.findMany({ where: { id: { in: customerIds } }, select: { id: true, phone: true, city: true, ...customerBusinessSelect } });
   if (customers.length !== customerIds.length) invoiceConflict('One or more stable customer bindings are missing.');
   await validateGroupChanges(tx, replayRemoval ? { ...snapshot, groupChanges: undefined } : snapshot);
   const invoice = source.invoiceId
@@ -54,6 +56,8 @@ async function planSnapshot(tx: Tx, snapshot: InvoiceGeneration, allowedFundingP
   }
   const matching = new Map<string, string>();
   const existingOrders = invoice?.orders || [];
+  if (shared && invoice && !source.invoiceId) invoiceConflict('A shared invoice cannot adopt an unbound historical invoice.');
+  if (!shared && existingOrders.some(row=>row.billingKey)) invoiceConflict('Shared invoices require V3.');
   const candidateSnapshots = [...existingOrders];
   const fundingPools: string[] = [...(allowedFundingPools || [])];
   if (!allowFundingPools && existingOrders.some(order => order.paymentAllocationMode)) invoiceConflict('This invoice uses V2 payment allocation. Use the V2 financial plan.');
@@ -82,10 +86,10 @@ async function planSnapshot(tx: Tx, snapshot: InvoiceGeneration, allowedFundingP
   }
   // Exact pool adoption only. Never infer shipment suffixes or merge two receipts/orders.
   for (const group of snapshot.customers) {
-    if (matching.has(group.billingGroupId)) continue;
+    if (shared || matching.has(group.billingGroupId)) continue;
     const aliases = groupAliases(group);
     const rows = await tx.order.findMany({
-      where: { canceledAt: null, OR: [{ orderNo: { in: [...aliases, displayOrder(group)] } }, { aliases: { some: { aliasNo: { in: aliases } } } }] },
+      where: { billingKey: '', canceledAt: null, OR: [{ orderNo: { in: [...aliases, displayOrder(group)] } }, { aliases: { some: { aliasNo: { in: aliases } } } }] },
       include: { invoice: true, mucontGroup: true },
     });
     if (rows.length) {
@@ -138,13 +142,13 @@ export async function previewInvoiceGeneration(user: CurrentUser, input: unknown
     maxOrderDisplayLength: Math.max(...snapshot.customers.map((row) => row.orderRefs.map((ref) => ref.displayOrderNo).join('/').length)) };
 }
 
-async function applySnapshot(tx: Tx, snapshot: InvoiceGeneration, actorId: string, allowedFundingPools?: string[], replayRemoval = false) {
-  const initial = await planSnapshot(tx, snapshot, allowedFundingPools, replayRemoval);
+async function applySnapshot(tx: Tx, snapshot: InvoiceGeneration, actorId: string, allowedFundingPools?: string[], replayRemoval = false, shared?: SharedSnapshot) {
+  const initial = await planSnapshot(tx, snapshot, allowedFundingPools, replayRemoval, shared);
   const lockedIds = initial.candidateSnapshots.map((row) => row.id).sort();
   await lockOrderBalances(tx, lockedIds);
   // Receipts may update balance/updatedAt while we acquire the order locks.
   // Revalidate the actual financial structure instead of rejecting a valid payment.
-  const plan = await planSnapshot(tx, snapshot, allowedFundingPools, replayRemoval);
+  const plan = await planSnapshot(tx, snapshot, allowedFundingPools, replayRemoval, shared);
   if (JSON.stringify(lockedIds) !== JSON.stringify(plan.candidateSnapshots.map((row) => row.id).sort())) {
     invoiceConflict('Invoice structure changed. Retry after refreshing.');
   }
@@ -162,17 +166,34 @@ async function applySnapshot(tx: Tx, snapshot: InvoiceGeneration, actorId: strin
   for (const group of snapshot.customers) {
     const orderId = matching.get(group.billingGroupId);
     const before = orderId ? await tx.order.findUniqueOrThrow({ where: { id: orderId } }) : null;
+    const sharedGroup = shared?.customers.find(g=>g.billingGroupId===group.billingGroupId);
+    const customer = plan.customers.get(group.muledgerCustomerId)!;
+    const contact = sharedGroup ? customer : group.customerSnapshot;
     const data = {
+      ...(sharedGroup ? { managedById: sharedGroup.receivableOwnerUserId,
+        billingKey: canonicalHash([snapshot.invoiceBatchId, group.billingGroupId]) } : {}),
       invoiceId: invoice.id, orderNo: displayOrder(group), tokens: serializeOrderTokens(displayOrder(group)),
       canceledAt: null,
       amount: new Prisma.Decimal(group.totalAmount), customerId: group.muledgerCustomerId,
-      customerMark: group.customerSnapshot.mark, customerName: customerOrderName(plan.customers.get(group.muledgerCustomerId)!, before?.customerName),
-      customerPhone: group.customerSnapshot.phone, customerCity: group.customerSnapshot.city, needsCustomerFix: false,
+      customerMark: contact.mark, customerName: customerOrderName(customer, before?.customerName),
+      customerPhone: contact.phone, customerCity: contact.city, needsCustomerFix: false,
     };
     const order = before ? await tx.order.update({ where: { id: before.id }, data })
-      : await tx.order.create({ data: { ...data, createdBy: invoice.createdBy, managedById: invoice.managedById } });
-    await writeAliases(tx, order.id, groupAliases(group), plan.fundingPools);
+      : await tx.order.create({ data: { createdBy: invoice.createdBy, managedById: invoice.managedById, ...data } });
+    if (!shared) await writeAliases(tx, order.id, groupAliases(group), plan.fundingPools);
     const balance = await updateOrderBalance(order.id, tx, { actorId, source: 'MUCONT_INVOICE_GENERATION' });
+    if (sharedGroup) {
+      const normalizedOrderNo = '__billing__:' + order.billingKey;
+      const tracker = {
+        orderNo: order.orderNo, tokens: order.tokens, financeOrderId: order.id,
+        customerId: order.customerId, customerName: order.customerName, customerMark: order.customerMark,
+        amount: order.amount, orderBalance: balance.computed, managedById: sharedGroup.receivableOwnerUserId,
+      };
+      const previous = await tx.orderTracker.findUnique({ where: { normalizedOrderNo } });
+      if (previous && previous.financeOrderId !== order.id) invoiceConflict('Tracker identity mismatch.');
+      if (previous) await tx.orderTracker.update({ where: { id: previous.id }, data: tracker });
+      else await tx.orderTracker.create({ data: { ...tracker, normalizedOrderNo, createdBy: actorId } });
+    }
     await tx.mucontInvoiceGroup.upsert({
       where: { invoiceBatchId_billingGroupId: { invoiceBatchId: snapshot.invoiceBatchId, billingGroupId: group.billingGroupId } },
       create: { invoiceBatchId: snapshot.invoiceBatchId, billingGroupId: group.billingGroupId, orderId: order.id, customerId: group.muledgerCustomerId, orderRefs: group.orderRefs },
@@ -196,6 +217,7 @@ async function applySnapshot(tx: Tx, snapshot: InvoiceGeneration, actorId: strin
 
 export type ManualIntent = { requestId: string; expectedRevision: string; invoiceId: string; user: CurrentUser };
 export type InvoiceFundingHooks = {
+  shared?: SharedSnapshot;
   rawInput: unknown;
   formatResponse: (response: Record<string, unknown>) => Record<string, unknown>;
   verifyReplay: (tx: Tx, invoiceId: string) => Promise<void>;
@@ -252,7 +274,7 @@ export async function acceptInvoiceGeneration(input: unknown, manual?: ManualInt
         if (manual && result === 'IGNORED_STALE') invoiceConflict('Latest-generated response is older than the applied generation.');
         if (result === 'APPLIED' && snapshot.documentVersion < source.documentVersion) result = 'IGNORED_STALE';
         const fundingPools = result === 'APPLIED' && funding ? await funding.beforeApply(tx, actor.id) : undefined;
-        const ledgerInvoiceId = result === 'APPLIED' ? await applySnapshot(tx, snapshot, actor.id, fundingPools, Boolean(previous && manual)) : source.invoiceId;
+        const ledgerInvoiceId = result === 'APPLIED' ? await applySnapshot(tx, snapshot, actor.id, fundingPools, Boolean(previous && manual), funding?.shared) : source.invoiceId;
         if (result === 'APPLIED' && funding && ledgerInvoiceId) await funding.afterApply(tx, ledgerInvoiceId, actor.id);
         if (!previous) await tx.mucontInvoiceGeneration.create({ data: {
           generationId: snapshot.generationId, invoiceBatchId: snapshot.invoiceBatchId, publicationSequence: snapshot.publicationSequence,

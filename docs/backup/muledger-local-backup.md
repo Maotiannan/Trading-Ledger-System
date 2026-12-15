@@ -79,3 +79,48 @@ verify private download is denied before admin restore and succeeds after it. Ch
 expired entries with lastError and retry normal maintenance without extending expiry.
 Before rollback to a build unaware of CUSTOMER_FILE, pause cleanup and resolve remaining
 recoverable entries with a compatible build; old physical deletions cannot be retroactively restored.
+
+### Staff authority and shared invoice groups
+
+The full MySQL snapshot includes User site grants, hierarchy, sessionVersion and staffPolicy;
+MutationIntent holds hashed, expiring staff credentials and pending/confirmed handovers;
+PrepaymentPlan.protocolVersion and Order.billingKey distinguish shared groups. Group and
+generation snapshots, tracker links, receipts, allocations and AuditLog are required together.
+No additional file store: preserve the entire upload archive and compare its manifest.
+Keep the callback configuration and independent service secrets outside Git and the data archive.
+
+Before upgrading, rehearse on an isolated restore without external delivery. Verify old users
+retain Ledger only by default, root access, branch counts, customer ownership, historical
+authors, alias uniqueness, pending plans, and totals per batch/group. Keep legacy customer-linked Ledger access unchanged. Verify that a shared group with the same customer is only visible to the receivable owner and their managers. Apply the two incremental migrations
+in order; check index creation and user defaults, then repeat the checks with synthetic
+same-number groups and explicit Cont grants. Review index rebuild lock time before cutover.
+
+For initial Cont authorization, supply STAFF_BRANCH_ADMIN_EMAIL through private operator
+configuration only. Run `node scripts/enable-cont-admins.mjs` without arguments for a
+read-only digest and counts. Require exactly two eligible accounts: an active level-2
+Ledger ADMIN and its active level-1 ADMIN parent. After separate approval run
+`node scripts/enable-cont-admins.mjs --apply <preview-digest>` against the same target.
+Repeat the preview: pending must be zero. Check audit counts, unchanged Ledger customer
+and financial custody, and changed session versions only on newly authorized accounts.
+The command does not bind historical Cont records. Use the independent Cont preview
+and backup before that step. Revoke grants through compatible access management if needed.
+
+On disaster recovery keep integrations offline. Invalidate restored staff.code.v1 and
+staff.session.v1 intents and rotate session signing material before opening access; preserve
+staff.handover.v1 intents and reconcile by transferId with the remote status, never assume
+success from a timeout. Verify revocations made after the snapshot before enabling either site.
+After Cont-only access or restrictions are configured, rollback requires a compatible
+authorization-aware build; never run an old Ledger-only authenticator against those users.
+After V3 writes, keep the expanded index and protocol columns. Check duplicate invoiceId,
+orderNo pairs before any contemplated downgrade; never merge or delete groups to force it.
+Restoring a pre-upgrade snapshot loses later transactions and requires separate approval.
+
+For a supervised offline Cont migration, freeze administrator changes, re-run the
+private preview after enabling both accounts, then use
+`node scripts/enable-cont-admins.mjs --export <fresh-digest>`. Only the approved
+active pair can be exported. Verify the public key fingerprint independently per
+[staff contract](../../tests/fixtures/staff-v1.md); keep temporary files private
+and outside the repository. The signing key is ephemeral. The database audit
+retains issuance hashes; do not restore or reuse expired manifests. If accounts
+change, stop the import, verify both sides and repeat the preview. Roll back
+mappings only against the recorded pre-change identities, never via legacy login.

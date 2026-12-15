@@ -1,0 +1,222 @@
+{
+  "version": "staff.v1",
+  "authorize": {
+    "method": "GET",
+    "path": "/api/staff/authorize",
+    "query": {
+      "client_id": "mucont",
+      "state": "synthetic-nonce-0123456789",
+      "code_challenge_method": "S256",
+      "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    },
+    "callbackQuery": {
+      "code": "<single-use-code>",
+      "state": "synthetic-nonce-0123456789"
+    },
+    "callbackPath": "/platform/auth/staff/callback",
+    "changePasswordPath": "/staff/password",
+    "failureQuery": {
+      "error": "access_denied",
+      "state": "synthetic-nonce-0123456789"
+    }
+  },
+  "backchannel": {
+    "method": "POST",
+    "base": "/api/integrations/mucont/v1/staff/",
+    "headers": {
+      "Authorization": "Bearer <service-credential>",
+      "X-Staff-Session": "<opaque-session>"
+    },
+    "exchange": {
+      "omitSessionHeader": true,
+      "request": {
+        "code": "<single-use-code>",
+        "codeVerifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+      },
+      "response": {
+        "session": "<opaque-session>",
+        "expiresAt": "2030-01-01T00:00:00.000Z",
+        "snapshot": "<introspect response>"
+      }
+    },
+    "introspect": {
+      "request": {},
+      "response": {
+        "version": "staff.v1",
+        "userId": "sales-b",
+        "displayName": "Example B",
+        "role": "SALES",
+        "level": 3,
+        "parentId": "branch-b",
+        "branchId": "branch-b",
+        "sessionVersion": 7,
+        "ledgerAccess": false,
+        "contAccess": true,
+        "ownerVisibleIds": [
+          "sales-b",
+          "assistant-b"
+        ],
+        "ancestorIds": [
+          "branch-b",
+          "root"
+        ],
+        "features": [
+          "product.read",
+          "shipment.read",
+          "customer.read"
+        ],
+        "visibility": {
+          "product": {
+            "global": "OWNER_UP",
+            "branches": {
+              "branch-a": "ADMIN_ONLY",
+              "branch-b": "OWNER_UP"
+            }
+          }
+        },
+        "directoryRevision": "rev-4",
+        "branchIdsByOwner": {
+          "sales-b": "branch-b",
+          "assistant-b": "branch-b",
+          "sales-a": "branch-a"
+        }
+      }
+    },
+    "directory": {
+      "request": {
+        "search": "Example"
+      },
+      "response": {
+        "users": [
+          {
+            "userId": "sales-b",
+            "displayName": "Example B",
+            "eligible": true
+          }
+        ]
+      }
+    },
+    "managedDirectory": {
+      "action": "directory",
+      "request": { "managedOwnerId": "sales-b", "search": "" },
+      "response": { "users": [{ "userId": "assistant-b", "displayName": "Example Assistant", "eligible": true }] }
+    },
+    "customers": {
+      "request": {
+        "customerIds": [
+          "buyer-b",
+          "buyer-a"
+        ]
+      },
+      "response": {
+        "customers": [
+          {
+            "id": "buyer-b",
+            "mark": "SAMPLE-B",
+            "name": "Example Buyer"
+          }
+        ],
+        "nextCursor": null
+      }
+    },
+    "logout": {
+      "request": {},
+      "response": {
+        "revoked": true
+      }
+    },
+    "denied": {
+      "error": {
+        "code": "ACCESS_DENIED"
+      }
+    },
+    "customerSearch": {
+      "endpoint": "customers",
+      "request": {
+        "search": "SAMPLE",
+        "limit": 25
+      },
+      "response": {
+        "customers": [
+          {
+            "id": "buyer-b",
+            "mark": "SAMPLE-B",
+            "name": "Example Buyer"
+          }
+        ],
+        "nextCursor": null
+      }
+    },
+    "handoverAuthority": {
+      "request": {
+        "actorUserId": "admin-1",
+        "fromUserId": "user-a",
+        "toUserId": "user-b"
+      },
+      "response": {
+        "allowed": true,
+        "directoryRevision": "rev-4"
+      }
+    },
+    "customerDetail": {
+      "request": {
+        "customerId": "buyer-b"
+      },
+      "response": {
+        "customer": {
+          "id": "buyer-b",
+          "mark": "SAMPLE-B",
+          "name": "Example Buyer",
+          "orderName": "Example Order",
+          "phone": "000000",
+          "city": "Example City",
+          "consignee": null,
+          "destinationCountry": null
+        }
+      }
+    }
+  },
+  "handover": {
+    "base": "/integrations/muledger/v1/handovers/",
+    "preview": {
+      "schemaVersion": 1,
+      "transferId": "transfer-1",
+      "fromUserId": "user-a",
+      "toUserId": "user-b",
+      "actorUserId": "admin-1",
+      "directoryRevision": "rev-4"
+    },
+    "execute": {
+      "schemaVersion": 1,
+      "transferId": "transfer-1",
+      "fromUserId": "user-a",
+      "toUserId": "user-b",
+      "actorUserId": "admin-1",
+      "directoryRevision": "rev-4",
+      "previewHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "receipt": {
+      "schemaVersion": 1,
+      "transferId": "transfer-1",
+      "status": "APPLIED",
+      "counts": {
+        "product": 1,
+        "pi": 1,
+        "worklist": 1
+      }
+    },
+    "previewResponse": {
+      "transferId": "transfer-1",
+      "previewHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "counts": {
+        "product": 1,
+        "pi": 1,
+        "worklist": 1
+      }
+    },
+    "status": {
+      "transferId": "transfer-1"
+    }
+  },
+  "handoverAuthorityPath": "handoverAuthority"
+}

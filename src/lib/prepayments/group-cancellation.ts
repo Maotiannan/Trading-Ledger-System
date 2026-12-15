@@ -64,6 +64,10 @@ export async function cancelRemovedGroups(tx: DbTransactionClient, snapshot: Fin
         invoiceBatchId: snapshot.invoiceBatchId, billingGroupId: group.billingGroupId, amount: receipt.usd } });
       activated.push(funding.id);
     }
+    if (order.billingKey) await tx.orderTracker.updateMany({
+      where: { financeOrderId: order.id, normalizedOrderNo: '__billing__:' + order.billingKey },
+      data: { archivedAt: canceledAt, archiveReason: 'BILLING_GROUP_CANCELED' },
+    });
     await tx.orderAlias.deleteMany({ where: { orderId: order.id } });
     await tx.order.update({ where: { id: order.id }, data: { amount: new Prisma.Decimal(0), canceledAt, paymentAllocationMode: true } });
     const balance = await updateOrderBalance(order.id, tx, { actorId, source: 'MUCONT_GROUP_CANCELED' });

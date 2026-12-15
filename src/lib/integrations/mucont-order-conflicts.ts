@@ -34,7 +34,7 @@ export async function listMucontOrderConflicts(input: unknown, tx: DbTransaction
   const parsed = orderConflictsSchema.safeParse(input);
   if (!parsed.success) throw new MucontInvoiceError(422, 'ORDER_CONFLICTS_INVALID_PAYLOAD', 'Invalid batch or order conflict query (maximum 500 unique items).');
   const actorId = process.env.MUCONT_INVOICE_ACTOR_ID;
-  const actor = actorId ? await tx.user.findFirst({ where: { id: actorId, role: 'ADMIN', disabledAt: null } }) : null;
+  const actor = actorId ? await tx.user.findFirst({ where: { id: actorId, role: 'ADMIN', disabledAt: null, ledgerAccess: true } }) : null;
   if (!actor) throw new MucontInvoiceError(503, 'SERVICE_ACTOR_UNAVAILABLE', 'An active invoice integration administrator must be configured.');
   if (!parsed.data.items.length) return { items: [] };
   const scope = await getHierarchyScope(actor, tx);

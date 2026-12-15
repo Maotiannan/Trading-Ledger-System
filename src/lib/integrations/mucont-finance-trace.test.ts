@@ -21,6 +21,7 @@ const mockTx = {
   mucontInvoiceGeneration: { findUnique: jest.fn().mockResolvedValue(record) },
 };
 it('distinguishes verified zero payments from absent, denied, stale and offline facts', async () => {
+  expect(await readGroupFinance({...user,ledgerAccess:false},key)).toEqual({status:'forbidden'});
   expect(await readGroupFinance(null, key)).toEqual({ status: 'forbidden' });
   mockTx.mucontInvoiceGroup.findUnique.mockResolvedValueOnce(null);
   expect(await readGroupFinance(user, key)).toEqual({ status: 'not_found' });

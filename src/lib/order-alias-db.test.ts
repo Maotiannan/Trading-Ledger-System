@@ -25,7 +25,7 @@ describe('order-alias-db', () => {
 
   it('matches a slash-composite order row by segment even when alias rows are stale', async () => {
     mockDb.orderAlias.findFirst.mockResolvedValueOnce(null);
-    mockDb.order.findFirst.mockResolvedValueOnce(null);
+    mockDb.order.findMany.mockResolvedValueOnce([]);
     mockDb.order.findMany.mockResolvedValueOnce([
       { id: 'order-1', orderNo: 'KITEM-23/KITEM-19C' },
     ]);
@@ -49,7 +49,7 @@ describe('order-alias-db', () => {
 
   it('matches a legacy space-composite order row by segment without treating normal spaced order names as composite', async () => {
     mockDb.orderAlias.findFirst.mockResolvedValueOnce(null);
-    mockDb.order.findFirst.mockResolvedValueOnce(null);
+    mockDb.order.findMany.mockResolvedValueOnce([]);
     mockDb.order.findMany.mockResolvedValueOnce([
       { id: 'order-space-composite', orderNo: 'AB-13B AB-12B' },
       { id: 'order-normal-space', orderNo: 'OUMAR LAH-01' },
@@ -85,4 +85,14 @@ it('batch lookup keeps exact orders and resolves only remaining aliases', async 
   expect(result.get('demox-09')).toBe('standalone');
   expect(result.get('demox-08d')).toBe('composite');
   expect(executor.orderAlias.findMany.mock.calls[0][0].where.aliasNo.in).toEqual(['demox-08d']);
+});
+
+it('refuses ambiguous visible finance orders instead of selecting the first', async () => {
+  const executor = { order: {
+    findFirst: jest.fn().mockResolvedValue({id:'a'}),
+    count: jest.fn().mockResolvedValue(2),
+    findMany: jest.fn().mockResolvedValue([{id:'a',orderNo:'TEST-01'},{id:'b',orderNo:'TEST-01'}]),
+  }};
+  await expect(findOrderIdByNoOrAliasWithExecutor(executor as never,'TEST-01')).rejects.toMatchObject({status:409});
+  await expect(mapOrderIdsByOrderNosWithExecutor(executor as never,['TEST-01'])).rejects.toMatchObject({status:409});
 });

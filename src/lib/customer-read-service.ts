@@ -8,7 +8,7 @@ import { customerAccessWhere, splitPhoneCandidates } from '@/lib/customer-scope'
 import { normalizeOrderIdentifier } from '@/lib/order-name-kernel';
 import { filterRowsBySearch } from '@/lib/text-search';
 import { canSalesEditExtendedCustomerFields } from '@/lib/customer-service';
-import { buildReceiptVisibilityWhere, getOwnerVisibleIds } from '@/lib/resource-visibility';
+import { managedOwnershipWhere, buildReceiptVisibilityWhere, getOwnerVisibleIds } from '@/lib/resource-visibility';
 import { readCustomerHistory } from '@/lib/customer-history-service';
 
 function trimStr(value: unknown): string {
@@ -223,6 +223,7 @@ export async function getCustomerOrderNameHistory(
     customerId,
     orderName,
     customerWhere: customerAccessWhere(currentUser),
+    orderWhere: { OR: [{billingKey:''},managedOwnershipWhere(ownerIds)] },
     receiptWhere: buildReceiptVisibilityWhere(ownerIds),
     ownerIds,
   });

@@ -13,6 +13,9 @@ import { validateGroupChanges, cancelRemovedGroups } from './group-cancellation'
 import { canonicalHash, conflict, financialHash, previewRequestSchema, reserveRequestSchema, releaseRequestSchema,
   type FinancialSnapshot, type GroupQuote, type PlanReference, type PlanResponse, PrepaymentError } from './contract';
 
+import { sharedFinancialHash, sharedPreviewSchema, sharedReserveSchema, sharedReleaseSchema, type SharedSnapshot } from './shared-contract';
+import { ordinarySources, requireSharedScope } from './shared-scope';
+
 type Tx = DbTransactionClient;
 const zero = () => new Prisma.Decimal(0);
 const sum = (values: Prisma.Decimal[]) => values.reduce((a, b) => a.plus(b), zero());
@@ -20,7 +23,7 @@ const json = (value: unknown) => JSON.parse(JSON.stringify(value)) as Prisma.Inp
 
 export async function prepaymentActor(tx: Tx) {
   const id = process.env.MUCONT_INVOICE_ACTOR_ID;
-  const actor = id ? await tx.user.findFirst({ where: { id, role: 'ADMIN', disabledAt: null } }) : null;
+  const actor = id ? await tx.user.findFirst({ where: { id, role: 'ADMIN', disabledAt: null, ledgerAccess: true } }) : null;
   if (!actor) throw new PrepaymentError(503, 'SERVICE_ACTOR_UNAVAILABLE', 'An active integration administrator is required.');
   return actor;
 }
@@ -39,8 +42,8 @@ async function requireSnapshotScope(tx: Tx, snapshot: FinancialSnapshot, actor: 
 }
 
 export function planRef(plan: PrepaymentPlan): PlanReference { return { planId: plan.id, version: plan.version, hash: plan.planHash }; }
-export function planResult(plan: PrepaymentPlan, requestId = plan.requestId): PlanResponse {
-  return { schemaVersion: 2, requestId, plan: planRef(plan), state: plan.state as PlanResponse['state'],
+export function planResult(plan: PrepaymentPlan, requestId = plan.requestId) {
+  return { schemaVersion: plan.protocolVersion ?? 2, requestId, plan: planRef(plan), state: plan.state as PlanResponse['state'],
     financialHash: plan.financialHash, paymentSnapshotAt: plan.createdAt.toISOString(), snapshot: plan.snapshot as unknown as FinancialSnapshot,
     groups: plan.groups as unknown as PlanResponse['groups'], ledgerInvoiceId: plan.ledgerInvoiceId };
 }
@@ -52,12 +55,13 @@ export async function requirePlan(tx: Tx, reference: PlanReference) {
 }
 
 type QuoteDetail = { candidates: Candidate[]; linkedOrderId: string | null; paidBefore: Prisma.Decimal; sources: ResolvedSource[] };
-async function buildQuote(tx: Tx, input: FinancialSnapshot) {
+async function buildQuote(tx: Tx, input: FinancialSnapshot, shared?: SharedSnapshot) {
   await validateGroupChanges(tx, input);
   const resolved = await resolveSources(tx, input);
   const { snapshot, sources } = resolved;
-  const hash = financialHash(snapshot);
+  const hash = shared ? sharedFinancialHash(shared) : financialHash(snapshot);
   const latest = await tx.prepaymentPlan.findFirst({ where: { invoiceBatchId: snapshot.invoiceBatchId, state: { in: ['RESERVED', 'APPLIED'] } }, orderBy: { version: 'desc' } });
+  if (latest && (latest.protocolVersion ?? 2) !== (shared ? 3 : 2)) conflict('Batch protocol mismatch.');
   const groups: GroupQuote[] = [];
   const details = new Map<string, QuoteDetail>();
   for (const group of snapshot.customers) {
@@ -87,21 +91,31 @@ async function buildQuote(tx: Tx, input: FinancialSnapshot) {
   return { response: { schemaVersion: 2 as const, financialHash: hash, revision, calculatedAt: new Date().toISOString(), snapshot, previousPlan, groups }, details, latest };
 }
 
-export async function previewPrepayments(input: unknown) {
-  const body = previewRequestSchema.parse(input);
+export async function previewPrepayments(input: unknown, protocol: 2 | 3 = 2) {
+  const body = protocol === 3 ? sharedPreviewSchema.parse(input) : previewRequestSchema.parse(input);
   return runInTransaction(async tx => {
     const actor = await prepaymentActor(tx);
-    await requireSnapshotScope(tx, body.snapshot, actor);
+    await requireSnapshotScope(tx, body.schemaVersion === 3 ? ordinarySources(body.snapshot) : body.snapshot, actor);
+    if (body.schemaVersion === 3) {
+      await requireSharedScope(tx, body.snapshot);
+      const quote = await buildQuote(tx, ordinarySources(body.snapshot), body.snapshot);
+      return { ...quote.response, schemaVersion: 3, snapshot: body.snapshot };
+    }
     return (await buildQuote(tx, body.snapshot)).response;
   }, { isolationLevel: 'RepeatableRead' });
 }
 
-export async function reservePrepayments(input: unknown) {
-  const body = reserveRequestSchema.parse(input);
+export function reservePrepayments(input: unknown, protocol?: 2): Promise<PlanResponse>;
+export function reservePrepayments(input: unknown, protocol: 3): Promise<ReturnType<typeof planResult>>;
+export async function reservePrepayments(input: unknown, protocol: 2 | 3 = 2) {
+  const body = protocol === 3 ? sharedReserveSchema.parse(input) : reserveRequestSchema.parse(input);
+  const shared = body.schemaVersion === 3 ? body.snapshot : undefined;
+  const ordinary = body.schemaVersion === 3 ? ordinarySources(body.snapshot) : body.snapshot;
   const requestHash = canonicalHash(body);
   return runFinancialTransaction(async tx => {
     const actor = await prepaymentActor(tx);
-    await requireSnapshotScope(tx, body.snapshot, actor);
+    await requireSnapshotScope(tx, body.schemaVersion === 3 ? ordinarySources(body.snapshot) : body.snapshot, actor);
+    if (shared) await requireSharedScope(tx, shared);
     const prior = await tx.prepaymentPlan.findUnique({ where: { requestId: body.requestId } });
     if (prior) {
       if (prior.requestHash !== requestHash) conflict('Request ID was reused with different content.', 'PREPAYMENT_REQUEST_CONFLICT');
@@ -115,12 +129,12 @@ export async function reservePrepayments(input: unknown) {
     if (body.mode === 'REUSE') {
       if (!body.previousPlan || body.expectedRevision !== null) conflict('REUSE requires a previous plan and no quote revision.');
       const plan = await requirePlan(tx, body.previousPlan);
-      if (!['RESERVED', 'APPLIED'].includes(plan.state) || plan.financialHash !== financialHash(body.snapshot)) conflict('This financial plan cannot be reused.');
+      if (!['RESERVED', 'APPLIED'].includes(plan.state) || (plan.protocolVersion ?? 2) !== protocol || plan.financialHash !== (shared ? sharedFinancialHash(shared) : financialHash(ordinary))) conflict('This financial plan cannot be reused.');
       await tx.mutationIntent.create({ data: { id: canonicalHash(['PREPAYMENT_REUSE', body.requestId]), actorId: actor.id,
         kind: 'PREPAYMENT_REUSE', fingerprint: requestHash, result: json(planRef(plan)), completed: true } });
       return planResult(plan, body.requestId);
     }
-    const quote = await buildQuote(tx, body.snapshot);
+    const quote = await buildQuote(tx, ordinary, shared);
     if (!body.expectedRevision || body.expectedRevision !== quote.response.revision) conflict('Available funds changed. Refresh the preview.', 'PREPAYMENT_REVISION_CONFLICT');
     if (quote.latest?.state === 'RESERVED') conflict('This invoice already has a pending plan. Reuse or cancel it first.', 'PREPAYMENT_PLAN_PENDING');
     if (canonicalHash(body.previousPlan) !== canonicalHash(quote.response.previousPlan)) conflict('The previous financial plan changed.', 'PREPAYMENT_PLAN_CONFLICT');
@@ -152,11 +166,12 @@ export async function reservePrepayments(input: unknown) {
     const version = ((await tx.prepaymentPlan.findFirst({ where: { invoiceBatchId: resolved.snapshot.invoiceBatchId }, orderBy: { version: 'desc' } }))?.version || 0) + 1;
     const createdAt = new Date();
     const id = randomUUID();
-    const hash = financialHash(resolved.snapshot);
-    const planHash = canonicalHash({ schemaVersion: 2, planId: id, version, financialHash: hash,
-      paymentSnapshotAt: createdAt.toISOString(), snapshot: resolved.snapshot, groups });
-    const plan = await tx.prepaymentPlan.create({ data: { id, invoiceBatchId: resolved.snapshot.invoiceBatchId, version,
-      requestId: body.requestId, requestHash, financialHash: hash, planHash, snapshot: json(resolved.snapshot), groups: json(groups),
+    const frozen = shared ?? resolved.snapshot;
+    const hash = shared ? sharedFinancialHash(shared) : financialHash(resolved.snapshot);
+    const planHash = canonicalHash({ schemaVersion: protocol, planId: id, version, financialHash: hash,
+      paymentSnapshotAt: createdAt.toISOString(), snapshot: frozen, groups });
+    const plan = await tx.prepaymentPlan.create({ data: { id, protocolVersion: protocol, invoiceBatchId: resolved.snapshot.invoiceBatchId, version,
+      requestId: body.requestId, requestHash, financialHash: hash, planHash, snapshot: json(frozen), groups: json(groups),
       previousPlanId: quote.latest?.id || null, createdBy: actor.id, createdAt } });
     for (const row of reservations) await tx.prepaymentAllocation.create({ data: { ...row, amount: row.amount,
       planId: plan.id, invoiceBatchId: plan.invoiceBatchId, state: 'RESERVED' } });
@@ -168,7 +183,7 @@ export async function reservePrepayments(input: unknown) {
   });
 }
 
-export async function readPrepaymentPlan(input: { planId?: string; requestId?: string }) {
+export async function readPrepaymentPlan(input: { planId?: string; requestId?: string }, protocol: 2 | 3 = 2) {
   await prepaymentActor(db);
   let plan = input.planId ? await db.prepaymentPlan.findUnique({ where: { id: input.planId } })
     : input.requestId ? await db.prepaymentPlan.findUnique({ where: { requestId: input.requestId } }) : null;
@@ -177,15 +192,17 @@ export async function readPrepaymentPlan(input: { planId?: string; requestId?: s
     if (intent) plan = await requirePlan(db, intent.result as unknown as PlanReference);
   }
   if (!plan) throw new PrepaymentError(404, 'PREPAYMENT_PLAN_NOT_FOUND', 'Payment plan was not found.');
+  if ((plan.protocolVersion ?? 2) !== protocol) conflict('Plan protocol mismatch.');
   return planResult(plan, input.requestId || plan.requestId);
 }
 
-export async function releasePrepaymentPlan(planId: string, input: unknown) {
-  const body = releaseRequestSchema.parse(input);
+export async function releasePrepaymentPlan(planId: string, input: unknown, protocol: 2 | 3 = 2) {
+  const body = protocol === 3 ? sharedReleaseSchema.parse(input) : releaseRequestSchema.parse(input);
   return runFinancialTransaction(async tx => {
     const actor = await prepaymentActor(tx);
     const plan = await tx.prepaymentPlan.findUnique({ where: { id: planId } });
     if (!plan) throw new PrepaymentError(404, 'PREPAYMENT_PLAN_NOT_FOUND', 'Payment plan was not found.');
+    if ((plan.protocolVersion ?? 2) !== protocol) conflict('Plan protocol mismatch.');
     if (plan.version !== body.expectedVersion) conflict('Payment plan version changed.');
     if (plan.state === 'RELEASED') return planResult(plan);
     if (plan.state !== 'RESERVED') conflict('An applied payment plan cannot be cancelled.', 'PREPAYMENT_ALREADY_APPLIED');
@@ -197,9 +214,9 @@ export async function releasePrepaymentPlan(planId: string, input: unknown) {
   });
 }
 
-export async function validatePlanForApplication(tx: Tx, reference: PlanReference, snapshot: FinancialSnapshot) {
+export async function validatePlanForApplication(tx: Tx, reference: PlanReference, snapshot: FinancialSnapshot, shared?: SharedSnapshot) {
   const plan = await requirePlan(tx, reference);
-  if (!['RESERVED', 'APPLIED'].includes(plan.state) || financialHash(snapshot) !== plan.financialHash) conflict('Generation does not reference an active matching financial plan.', 'PREPAYMENT_PLAN_CONFLICT');
+  if ((plan.protocolVersion ?? 2) !== (shared ? 3 : 2) || !['RESERVED', 'APPLIED'].includes(plan.state) || (shared ? sharedFinancialHash(shared) : financialHash(snapshot)) !== plan.financialHash) conflict('Generation does not reference an active matching financial plan.', 'PREPAYMENT_PLAN_CONFLICT');
   // An applied removal has already changed the publication sequence. Recheck
   // remaining active groups rather than trying to remove the same groups again.
   await validateGroupChanges(tx, plan.state === 'APPLIED' ? { ...snapshot, groupChanges: undefined } : snapshot);

@@ -35,6 +35,9 @@ export interface User {
   createdAt?: string;
   createdById?: string | null;
   disabledAt?: string | null;
+  ledgerAccess?: boolean;
+  contAccess?: boolean;
+  sessionVersion?: number;
 }
 
 export interface Order {

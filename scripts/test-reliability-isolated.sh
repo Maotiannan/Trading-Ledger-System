@@ -28,9 +28,9 @@ trap cleanup EXIT
 
 # No Compose project, shared network, host directory, production volume or NAS mount.
 docker run -d --name "$CONTAINER" --label task=muledger-reliability-isolated \
-  --tmpfs /var/lib/mysql:rw,size=768m -p 127.0.0.1::3306 \
+  --memory=544m --memory-swap=624m --tmpfs /var/lib/mysql:rw,size=512m -p 127.0.0.1::3306 \
   -e MARIADB_ROOT_PASSWORD="$PASSWORD" -e MARIADB_DATABASE=muledger_reliability_test \
-  mariadb:11 --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci > "$WORK/container-id"
+  mariadb:11 --innodb-buffer-pool-size=64M --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci > "$WORK/container-id"
 ready=false
 for _ in $(seq 1 60); do
   if docker exec -e MYSQL_PWD="$PASSWORD" "$CONTAINER" mariadb -uroot muledger_reliability_test -e 'SELECT 1' >/dev/null 2>&1; then ready=true; break; fi
@@ -70,13 +70,16 @@ echo '[PASS] full MariaDB migration chain, account/recovery tests and database/m
 tail -7 "$WORK/tests.log"
 tail -7 "$WORK/restore.log"
 
+# Release the first temporary instance before starting the MySQL lock tests.
+docker stop "$CONTAINER" > /dev/null
+
 # The concurrency tests use MySQL's actual data_lock_waits instrumentation.
 # Legacy MariaDB TEXT defaults predate this change; do not rewrite old migrations.
 STAGE="start isolated MySQL for financial concurrency"
 docker run -d --name "$MYSQL_CONTAINER" --label task=muledger-reliability-isolated \
-  --tmpfs /var/lib/mysql:rw,size=768m -p 127.0.0.1::3306 \
+  --memory=544m --memory-swap=624m --tmpfs /var/lib/mysql:rw,size=512m -p 127.0.0.1::3306 \
   -e MYSQL_ROOT_PASSWORD="$PASSWORD" -e MYSQL_DATABASE=muledger_reliability_test \
-  mysql:8.4 > "$WORK/mysql-container-id"
+  mysql:8.4 --mysqlx=OFF --skip-log-bin --performance-schema-events-statements-history-long-size=0 --performance-schema-max-digest-length=256 --performance-schema-digests-size=200 --innodb-buffer-pool-size=48M --innodb-redo-log-capacity=32M --max-connections=50 --performance-schema=ON --table-open-cache=256 --table-definition-cache=400 > "$WORK/mysql-container-id"
 ready=false
 for _ in $(seq 1 90); do
   if docker exec -e MYSQL_PWD="$PASSWORD" "$MYSQL_CONTAINER" mysql -uroot muledger_reliability_test -e 'SELECT 1' >/dev/null 2>&1; then ready=true; break; fi
@@ -91,6 +94,6 @@ node scripts/profile/mysql-test-schema.mjs < "$WORK/mysql-schema.sql" |
   docker exec -i -e MYSQL_PWD="$PASSWORD" "$MYSQL_CONTAINER" mysql -uroot muledger_reliability_test >> "$WORK/mysql-schema.log" 2>&1
 STAGE="real MySQL financial concurrency"
 npx jest --config jest.reliability.config.mjs --runInBand --runTestsByPath \
-  tests/reliability/financial.integration.ts tests/reliability/approval.integration.ts > "$WORK/financial.log" 2>&1
+  tests/reliability/financial.integration.ts tests/reliability/approval.integration.ts tests/reliability/shared.integration.ts > "$WORK/financial.log" 2>&1
 tail -7 "$WORK/financial.log"
 echo '[PASS] isolated MySQL financial concurrency; no production databases, volumes or NAS mounts used'

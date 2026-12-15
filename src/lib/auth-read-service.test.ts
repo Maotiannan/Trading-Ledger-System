@@ -58,7 +58,7 @@ describe('auth-read-service', () => {
   });
 
   it('lists parent options filtered by target role', async () => {
-    mockGetHierarchyScope.mockResolvedValueOnce({ visibleIds: new Set(['admin-1', 'admin-2', 'sales-1']) });
+    mockGetHierarchyScope.mockResolvedValueOnce({ ownerVisibleIds: new Set(['admin-1', 'admin-2', 'sales-1']) });
     mockDb.user.findMany.mockResolvedValueOnce([
       { id: 'admin-1', email: 'admin@example.com', name: 'Admin', role: UserRole.ADMIN, level: 1 },
       { id: 'admin-2', email: 'admin2@example.com', name: 'Admin2', role: UserRole.ADMIN, level: 2 },
@@ -76,15 +76,16 @@ describe('auth-read-service', () => {
   });
 
   it('lists managed users for visible scope and records audit', async () => {
-    mockGetHierarchyScope.mockResolvedValueOnce({ visibleIds: new Set(['sales-1', 'user-1']) });
+    mockGetHierarchyScope.mockResolvedValueOnce({ visibleIds: new Set(['sales-1', 'user-1']), ownerVisibleIds: new Set(['user-1']) });
     mockDb.user.findMany.mockResolvedValueOnce([
-      { id: 'sales-1', email: 'sales@example.com', name: 'Sales', role: UserRole.SALES, level: 3, parentId: 'admin-1', createdAt: new Date(), createdById: 'admin-1' },
+      { id: 'sales-1', contAccess: true, email: 'sales@example.com', name: 'Sales', role: UserRole.SALES, level: 3, parentId: 'admin-1', createdAt: new Date(), createdById: 'admin-1' },
       { id: 'user-1', email: 'user@example.com', name: 'User', role: UserRole.USER, level: 4, parentId: 'sales-1', createdAt: new Date(), createdById: 'sales-1' },
     ]);
 
     const result = await listManagedUsers(makeUser());
 
     expect(result.data).toHaveLength(2);
+    expect(result.data[0]).not.toHaveProperty('contAccess');
     expect(result.message).toContain('2 个账号');
     expect(mockRecordAuditEvent).toHaveBeenCalledWith(expect.objectContaining({
       action: 'USER_LIST_VIEW',

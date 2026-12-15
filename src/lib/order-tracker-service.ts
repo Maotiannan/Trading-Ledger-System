@@ -102,7 +102,9 @@ function buildTrackerVisibilityWhere(
       },
     });
   }
-  return { OR: scopedRows };
+  return { OR: scopedRows, AND: [{ OR: [
+    {financeOrderId:null}, {financeOrder:{billingKey:''}}, managedOwnershipWhere(ownerIds),
+  ] }] };
 }
 
 function buildCustomerVisibilityWhere(ownerIds: string[]): Prisma.CustomerWhereInput {
@@ -130,23 +132,23 @@ function sanitizeStatus(value: unknown, options: string[], fallback = DEFAULT_OR
 function canEditBaseFields(
   currentUser: CurrentUser,
   scope: Awaited<ReturnType<typeof loadHierarchy>>,
-  target: { createdBy: string; managedById?: string | null; customer?: { ownerId: string } | null },
+  target: { normalizedOrderNo?:string; createdBy: string; managedById?: string | null; customer?: { ownerId: string } | null },
 ): boolean {
   if ((target.managedById || target.createdBy) === currentUser.id) return true;
   if (scope.ownerVisibleIds.has(target.managedById || target.createdBy)) return true;
-  if (target.customer?.ownerId && scope.ownerVisibleIds.has(target.customer.ownerId)) return true;
+  if (!target.normalizedOrderNo?.startsWith('__billing__:') && target.customer?.ownerId && scope.ownerVisibleIds.has(target.customer.ownerId)) return true;
   return false;
 }
 
 function canEditAdminFields(
   currentUser: CurrentUser,
   scope: Awaited<ReturnType<typeof loadHierarchy>>,
-  target: { createdBy: string; managedById?: string | null; customer?: { ownerId: string } | null },
+  target: { normalizedOrderNo?:string; createdBy: string; managedById?: string | null; customer?: { ownerId: string } | null },
 ): boolean {
   if (currentUser.role !== UserRole.ADMIN) return false;
   if ((target.managedById || target.createdBy) === currentUser.id) return true;
   if (scope.ownerVisibleIds.has(target.managedById || target.createdBy)) return true;
-  if (target.customer?.ownerId && scope.ownerVisibleIds.has(target.customer.ownerId)) return true;
+  if (!target.normalizedOrderNo?.startsWith('__billing__:') && target.customer?.ownerId && scope.ownerVisibleIds.has(target.customer.ownerId)) return true;
   return false;
 }
 
@@ -179,7 +181,7 @@ function serializeTracker(
     ...publicRow,
     customerMark: customer ? customer.mark : row.customerMark,
     amount: asNumber(row.amount),
-    orderBalance: asNumber(row.orderBalance),
+    orderBalance: asNumber(financeOrder?.billingKey ? financeOrder.orderBalance : row.orderBalance),
     confirmedAt: row.confirmedAt instanceof Date ? row.confirmedAt : null,
     financeOrderNo: typeof financeOrder?.orderNo === 'string' ? financeOrder.orderNo : null,
     financeInvNo: typeof financeInvoice?.invNo === 'string' ? financeInvoice.invNo : null,
@@ -312,6 +314,7 @@ async function calculateDepositAmounts(
           ],
         },
         { status: { not: ReceiptStatus.SIGNING_PENDING } },
+        { NOT: {order:{billingKey:{not:''}}} },
         {
           OR: [
             managedOwnershipWhere(ownerIds),
@@ -387,7 +390,7 @@ export async function listOrderTrackers(
       creator: { select: { id: true, email: true, name: true, role: true } },
       updater: { select: { id: true, email: true, name: true, role: true } },
       customer: { select: { id: true, ownerId: true, mark: true, orderName: true, name: true, phone: true, city: true } },
-      financeOrder: { select: { id: true, orderNo: true, invoice: { select: { id: true, invNo: true } } } },
+      financeOrder: { select: { id: true, orderNo: true, billingKey:true, orderBalance:true, invoice: { select: { id: true, invNo: true } } } },
       externalSourceLinks: {
         where: { provider: MU_CONTRACT_PROVIDER },
         select: {
@@ -405,7 +408,7 @@ export async function listOrderTrackers(
   });
 
   const depositAmounts = await calculateDepositAmounts(
-    rows.map((row) => ({ id: row.id, orderNo: row.orderNo })),
+    rows.filter(row=>!row.financeOrder?.billingKey).map((row) => ({ id: row.id, orderNo: row.orderNo })),
     ownerIds,
   );
 

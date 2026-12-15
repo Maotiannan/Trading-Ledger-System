@@ -7,12 +7,14 @@ import { useUiText } from '@/components/workspace/shared';
 import { UserPlus } from 'lucide-react';
 import { CreateUserDialog, UserList } from './components';
 import { useUserActions, useUserForms } from './hooks';
+import { AccessDialog } from './components/access-dialog';
 import { HandoverDialog } from './components/handover-dialog';
 import { ResetPasswordDialog } from './components/reset-password-dialog';
 
 export function UserManager() {
   const tx = useUiText();
   const { users, setUsers, user } = useStore();
+  const [access,setAccess]=useState<User|null>(null);
   const [handoverSource, setHandoverSource] = useState<User | null>(null);
   const [passwordTarget, setPasswordTarget] = useState<User | null>(null);
   const isAdmin = user?.role === 'ADMIN';
@@ -98,9 +100,11 @@ export function UserManager() {
         }}
         onDelete={(userId) => { void handleDelete(userId); }}
         onReactivate={(userId) => { void handleReactivate(userId); }}
+        onAccess={setAccess}
         onHandover={setHandoverSource}
       />
 
+      {access && <AccessDialog key={access.id} target={access} users={users} tx={tx} close={()=>setAccess(null)} reload={loadUsers}/>}
       {handoverSource && <HandoverDialog key={handoverSource.id} source={handoverSource} users={users} tx={tx} onClose={() => setHandoverSource(null)} onSuccess={loadUsers} />}
 
       {passwordTarget && (

@@ -32,6 +32,7 @@ jest.mock('@/lib/db', () => ({
     auditLog: { updateMany: jest.fn() },
     orderTracker: { updateMany: jest.fn() },
     integrationSyncState: { updateMany: jest.fn() },
+    $queryRaw: jest.fn(),
     $transaction: jest.fn(),
   },
 }));
@@ -101,11 +102,16 @@ describe('auth-service', () => {
     jest.clearAllMocks();
     mockDb.$transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) => callback(mockDb));
     mockGetHierarchyScope.mockResolvedValue({
-      visibleIds: new Set(['admin-1', 'sales-parent']),
+      ownerVisibleIds: new Set(['admin-1', 'sales-parent']),
       descendantIds: new Set(['sales-child', 'user-child']),
     });
     mockHashPassword.mockResolvedValue('hashed-password');
     mockVerifyPassword.mockResolvedValue(true);
+    (db.$queryRaw as jest.Mock).mockResolvedValue([
+      {...makeUser(),ledgerAccess:true},
+      {id:'sales-parent',parentId:'admin-1',level:2,role:'ADMIN'},
+      {id:'user-child',parentId:'admin-1',level:4,role:'USER'},
+    ]);
     mockDb.user.updateMany.mockResolvedValue({ count: 1 });
   });
 
@@ -196,6 +202,16 @@ describe('auth-service', () => {
       action: 'user.disabled',
       targetId: 'user-child',
     }));
+  });
+
+  it('rejects management after a concurrent change of branch', async () => {
+    mockDb.user.findUnique.mockResolvedValueOnce({id:'user-child',level:4});
+    (db.$queryRaw as jest.Mock).mockResolvedValueOnce([
+      {...makeUser(),ledgerAccess:true},{id:'user-child',parentId:'elsewhere',level:4,role:'USER'},
+    ]);
+    await expect(resetManagedUserPassword(makeUser(),{userId:'user-child',password:'temporary-test'}))
+      .rejects.toMatchObject({status:403});
+    expect(mockDb.user.update).not.toHaveBeenCalled();
   });
 
   it('resets subordinate password and records audit', async () => {

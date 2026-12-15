@@ -45,6 +45,7 @@ test('preview dialogs fit landscape images on desktop and narrow screens', async
   const receiptPreview = page.getByRole('row').filter({ hasText: orderNo }).getByTitle(/查看图片|View image/);
   await checkPreview(receiptPreview, 850, 1440);
   await page.setViewportSize({ width: 390, height: 650 });
+  await page.getByRole('row').filter({ hasText: orderNo }).locator('[data-more]').click();
   await checkPreview(receiptPreview, 320, 390);
 
   await page.setViewportSize({ width: 1440, height: 900 });

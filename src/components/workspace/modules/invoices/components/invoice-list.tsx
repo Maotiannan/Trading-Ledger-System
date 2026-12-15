@@ -1,5 +1,7 @@
 'use client';
 
+import styles from '../../shared/compact-list.module.css';
+
 import { activePoolRowCount } from '@/lib/prepayments/pool-types';
 
 import type { CustomerCandidate } from '@/components/workspace/shared';
@@ -118,25 +120,24 @@ export function InvoiceList({
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-1 @min-[1120px]/workspace:space-y-4">
       {invoices.map((invoice) => (
-        <Card key={invoice.id}>
-          <CardHeader className="cursor-pointer hover:bg-gray-50" onClick={() => onToggleInvoice(invoice.id)}>
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-start gap-4">
-                {expandedInvoices.has(invoice.id) ? (
-                  <ChevronDown className="h-5 w-5 text-gray-500" />
-                ) : (
-                  <ChevronRight className="h-5 w-5 text-gray-500" />
-                )}
-                <div>
-                  <CardTitle className="flex flex-wrap items-center gap-1 text-lg">
-                    <span className="break-all">{invoice.invNo}</span>
-                <InvoiceRenameAction invoice={invoice} isAdmin={isAdmin} tx={tx} onChanged={onSourceChanged} />
+        <Card key={invoice.id} data-record={invoice.id} className="min-w-0 gap-1 py-1 [overflow-wrap:anywhere] @min-[1120px]/workspace:py-5">
+          <CardHeader className="block px-3 @min-[1120px]/workspace:px-6">
+            <div className="flex flex-col gap-1 @min-[560px]/workspace:flex-row @min-[560px]/workspace:items-center @min-[560px]/workspace:justify-between">
+              <div className="min-w-0">
+                <CardTitle className="flex flex-wrap items-center gap-1 text-sm sm:text-base">
+                  <button type="button" className="flex min-h-10 min-w-0 flex-1 items-center gap-1 text-left"
+                    aria-expanded={expandedInvoices.has(invoice.id)} onClick={() => onToggleInvoice(invoice.id)}>
+                    {expandedInvoices.has(invoice.id) ? <ChevronDown className="size-4 shrink-0" /> : <ChevronRight className="size-4 shrink-0" />}
+                    <span className="min-w-0">{invoice.invNo}</span>
+                    <span className="text-xs font-normal text-muted-foreground">{invoice.source ? 'MuCont' : invoice.depositPool ? tx('定金池', 'Pool') : null}</span>
+                  </button>
+                  <InvoiceRenameAction invoice={invoice} isAdmin={isAdmin} tx={tx} onChanged={onSourceChanged} />
                     <InvoiceSourceActions invoice={invoice} tx={tx} onChanged={onSourceChanged} />
                   </CardTitle>
                   <CardDescription>
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-x-2 text-[13px]">
                       <span>{tx(`${invoice.depositPool ? activePoolRowCount(invoice.depositPool.rows) : invoice.orders.length} 个条目`, `${invoice.depositPool ? activePoolRowCount(invoice.depositPool.rows) : invoice.orders.length} entries`)}</span>
                       {editingInvoiceDateId === invoice.id ? (
                         <div className="flex flex-wrap items-center gap-2" onClick={(event) => event.stopPropagation()}>
@@ -182,26 +183,24 @@ export function InvoiceList({
                                 event.stopPropagation();
                                 onOpenInvoiceDateEditor(invoice.id, invoice.shipDate, invoice.releaseDate);
                               }}
-                              className="h-7 px-2"
+                              className="h-9 w-9 px-1 sm:w-auto"
                             >
-                              <Pencil className="h-3.5 w-3.5 mr-1" />
-                              {tx('编辑日期', 'Edit Dates')}
+                              <Pencil className="h-3.5 w-3.5" /><span className="sr-only sm:not-sr-only">{tx('编辑日期', 'Edit Dates')}</span>
                             </Button>
                           )}
                         </>
                       )}
                     </div>
                   </CardDescription>
-                </div>
               </div>
-              <div className="flex flex-wrap items-center gap-4 text-sm sm:justify-end">
-                <div className="text-right">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 text-sm tabular-nums @min-[560px]/workspace:shrink-0 @min-[560px]/workspace:justify-end">
+                <div className="flex flex-wrap items-baseline gap-x-1 text-right sm:block">
                   <div className="text-gray-500">{invoice.depositPool ? tx('预留 / 冻结', 'Reserved / Held') : tx('总金额', 'Total Amount')}</div>
                   <div className="font-semibold">{invoice.depositPool ? `${formatUsdAmount(invoice.depositPool.reservedTotal)} / ${formatUsdAmount(invoice.depositPool.heldTotal)}` : formatUsdAmount(invoice.invAmount)}</div>
                 </div>
-                <div className="text-right">
+                <div className="flex flex-wrap items-baseline gap-x-1 text-right sm:block">
                   <div className="text-gray-500">{invoice.depositPool ? tx('可用余额', 'Available') : tx('未收金额', 'Outstanding')}</div>
-                  <div className={`font-semibold ${invoice.invBalance > 0 ? 'text-red-500' : 'text-green-500'}`}>
+                  <div className={`font-semibold ${invoice.invBalance > 0 ? 'text-red-700' : 'text-green-700'}`}>
                     {formatUsdAmount(invoice.depositPool?.availableTotal ?? invoice.invBalance)}
                   </div>
                 </div>
@@ -210,12 +209,12 @@ export function InvoiceList({
           </CardHeader>
 
           {expandedInvoices.has(invoice.id) && (
-            <CardContent className="border-t pt-4">
+            <CardContent className="border-t px-2 pt-2 sm:px-6">
               {invoice.depositPool ? <DepositPoolTable pool={invoice.depositPool} tx={tx} isAdmin={isAdmin}
                 onHistory={onOpenOrderHistory} onTransfer={onOpenTransfer} onChanged={() => { void onSourceChanged?.(); }} /> : <>
-              <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
                 <h4 className="font-medium">{tx('订单明细', 'Order Details')}</h4>
-                <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
+                <div className="flex min-w-0 flex-wrap gap-1 sm:justify-end">
                   {isAdmin && (
                     branchAdminOptions.length > 0 ? (
                       <>
@@ -223,7 +222,7 @@ export function InvoiceList({
                           value={invoiceBranchAdminSelections[invoice.id] || undefined}
                           onValueChange={(value) => onInvoiceBranchAdminSelect(invoice.id, value)}
                         >
-                          <SelectTrigger className="w-[240px]" data-testid={`invoice-assign-admin-select-${invoice.id}`}>
+                          <SelectTrigger className="w-[240px] max-w-full" data-testid={`invoice-assign-admin-select-${invoice.id}`}>
                             <SelectValue placeholder={tx('分配给分支ADMIN', 'Assign to branch admin')} />
                           </SelectTrigger>
                           <SelectContent>
@@ -260,8 +259,8 @@ export function InvoiceList({
                 </div>
               </div>
 
-              <div className="overflow-x-auto">
-              <Table>
+              <div className="min-w-0">
+              <Table className={styles.list}>
                 <TableHeader>
                   <TableRow>
                     <TableHead>{tx('客户单号 (ORDER)', 'Order No. (ORDER)')}</TableHead>
@@ -277,23 +276,23 @@ export function InvoiceList({
                       <TableCell className="font-medium">
                         <button
                           type="button"
-                          className={`underline ${order.needsCustomerFix ? 'text-red-600' : 'text-blue-600'}`}
+                          className={`min-h-10 text-left underline ${order.needsCustomerFix ? 'text-red-600' : 'text-blue-600'}`}
                           onClick={() => onOpenOrderHistory(order.id, order.orderNo)}
                         >
                           {formatOrderNameDisplay(order.orderNo)}
                         </button>
                         {order.needsCustomerFix && (
-                          <div className="text-xs text-red-500">{tx('请修复客户信息', 'Please fix customer information')}</div>
+                          <div className="text-xs text-red-700">{tx('请修复客户信息', 'Please fix customer information')}</div>
                         )}
                       </TableCell>
-                      <TableCell>{order.customerMark || '-'}</TableCell>
-                      <TableCell>{formatUsdAmount(order.amount)}</TableCell>
-                      <TableCell className={order.orderBalance > 0 ? 'text-red-500' : 'text-green-500'}>
+                      <TableCell data-label="MARK">{order.customerMark || '-'}</TableCell>
+                      <TableCell data-label={tx('金额', 'Amount')}>{formatUsdAmount(order.amount)}</TableCell>
+                      <TableCell data-label={tx('未收', 'Due')} className={order.orderBalance > 0 ? 'text-red-700' : 'text-green-700'}>
                         {formatUsdAmount(Math.abs(order.orderBalance))}
                         {order.orderBalance < 0 && <span className="ml-1 text-xs">{tx('(多付)', '(Overpaid)')}</span>}
                       </TableCell>
                       {isManager && (
-                        <TableCell className="text-right">
+                        <TableCell className={styles.actions + " text-right"}>
                           {order.orderBalance < 0 && (
                             <Button
                               size="sm"
@@ -302,14 +301,14 @@ export function InvoiceList({
                               title={tx('转移多付金额', 'Transfer Overpayment')}
                               className="text-blue-600 hover:text-blue-700"
                             >
-                              <ArrowRight className="h-4 w-4" />
+                              <ArrowRight className="h-4 w-4" /><span className={styles.mobile}>{tx('转移多付', 'Transfer')}</span>
                             </Button>
                           )}
-                          {(!invoice.source || invoice.source.revision) && <Button size="sm" variant="ghost" onClick={() => onOpenEditOrder(invoice.id, invoice.invNo, order, Boolean(invoice.source))}>
-                            <Pencil className="h-4 w-4" />
+                          {(!invoice.source || invoice.source.revision) && <Button aria-label={tx('编辑', 'Edit')} size="sm" variant="ghost" onClick={() => onOpenEditOrder(invoice.id, invoice.invNo, order, Boolean(invoice.source))}>
+                            <Pencil className="h-4 w-4" /><span className={styles.mobile}>{tx('编辑', 'Edit')}</span>
                           </Button>}
-                          {!invoice.source && <Button size="sm" variant="ghost" onClick={() => onDeleteOrder(order.id)}>
-                            <Trash2 className="h-4 w-4 text-red-500" />
+                          {!invoice.source && <Button aria-label={tx('删除', 'Delete')} size="sm" variant="ghost" onClick={() => onDeleteOrder(order.id)}>
+                            <Trash2 className="h-4 w-4 text-red-700" /><span className={styles.mobile}>{tx('删除', 'Delete')}</span>
                           </Button>}
                         </TableCell>
                       )}

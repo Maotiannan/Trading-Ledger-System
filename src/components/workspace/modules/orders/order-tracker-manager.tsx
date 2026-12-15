@@ -1,5 +1,8 @@
 'use client';
 
+import styles from '../shared/compact-list.module.css';
+import { ListMore } from '../shared/list-more';
+
 import { useRequestText } from '@/components/workspace/hooks/use-request-text';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
@@ -396,10 +399,10 @@ export function OrderTrackerManager() {
       && form.remark.length <= MAX_REMARK_LENGTH);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <div className="space-y-2 pb-[env(safe-area-inset-bottom)] @min-[1120px]/workspace:space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-1">
         <div>
-          <h2 className="text-2xl font-bold">{tx('订单管理', 'Orders')}</h2>
+          <h2 className="text-lg font-bold @min-[1120px]/workspace:text-2xl">{tx('订单管理', 'Orders')}</h2>
         </div>
         <Button onClick={openCreateDialog}>
           <Plus className="mr-2 h-4 w-4" />
@@ -418,9 +421,9 @@ export function OrderTrackerManager() {
         </Alert>
       )}
 
-      <Card>
-        <CardContent className="space-y-3 p-4">
-          <div className="grid gap-3 md:grid-cols-[1fr_220px_auto]">
+      <Card className="py-0">
+        <CardContent className="p-1.5 sm:p-3">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-1 sm:grid-cols-[1fr_220px_auto]">
             <Input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
@@ -431,7 +434,7 @@ export function OrderTrackerManager() {
               placeholder={tx('搜索订单号 / 客户 / 备注', 'Search ORDER / customer / note')}
             />
             <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger className="w-full">
+              <SelectTrigger className="w-full px-2" aria-label={tx('状态', 'Status')}>
                 <SelectValue placeholder={tx('状态', 'Status')} />
               </SelectTrigger>
               <SelectContent>
@@ -441,7 +444,7 @@ export function OrderTrackerManager() {
                 ))}
               </SelectContent>
             </Select>
-            <Button variant="outline" onClick={() => void loadOrders()} disabled={loading}>
+            <Button variant="outline" className="px-2 [&_svg]:hidden sm:[&_svg]:block" onClick={() => void loadOrders()} disabled={loading}>
               {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Search className="mr-2 h-4 w-4" />}
               {tx('查询', 'Search')}
             </Button>
@@ -449,10 +452,10 @@ export function OrderTrackerManager() {
         </CardContent>
       </Card>
 
-      <Card>
+      <Card className="py-0">
         <CardContent className="p-0">
-          <div className="overflow-x-auto">
-            <Table className="min-w-[1180px]">
+          <div className="min-w-0">
+            <Table className={styles.list + " " + styles.orders}>
               <TableHeader>
                 <TableRow>
                   <TableHead>{tx('订单号', 'ORDER')}</TableHead>
@@ -470,8 +473,8 @@ export function OrderTrackerManager() {
               </TableHeader>
               <TableBody>
                 {orders.map((row) => (
-                  <TableRow key={row.id}>
-                    <TableCell className="font-semibold">
+                  <TableRow key={row.id} data-record={row.id}>
+                    <TableCell className={styles.number}>
                       <div>{formatOrderNameDisplay(row.orderNo)}</div>
                       {(row.sourceState === 'INACTIVE'
                         || row.sourceMatchStatus === 'UNMATCHED'
@@ -501,16 +504,17 @@ export function OrderTrackerManager() {
                         </div>
                       )}
                     </TableCell>
-                    <TableCell className="whitespace-nowrap">{formatAppDate(row.piCreatedAt)}</TableCell>
-                    <TableCell className="whitespace-nowrap font-medium">
+                    <TableCell className={styles.extra} data-label={tx('PI 创建', 'PI created')}>{formatAppDate(row.piCreatedAt)}</TableCell>
+                    <TableCell className={styles.money}>
                       {row.piCurrency === 'USD' && row.piOfficialAmount !== null
                         ? formatUsdAmount(row.piOfficialAmount)
                         : '-'}
                     </TableCell>
-                    <TableCell><Badge variant={statusBadgeVariant(row.status)}>{statusLabel(row.status)}</Badge></TableCell>
-                    <TableCell>
+                    <TableCell className={styles.state}><Badge variant={statusBadgeVariant(row.status)}>{statusLabel(row.status)}</Badge></TableCell>
+                    <TableCell className={styles.pi}>
                       <div className="flex min-h-9 items-center gap-2">
                         <label className="flex min-h-9 min-w-9 items-center justify-center">
+                          <span className={styles.mobile}>PI </span>
                           <Checkbox
                             aria-label={`${tx('PI状态', 'PI STATUS')} ${row.orderNo}`}
                             checked={row.piStatus}
@@ -521,16 +525,17 @@ export function OrderTrackerManager() {
                         {pendingRows.has(row.id) && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                       </div>
                     </TableCell>
-                    <TableCell className="min-w-[220px] whitespace-pre-wrap">{row.remark || '-'}</TableCell>
-                    <TableCell className="min-w-[220px] whitespace-pre-wrap">{row.systemNote || '-'}</TableCell>
-                    <TableCell className="font-medium">{row.depositAmount ? formatUsdAmount(row.depositAmount) : '-'}</TableCell>
-                    <TableCell className="whitespace-nowrap">{formatAppDate(row.confirmedAt)}</TableCell>
-                    <TableCell>
+                    <TableCell className={styles.extra + " " + styles.note + " min-w-[160px] whitespace-pre-wrap [overflow-wrap:anywhere]"} data-label={tx('备注', 'Remark')}>{row.remark || '-'}</TableCell>
+                    <TableCell className={styles.extra + " " + styles.note + " min-w-[160px] whitespace-pre-wrap [overflow-wrap:anywhere]"} data-label={tx('系统备注', 'System note')}>{row.systemNote || '-'}</TableCell>
+                    <TableCell className={styles.money} data-label={tx('定金', 'Deposit')}>{row.depositAmount ? formatUsdAmount(row.depositAmount) : '-'}</TableCell>
+                    <TableCell className={styles.date} data-label={tx('确认', 'Confirmed')}>{formatAppDate(row.confirmedAt)}</TableCell>
+                    <TableCell className={styles.client}>
                       <div className="max-w-[180px] truncate text-sm font-medium" title={row.customerMark || '-'}>{row.customerMark || '-'}</div>
                       <div className="max-w-[180px] truncate text-xs text-muted-foreground" title={row.customerName || row.customerPhone || '-'}>{row.customerName || row.customerPhone || '-'}</div>
                     </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-2">
+                    <ListMore id={row.orderNo} label={tx('更多', 'More')} />
+                    <TableCell className={styles.extra}>
+                      <div className="flex flex-wrap items-center gap-2">
                         {(row.canEdit || row.canEditAdminFields || row.canResolveSourceCustomer) && (
                           <Button size="sm" variant="outline" disabled={pendingRows.has(row.id)} onClick={() => openEditDialog(row)}>
                             <Pencil className="mr-2 h-4 w-4" />
@@ -539,13 +544,13 @@ export function OrderTrackerManager() {
                         )}
                         {row.canDelete && (
                           <Button
-                            size="icon" variant="ghost"
+                            size="sm" variant="ghost"
                             aria-label={`${tx('删除订单', 'Delete order')} ${row.orderNo}`}
                             title={tx('删除订单', 'Delete order')}
                             disabled={pendingRows.has(row.id)}
                             onClick={() => { setDeleteError(''); setDeletingOrder(row); }}
                           >
-                            <Trash2 className="h-4 w-4 text-destructive" />
+                            <Trash2 className="h-4 w-4 text-destructive" /><span className={styles.mobile}>{tx('删除', 'Delete')}</span>
                           </Button>
                         )}
                         {!row.canEdit && !row.canEditAdminFields && !row.canResolveSourceCustomer && !row.canDelete && (

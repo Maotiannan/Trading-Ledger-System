@@ -1,0 +1,107 @@
+/* Reflow the same cells and controls; changing width never remounts a row. */
+@container workspace (width < 1120px) {
+  .list, .list tbody { display: block; }
+  .list thead { display: none; }
+  .list tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    gap: 2px 8px;
+    padding: 8px 10px;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  .list td {
+    min-width: 0;
+    padding: 0;
+    white-space: normal;
+    line-height: 1.35;
+  }
+  .list td[colspan] { grid-column: 1 / -1; }
+  .list td [data-slot=badge], .list td button {
+    max-width: 100%;
+    white-space: normal;
+    height: auto;
+  }
+  .list td button:not([role=checkbox]) { min-height: 40px; }
+  .list td [data-slot=badge] { font-size: 12px; }
+  .list td[data-label]::before {
+    content: attr(data-label) ' ';
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--muted-foreground);
+  }
+  .list .number { font-weight: 600; }
+  .list .money { text-align: right; font-weight: 600; }
+  .list .more button { white-space: nowrap; min-width: 44px; padding-inline: 6px; }
+  .list .actions { grid-column: 1 / -1; }
+  .list .actions > div { flex-wrap: wrap; }
+  .list .extra { display: none; }
+  .list tr:has([aria-expanded=true][data-more]) .extra { display: block; grid-column: 1 / -1; }
+  .list .note { white-space: pre-wrap; }
+  .list .client > div {
+    display: inline;
+    max-width: none;
+    white-space: normal;
+    font-size: 14px;
+  }
+  .client > div + div::before { content: ' · '; }
+  .orders tr { grid-template-columns: minmax(0,1fr) auto auto; }
+  .orders .number { grid-area: 1 / 1; }
+  .orders .state { grid-area: 1 / 2; }
+  .orders .client { grid-area: 2 / 1 / 3 / 3; }
+  .orders .pi { grid-area: 3 / 2 / 4 / 3; }
+  .orders .date { grid-area: 3 / 1 / 4 / 2; }
+  .orders .more { grid-area: 3 / 3 / 4 / 4; justify-self: end; }
+  .receipts tr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 58px; }
+  .receipts .money { grid-column: 2 / 4; }
+  .receipts .order { grid-area: 2 / 1; }
+  .receipts .payer { grid-area: 3 / 1 / 4 / 3; }
+  .receipts .more { grid-area: 3 / 3 / 5 / 4; }
+  .receipts .date { grid-area: 4 / 2; text-align: right; }
+  .receipts .status { grid-area: 4 / 1; }
+  .receipts .status details { min-width: 0; }
+  .receipts summary { min-height: 36px; }
+  .pool td:last-child { grid-column: 1 / -1; }
+  .pool td > div { white-space: normal; }
+}
+@container workspace (width >= 1120px) {
+  .more, .mobile { display: none; }
+}
+
+@container workspace (width >= 1120px) {
+  .list th, .list td {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .list .note { min-width: 0; white-space: pre-wrap; }
+  .list .client > div { white-space: normal; overflow-wrap: anywhere; }
+  .list .money, .list .date { white-space: nowrap; }
+  .orders { table-layout: fixed; }
+  .orders th:nth-child(5) { width: 6%; }
+  .orders th:last-child { width: 145px; }
+  .orders [data-slot=badge] { white-space: normal; }
+  .receipts td { max-width: 12rem; }
+  .receipts .extra { width: 180px; }
+}
+
+@container workspace (560px <= width < 1120px) {
+  .list.orders tr, .list.receipts tr {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto 58px;
+    padding-block: 6px;
+    column-gap: 14px;
+  }
+  .orders .state { grid-area: 1 / 2; }
+  .orders .date { grid-area: 2 / 3; }
+  .orders .money { grid-area: 1 / 3; }
+  .orders .money[data-label] { grid-area: 1 / 4; }
+  .orders .pi { grid-area: 2 / 4; justify-self: end; }
+  .orders .more, .receipts .more { grid-area: 1 / 5 / 3 / 6; }
+  .receipts .number { grid-area: 1 / 1; }
+  .receipts .order { grid-area: 1 / 2; }
+  .receipts .money { grid-area: 1 / 3; }
+  .receipts .money[data-label] { grid-area: 2 / 3; }
+  .receipts .status { grid-area: 1 / 4; }
+  .receipts .date { grid-area: 2 / 4; }
+  .receipts .payer { grid-area: 2 / 1 / 3 / 3; }
+}

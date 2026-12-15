@@ -19,15 +19,15 @@ export type InvoiceSearchCardProps = {
 
 export function InvoiceSearchCard({ search, tx, onSearchChange, onSearchSubmit, onReset, missingDates, onMissingDatesChange, unverified = 0 }: InvoiceSearchCardProps) {
   return (
-    <Card>
-      <CardContent className="grid grid-cols-1 gap-3 pt-6 lg:grid-cols-[minmax(12rem,1fr)_auto_auto]">
+    <Card className="py-0">
+      <CardContent className="grid grid-cols-[1fr_auto] gap-1 p-1.5 sm:p-3 @min-[635px]/workspace:grid-cols-[1fr_auto_auto]">
         <Input
           placeholder={tx('搜索 INV NO / ORDER', 'Search INV NO / ORDER')}
           value={search}
           onChange={(e) => onSearchChange(e.target.value)}
           onKeyDown={(event) => submitSearchOnEnter(event, (value) => onSearchSubmit?.(value))}
         />
-        {missingDates && <div className="flex flex-wrap gap-2">
+        {missingDates && <div className="col-span-full row-start-2 flex flex-wrap gap-1 @min-[635px]/workspace:col-span-1 @min-[635px]/workspace:row-auto [&_button]:px-2">
           <Button type="button" variant={missingDates.release ? 'secondary' : 'outline'} aria-pressed={missingDates.release}
             onClick={() => onMissingDatesChange?.({ ...missingDates, release: !missingDates.release })}>
             {tx('未填放单日期', 'Missing Release Date')}
@@ -37,7 +37,7 @@ export function InvoiceSearchCard({ search, tx, onSearchChange, onSearchSubmit, 
             {tx('未填发货日期', 'Missing Ship Date')}
           </Button>
         </div>}
-        <div className="flex justify-end md:justify-end">
+        <div className="flex justify-end">
           <Button variant="outline" onClick={onReset}>
             {tx('重置筛选', 'Reset Filters')}
           </Button>

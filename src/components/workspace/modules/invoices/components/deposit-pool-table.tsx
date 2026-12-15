@@ -1,5 +1,7 @@
 'use client';
 
+import styles from '../../shared/compact-list.module.css';
+
 import { useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -25,7 +27,7 @@ export function DepositPoolTable({ pool, tx, isAdmin, onHistory, onTransfer, onC
       {isAdmin && <PrepaymentDialog onChanged={onChanged} />}
     </div>
     <div className="overflow-x-auto">
-      <Table>
+      <Table className={styles.list + " " + styles.pool}>
         <TableHeader><TableRow>
           <TableHead>ORDER</TableHead><TableHead>MARK</TableHead>
           <TableHead>{tx('可用余额', 'Available')}</TableHead><TableHead>{tx('已使用', 'Used')}</TableHead>
@@ -40,9 +42,9 @@ export function DepositPoolTable({ pool, tx, isAdmin, onHistory, onTransfer, onC
             {row.receiptNo && <div className="text-xs text-muted-foreground">{row.receiptNo}</div>}
             {row.pendingSignature && <Badge variant="outline">{tx('待签名', 'Awaiting Signature')}</Badge>}
           </TableCell>
-          <TableCell>{row.customerLabel}</TableCell><TableCell className="whitespace-nowrap">{formatUsdAmount(row.availableAmount)}</TableCell>
-          <TableCell className="whitespace-nowrap">{formatUsdAmount(row.usedAmount)}</TableCell>
-          <TableCell><div className="whitespace-nowrap">{formatUsdAmount(row.reservedAmount)} / {formatUsdAmount(row.heldAmount)}</div>
+          <TableCell>{row.customerLabel}</TableCell><TableCell data-label={tx('可用', 'Available')}>{formatUsdAmount(row.availableAmount)}</TableCell>
+          <TableCell data-label={tx('已使用', 'Used')}>{formatUsdAmount(row.usedAmount)}</TableCell>
+          <TableCell data-label={tx('预留 / 冻结', 'Reserved / Held')}><div className="whitespace-nowrap">{formatUsdAmount(row.reservedAmount)} / {formatUsdAmount(row.heldAmount)}</div>
             {row.held && <Badge variant="outline">{tx('删除审批中', 'Deletion Pending')}</Badge>}
             {!row.active && <Badge variant="outline">{tx('不可用', 'Unavailable')}</Badge>}
           </TableCell>
@@ -52,7 +54,7 @@ export function DepositPoolTable({ pool, tx, isAdmin, onHistory, onTransfer, onC
               : row.kind === 'LEGACY' && row.orderId && row.legacyBalance !== null
                 && (Number(row.availableAmount) > 0 || Number(row.reservedAmount) > 0) && !row.held
                 ? <Button size="sm" variant="ghost" title={tx('转移余额', 'Transfer Balance')}
-                  onClick={() => onTransfer({ id: row.orderId!, orderNo: row.orderNo, balance: row.legacyBalance! })}><ArrowRight /></Button> : null}
+                  onClick={() => onTransfer({ id: row.orderId!, orderNo: row.orderNo, balance: row.legacyBalance! })}><ArrowRight /><span className={styles.mobile}>{tx('转移余额', 'Transfer Balance')}</span></Button> : null}
           </TableCell>}
         </TableRow>)}</TableBody>
       </Table>

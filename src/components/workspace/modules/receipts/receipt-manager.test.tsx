@@ -205,7 +205,7 @@ describe('ReceiptManager', () => {
       name: /上传收据|直接创建|生成签名收据/,
     });
 
-    expect(actionGroup).toHaveClass('flex-col', 'sm:flex-row', 'sm:flex-wrap');
+    expect(actionGroup).toHaveClass('flex-wrap');
     expect(actionButtons.map((button) => button.textContent?.trim())).toEqual([
       '直接创建',
       '生成签名收据',

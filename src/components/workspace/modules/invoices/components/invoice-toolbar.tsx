@@ -1,5 +1,6 @@
 'use client';
 
+import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Loader2, Plus, RefreshCw, Upload } from 'lucide-react';
 
@@ -28,10 +29,11 @@ export function InvoiceToolbar({
   onOpenRematch,
   onOpenCreate,
 }: InvoiceToolbarProps) {
+  const [expanded, setExpanded] = useState(false);
   return (
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-      <h2 className="text-2xl font-bold">{tx('账单管理', 'Invoice Management')}</h2>
-      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
+    <div className="flex flex-wrap items-center justify-between gap-1">
+      <h2 className="text-lg font-bold sm:text-2xl">{tx('账单管理', 'Invoice Management')}</h2>
+      <div className="flex flex-wrap items-center gap-1 sm:justify-end">
         {isManager && (
           <>
             <input
@@ -44,6 +46,8 @@ export function InvoiceToolbar({
                 if (file) onFileChange(file);
               }}
             />
+            <Button variant="outline" aria-expanded={expanded} onClick={() => setExpanded(!expanded)} className="@min-[1000px]/workspace:hidden">{tx('更多', 'More')}</Button>
+              <div className={`flex-wrap gap-1 @min-[1000px]/workspace:flex ${expanded ? "flex" : "hidden"}`}>
             <Button variant="outline" onClick={onDownloadTemplate}>
               {tx('下载账单模板', 'Download Invoice Template')}
             </Button>
@@ -55,6 +59,7 @@ export function InvoiceToolbar({
               {rematchLoading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <RefreshCw className="h-4 w-4 mr-2" />}
               {tx('刷新匹配', 'Rematch')}
             </Button>
+            </div>
             <Button onClick={onOpenCreate}>
               <Plus className="h-4 w-4 mr-2" />
               {tx('直接创建账单', 'Create Invoice')}

@@ -428,12 +428,12 @@ export function ReceiptManager() {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <h2 className="text-2xl font-bold">{tx('收据管理', 'Receipt Management')}</h2>
+    <div className="space-y-2 pb-[env(safe-area-inset-bottom)] @min-[1120px]/workspace:space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-1">
+        <h2 className="text-lg font-bold @min-[1120px]/workspace:text-2xl">{tx('收据管理', 'Receipt Management')}</h2>
         <div
           data-testid="receipt-manager-primary-actions"
-          className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-end"
+          className="flex flex-wrap gap-1 sm:justify-end [&_button]:px-2 [&_svg]:hidden sm:[&_svg]:block"
         >
           <Button variant="outline" onClick={() => handleShowDirectCreateChange(true)}>
             <Plus className="h-4 w-4 mr-2" />
@@ -458,6 +458,7 @@ export function ReceiptManager() {
         </Alert>
       )}
 
+      <div className="[@media(max-height:500px)]:[&_div[data-testid=receipt-mobile-filter-bar]]:flex [@media(max-height:500px)]:[&_div[data-expanded=false]]:hidden [@media(max-height:500px)]:[&_div[data-expanded=true]>div:first-child]:hidden">
       <ResponsiveFilterCard
         testIdPrefix="receipt"
         filterLabel={tx('筛选', 'Filters')}
@@ -528,6 +529,7 @@ export function ReceiptManager() {
         )}
       />
 
+      </div>
       <ReceiptList
         receipts={receipts}
         paginatedReceipts={paginatedReceipts}

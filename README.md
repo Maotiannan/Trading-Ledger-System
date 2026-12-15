@@ -2,6 +2,8 @@
 
 在同一套账里追踪客户、发票、收据、付款明细和 SWIFT 水单。**Orders** 记录 PI 与业务进度；要查应收、付款和余额，请看 **Invoice Management** 或 **Dashboard**。
 
+窄屏下点账单号展开订单，账单导入和刷新匹配在「更多」。订单行点「更多」查看备注和可用操作；收据行点「操作」查看图片、继续签名或处理收据。实际选项取决于账号权限和记录状态。
+
 源码版本见 [package.json 的 version](package.json)。要确认自己正在使用的版本，打开本站 **Settings → Current Version（设置 → 当前版本）**；[本机默认设置页](https://localhost/settings)。发布分支或 Git 版本不能证明站点已经更新。
 
 客户公司附件误删后请在保留期内联系管理员使用恢复区。发票交付重试、物流日期核验与内部财务读取边界见[数据与接口说明](docs/data-and-integrations.md)。

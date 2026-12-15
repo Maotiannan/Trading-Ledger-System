@@ -1,5 +1,8 @@
 'use client';
 
+import styles from '../../shared/compact-list.module.css';
+import { ListMore } from '../../shared/list-more';
+
 import { canEditReceiptStatus } from '@/lib/ledger-action-policy';
 import type { Receipt } from '@/lib/store';
 import { Button } from '@/components/ui/button';
@@ -60,10 +63,10 @@ export function ReceiptList({
   onPageSizeChange,
 }: ReceiptListProps) {
   return <>
-    <Card>
+    <Card className="py-0">
       <CardContent className="p-0">
-        <div className="overflow-x-auto">
-        <Table>
+        <div className="min-w-0">
+        <Table className={styles.list + " " + styles.receipts}>
           <TableHeader>
             <TableRow>
               <TableHead>{tx('收据号', 'Receipt No.')}</TableHead>
@@ -93,19 +96,19 @@ export function ReceiptList({
                 && (receipt.status !== 'RECEIVED' || isAdmin)
                 && (receipt.status !== 'SIGNING_PENDING' || isAdmin || isSigningPendingCreator);
               return (
-              <TableRow key={receipt.id} className={receipt.needsCustomerFix ? 'bg-red-50' : ''}>
-                <TableCell>{receipt.receiptNo || '-'}</TableCell>
-                <TableCell>
+              <TableRow data-record={receipt.id} key={receipt.id} className={receipt.needsCustomerFix ? 'bg-red-50' : ''}>
+                <TableCell className={styles.number}>{receipt.receiptNo || '-'}</TableCell>
+                <TableCell className={styles.order}>
                   {formatOrderNameDisplay(receipt.orderNo)}
                   {receipt.needsCustomerFix && <div className="text-xs text-red-500">{tx('请修复客户信息', 'Please fix customer information')}</div>}
                 </TableCell>
-                <TableCell>{receipt.customerMark || '-'}</TableCell>
-                <TableCell className="font-medium">{formatUsdAmount(receipt.usd)}</TableCell>
-                <TableCell className="font-medium">
+                <TableCell className="@max-[1120px]/workspace:hidden">{receipt.customerMark || '-'}</TableCell>
+                <TableCell className={styles.money}>{formatUsdAmount(receipt.usd)}</TableCell>
+                <TableCell className={styles.money} data-label={tx('余额', 'Balance')}>
                   {typeof receipt.balanceAfter === 'number' ? formatUsdAmount(receipt.balanceAfter) : '-'}
                 </TableCell>
-                <TableCell>{receipt.transferReference ? `Transferred from ${receipt.transferReference}` : receipt.payer || '-'}</TableCell>
-                <TableCell>
+                <TableCell className={styles.payer}><span className={styles.mobile}>{receipt.customerMark || '-'} · {tx('付款人', 'Payer')} </span>{receipt.transferReference ? `Transferred from ${receipt.transferReference}` : receipt.payer || '-'}</TableCell>
+                <TableCell className={styles.status}>
                   {receipt.signedTransferState === 'VOIDED' ? <Badge variant="outline">{ledgerStatusLabel('VOIDED', tx)}</Badge>
                     : receipt.status === 'TRANSFERRED' ? <Badge variant="outline">{ledgerStatusLabel('TRANSFERRED', tx)}</Badge>
                       : getStatusBadge(receipt.status)}
@@ -127,17 +130,18 @@ export function ReceiptList({
                     </details>
                   )}
                 </TableCell>
-                <TableCell>{formatAppDate(receipt.createdAt)}</TableCell>
-                <TableCell>
-                  <div className="flex items-center gap-1">
+                <TableCell className={styles.date}>{formatAppDate(receipt.createdAt)}</TableCell>
+                <ListMore id={receipt.receiptNo || receipt.orderNo || receipt.id} label={tx('操作', 'More')} />
+                <TableCell className={styles.extra}>
+                  <div className="flex flex-wrap items-center gap-1 @min-[1120px]/workspace:flex-nowrap">
                     {receipt.imageUrl && (
                       <Button size="sm" variant="ghost" onClick={() => onViewImage(receipt)} title={tx('查看图片', 'View image')}>
-                        <Eye className="h-4 w-4" />
+                        <Eye className="h-4 w-4" /><span className={styles.mobile}>{tx('查看图片', 'View image')}</span>
                       </Button>
                     )}
                     {canEditThisReceipt && (
                       <Button size="sm" variant="ghost" onClick={() => onEditReceipt(receipt)} title={tx('修改收据', 'Edit receipt')}>
-                        <Pencil className="h-4 w-4" />
+                        <Pencil className="h-4 w-4" /><span className={styles.mobile}>{tx('修改收据', 'Edit receipt')}</span>
                       </Button>
                     )}
                     {receipt.status === 'SIGNING_PENDING' && canResumeSigning && (
@@ -148,7 +152,7 @@ export function ReceiptList({
                         title={tx('继续签名', 'Resume signing')}
                         className="text-blue-600 hover:text-blue-700"
                       >
-                        <PenSquare className="h-4 w-4" />
+                        <PenSquare className="h-4 w-4" /><span className={styles.mobile}>{tx('继续签名', 'Resume signing')}</span>
                       </Button>
                     )}
                     {receipt.status !== 'RECEIVED' && receipt.status !== 'SIGNING_PENDING' && receipt.status !== 'TRANSFERRED'
@@ -160,12 +164,12 @@ export function ReceiptList({
                         title={tx('确认完成', 'Confirm completion')}
                         className="text-green-600 hover:text-green-700"
                       >
-                        <Check className="h-4 w-4" />
+                        <Check className="h-4 w-4" /><span className={styles.mobile}>{tx('确认完成', 'Confirm completion')}</span>
                       </Button>
                     )}
                     {canDeleteThisReceipt && (
                       <Button size="sm" variant="ghost" onClick={() => onDeleteReceipt(receipt.id)} title={tx('申请删除', 'Request deletion')}>
-                        <Trash2 className="h-4 w-4 text-red-500" />
+                        <Trash2 className="h-4 w-4 text-red-500" /><span className={styles.mobile}>{tx('申请删除', 'Request deletion')}</span>
                       </Button>
                     )}
                     {isAdmin && receipt.isSystemTransfer && (!receipt.signedTransferState || receipt.signedTransferState === 'COMPLETED') && onReverseTransfer && (
@@ -176,7 +180,7 @@ export function ReceiptList({
                         title={tx('撤销转移', 'Reverse transfer')}
                         className="text-amber-600 hover:text-amber-700"
                       >
-                        <RotateCcw className="h-4 w-4" />
+                        <RotateCcw className="h-4 w-4" /><span className={styles.mobile}>{tx('撤销转移', 'Reverse transfer')}</span>
                       </Button>
                     )}
                   </div>

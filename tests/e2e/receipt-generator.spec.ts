@@ -263,6 +263,7 @@ test.describe('mobile signed receipt flow', () => {
 
     const receiptRow = page.locator('tr', { hasText: orderNo }).first();
     await expect(receiptRow).toBeVisible();
+    await receiptRow.locator('[data-more]').click();
     await expect(receiptRow.getByTitle(/查看图片|View image/i)).toBeVisible();
     await expect(receiptRow.getByTitle(/继续签名|Resume signing/i)).toHaveCount(0);
     const originalRequests: string[] = [];

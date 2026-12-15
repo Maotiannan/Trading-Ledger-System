@@ -177,7 +177,7 @@ export function InvoiceManager() {
   const isAdmin = user?.role === 'ADMIN';
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-2 pb-[env(safe-area-inset-bottom)] @min-[1120px]/workspace:space-y-6">
       <InvoiceToolbar
         isManager={canWriteInvoices}
         invoiceImporting={invoiceImporting}

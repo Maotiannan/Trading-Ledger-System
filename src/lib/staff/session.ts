@@ -5,6 +5,11 @@ import { db } from '@/lib/db';
 import { runInTransaction, type DbTransactionClient } from '@/lib/transaction';
 import { staffSelect, staffSnapshot } from './policy';
 
+export function staffConfigured() {
+  return [process.env.MUCONT_STAFF_SERVICE_TOKEN, process.env.MUCONT_STAFF_CALLBACK_URL,
+    process.env.MUCONT_HANDOVER_BASE_URL, process.env.MUCONT_HANDOVER_SERVICE_TOKEN].some(value => value !== undefined);
+}
+
 export class StaffDenied extends Error {}
 const digest = (value:string)=>createHash('sha256').update(value).digest('hex');
 const opaque = ()=>randomBytes(32).toString('base64url');

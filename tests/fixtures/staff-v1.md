@@ -47,3 +47,19 @@ also requires delegation. 403 STAFF_SESSION_REQUIRED or STAFF_SCOPE_FORBIDDEN
 must stop the operation, never retry as a service principal. Refresh identity and
 customer detail before reconfirming. V1/V2 read tokens remain service-only;
 Cont must scope interactive credit results to authorized customers before display.
+
+Ordinary PI only: POST customers with exactly {orderNo} instead of customerIds or
+search. Resolve registered primary names and aliases within allowed owners, then
+deduplicate customer IDs. Only UNIQUE supplies one customer. NONE and AMBIGUOUS
+supply no rows. Never call this for shared allocations: require explicit customer
+selection and recheck customerDetail by stable ID.
+
+Interactive finance: POST orderConflicts and prepaymentPreview with the staff
+service bearer and X-Staff-Session. Reuse the original conflict payload, or
+{schemaVersion:2|3,snapshot}, and the corresponding successful response shape.
+Requires both sites and invoice.read, finance.read and customer.read. Filter
+conflicts by effective custody; reject unauthorized previews as a whole (403
+ACCESS_DENIED). Never fall back to delivery credentials. Service-only generation
+still uses the original V2/V3 preview, reserve, publish and release endpoints;
+the old V2 conflicts endpoint is disabled in staff mode. A service credential
+does not grant an employee permission to inspect a plan.

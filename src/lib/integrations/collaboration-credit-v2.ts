@@ -10,7 +10,7 @@ import { CollaborationCreditError } from './collaboration-credit-http';
 import { toCollaborationCreditRecord } from './collaboration-credit-record';
 import { encodeCreditCursor, parseCreditPageInput } from './collaboration-credit-service';
 import { canWriteCredit } from '@/lib/staff/policy';
-import { StaffDenied, staffSession } from '@/lib/staff/session';
+import { StaffDenied, staffSession, staffConfigured } from '@/lib/staff/session';
 import type { DbTransactionClient } from '@/lib/transaction';
 
 const DOMAIN = 'collaboration-credit-records-v2';
@@ -89,9 +89,7 @@ export async function readCreditRecordV2(id: string) {
 type CreditStaffAuthorization = { staffSession: string | null; ownerUserId: string | null };
 
 async function authorizeCreditWrite(tx: DbTransactionClient, id: string, auth: CreditStaffAuthorization) {
-  const enabled = [process.env.MUCONT_STAFF_SERVICE_TOKEN, process.env.MUCONT_STAFF_CALLBACK_URL,
-    process.env.MUCONT_HANDOVER_BASE_URL, process.env.MUCONT_HANDOVER_SERVICE_TOKEN].some(value => value !== undefined);
-  if (!enabled && auth.staffSession === null && auth.ownerUserId === null) return null;
+  if (!staffConfigured() && auth.staffSession === null && auth.ownerUserId === null) return null;
   if (!auth.staffSession || !auth.ownerUserId) {
     throw new CollaborationCreditError(403, 'STAFF_SESSION_REQUIRED', 'An authorized staff session is required.');
   }

@@ -1,3 +1,4 @@
+import { requirePreviewGroups, requirePreviewSources, type FinanceScope } from '@/lib/staff/finance-scope';
 import { randomUUID } from 'node:crypto';
 import { Prisma, type PrepaymentPlan } from '@prisma/client';
 import { db } from '@/lib/db';
@@ -92,17 +93,20 @@ async function buildQuote(tx: Tx, input: FinancialSnapshot, shared?: SharedSnaps
 }
 
 export async function previewPrepayments(input: unknown, protocol: 2 | 3 = 2) {
+  return runInTransaction(tx => previewInTransaction(tx, input, protocol), { isolationLevel: 'RepeatableRead' });
+}
+
+export async function previewInTransaction(tx: Tx, input: unknown, protocol: 2 | 3, staff?: FinanceScope) {
   const body = protocol === 3 ? sharedPreviewSchema.parse(input) : previewRequestSchema.parse(input);
-  return runInTransaction(async tx => {
-    const actor = await prepaymentActor(tx);
-    await requireSnapshotScope(tx, body.schemaVersion === 3 ? ordinarySources(body.snapshot) : body.snapshot, actor);
-    if (body.schemaVersion === 3) {
-      await requireSharedScope(tx, body.snapshot);
-      const quote = await buildQuote(tx, ordinarySources(body.snapshot), body.snapshot);
-      return { ...quote.response, schemaVersion: 3, snapshot: body.snapshot };
-    }
-    return (await buildQuote(tx, body.snapshot)).response;
-  }, { isolationLevel: 'RepeatableRead' });
+  const actor = await prepaymentActor(tx);
+  const shared = body.schemaVersion === 3 ? body.snapshot : undefined;
+  const ordinary = body.schemaVersion === 3 ? ordinarySources(body.snapshot) : body.snapshot;
+  await requireSnapshotScope(tx, ordinary, actor);
+  if (staff) await requirePreviewGroups(tx, staff, body.snapshot);
+  if (shared) await requireSharedScope(tx, shared);
+  const quote = await buildQuote(tx, ordinary, shared);
+  if (staff) await requirePreviewSources(tx, staff, quote.details);
+  return shared ? { ...quote.response, schemaVersion: 3, snapshot: shared } : quote.response;
 }
 
 export function reservePrepayments(input: unknown, protocol?: 2): Promise<PlanResponse>;

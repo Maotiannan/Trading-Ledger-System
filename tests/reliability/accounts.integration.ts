@@ -346,6 +346,7 @@ test('staff credit checks live authority before write and before returning an id
   const customer = await db.customer.create({data:{mark:label(),normalizedMark:label(),orderName:label(),name:'sample',
     phone:'000',city:'sample',ownerId:branch.id,createdBy:branch.id}});
   const config = {
+    MUCONT_INVOICE_ACTOR_ID:actor.id,
     MUCONT_STAFF_SERVICE_TOKEN:'isolated-staff-service-credential-1234567890',
     COLLABORATION_CREDIT_WRITE_TOKEN:'isolated-credit-writes-credential-1234567890',
     COLLABORATION_CREDIT_WRITE_ACTOR_ID:actor.id,
@@ -363,6 +364,27 @@ test('staff credit checks live authority before write and before returning an id
     const result = await (await detail()).json();
     expect(result.customer).toMatchObject({ownerUserId:branch.id,canWriteCredit:true});
     expect(result.customer).not.toHaveProperty('ownerId');
+    const invoke = (action:string,input:unknown)=>staff.POST(new NextRequest('http://isolated.local/api/integrations/mucont/v1/staff/'+action,{
+      method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+config.MUCONT_STAFF_SERVICE_TOKEN,'x-staff-session':session},
+      body:JSON.stringify(input),
+    }),{params:Promise.resolve({action})});
+    const example = (await import('../fixtures/staff-v1.json')).default.backchannel;
+    await db.customerOrderName.create({data:{customerId:customer.id,orderName:'ALIAS',normalizedOrderName:'alias'}});
+    expect(await (await invoke('customers',example.piOrderMatch.request)).json()).toMatchObject({match:'UNIQUE',customers:[{id:customer.id}]});
+    const invoice=await db.invoice.create({data:{invNo:label(),createdBy:branch.id}});
+    const order=await db.order.create({data:{orderNo:'B-001',amount:40,invoiceId:invoice.id,customerId:customer.id,createdBy:branch.id}});
+    const other=await db.invoice.create({data:{invNo:label(),createdBy:actor.id}});
+    const hidden=await db.order.create({data:{orderNo:order.orderNo,amount:90,invoiceId:other.id,customerId:customer.id,createdBy:actor.id}});
+    const conflicts=()=>invoke('orderConflicts',example.orderConflicts.request);
+    expect(await (await conflicts()).json()).toMatchObject({items:[{matches:[{orderId:order.id}]}]});
+    const preview=structuredClone(example.prepaymentPreview.request);
+    const group=preview.snapshot.customers[0];
+    group.muledgerCustomerId=customer.id;
+    group.orderRefs[0].binding.id=order.id;
+    expect((await invoke('prepaymentPreview',preview)).status).toBe(200);
+    group.orderRefs[0].binding.id=hidden.id;
+    expect((await invoke('prepaymentPreview',preview)).status).toBe(403);
+    group.orderRefs[0].binding.id=order.id;
     const source = await readCreditRecordV2(customer.id);
     const body = {requestId:label(),confirmation:'MODIFY_WRITEBACK_CONFIRM',expectedSourceVersion:source.sourceVersion,
       actor:{id:'cont-actor',name:'Synthetic'},fields:{phone:'001'}};
@@ -379,6 +401,8 @@ test('staff credit checks live authority before write and before returning an id
     expect(await (await send(headers)).json()).toEqual(await first.json());
     await db.user.update({where:{id:branch.id},data:{ledgerAccess:false}});
     expect((await (await detail()).json()).customer.canWriteCredit).toBe(false);
+    expect((await conflicts()).status).toBe(403);
+    expect((await invoke('prepaymentPreview',preview)).status).toBe(403);
     expect((await send(headers)).status).toBe(403);
     await db.user.update({where:{id:branch.id},data:{ledgerAccess:true}});
     await db.customer.update({where:{id:customer.id},data:{ownerId:actor.id}});

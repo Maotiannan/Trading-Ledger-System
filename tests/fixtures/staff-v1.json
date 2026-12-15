@@ -158,6 +158,24 @@
         "directoryRevision": "rev-4"
       }
     },
+    "orderConflicts": {
+      "request":{"invoiceBatchId":"batch-b","items":[{"key":"line-b","displayOrderNo":"B-001"}]},
+      "response":{"items":[{"key":"line-b","matches":[]}]}
+    },
+    "prepaymentPreview": {
+      "request":{"schemaVersion":2,"snapshot":{"invoiceBatchId":"batch-b","invoiceNo":"INV-B","currency":"USD","invoiceTotal":"40.00","customers":[
+        {"billingGroupId":"group-b","muledgerCustomerId":"buyer-b","goodsAmount":"40.00","adjustmentAmount":"0.00","freightAmount":"0.00","totalAmount":"40.00",
+         "orderRefs":[{"sourceOrderNo":"B-001","displayOrderNo":"B-001","binding":{"type":"LEDGER_ORDER","id":"order-b"}}]}
+      ]}},
+      "denied":{"error":{"code":"ACCESS_DENIED"}}
+    },
+    "piOrderMatch": {
+      "action": "customers",
+      "request": { "orderNo": "ALIAS-001" },
+      "response": { "match": "UNIQUE", "customers": [{"id":"buyer-b","mark":"B","name":"Buyer"}], "nextCursor":null },
+      "none": { "match":"NONE", "customers":[], "nextCursor":null },
+      "ambiguous": { "match":"AMBIGUOUS", "customers":[], "nextCursor":null }
+    },
     "customerDetail": {
       "request": {
         "customerId": "buyer-b"

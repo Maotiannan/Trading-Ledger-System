@@ -1,3 +1,4 @@
+import { staffOrders, type FinanceScope } from '@/lib/staff/finance-scope';
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import type { DbTransactionClient } from '@/lib/transaction';
@@ -30,7 +31,7 @@ export function matchFormalOrders(items: z.infer<typeof orderConflictsSchema>['i
   }) }));
 }
 
-export async function listMucontOrderConflicts(input: unknown, tx: DbTransactionClient = db) {
+export async function listMucontOrderConflicts(input: unknown, tx: DbTransactionClient = db, staff?: FinanceScope | null) {
   const parsed = orderConflictsSchema.safeParse(input);
   if (!parsed.success) throw new MucontInvoiceError(422, 'ORDER_CONFLICTS_INVALID_PAYLOAD', 'Invalid batch or order conflict query (maximum 500 unique items).');
   const actorId = process.env.MUCONT_INVOICE_ACTOR_ID;
@@ -39,7 +40,7 @@ export async function listMucontOrderConflicts(input: unknown, tx: DbTransaction
   if (!parsed.data.items.length) return { items: [] };
   const scope = await getHierarchyScope(actor, tx);
   const orders = await tx.order.findMany({
-    where: { ...buildOrderVisibilityWhere([...scope.ownerVisibleIds]), invoice: {
+    where: { ...buildOrderVisibilityWhere([...scope.ownerVisibleIds]), ...(staff ? {AND: [staffOrders(staff)]} : {}), invoice: {
       invNo: { notIn: [...SYSTEM_POOL_INVOICE_NOS] },
       OR: [{ mucontSource: null }, { mucontSource: { invoiceBatchId: { not: parsed.data.invoiceBatchId } } }],
     } },

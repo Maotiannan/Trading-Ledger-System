@@ -33,7 +33,7 @@ docker run -d --name "$CONTAINER" --label task=muledger-reliability-isolated \
   mariadb:11 --innodb-buffer-pool-size=64M --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci > "$WORK/container-id"
 ready=false
 for _ in $(seq 1 60); do
-  if docker exec -e MYSQL_PWD="$PASSWORD" "$CONTAINER" mariadb -uroot muledger_reliability_test -e 'SELECT 1' >/dev/null 2>&1; then ready=true; break; fi
+  if docker exec -e MYSQL_PWD="$PASSWORD" "$CONTAINER" mariadb --protocol=TCP -h127.0.0.1 -uroot muledger_reliability_test -e 'SELECT 1' >/dev/null 2>&1; then ready=true; break; fi
   sleep 1
 done
 [ "$ready" = true ] || { echo 'Isolated MariaDB did not become ready' >&2; exit 1; }
@@ -82,7 +82,7 @@ docker run -d --name "$MYSQL_CONTAINER" --label task=muledger-reliability-isolat
   mysql:8.4 --mysqlx=OFF --skip-log-bin --performance-schema-events-statements-history-long-size=0 --performance-schema-max-digest-length=256 --performance-schema-digests-size=200 --innodb-buffer-pool-size=48M --innodb-redo-log-capacity=32M --max-connections=50 --performance-schema=ON --table-open-cache=256 --table-definition-cache=400 > "$WORK/mysql-container-id"
 ready=false
 for _ in $(seq 1 90); do
-  if docker exec -e MYSQL_PWD="$PASSWORD" "$MYSQL_CONTAINER" mysql -uroot muledger_reliability_test -e 'SELECT 1' >/dev/null 2>&1; then ready=true; break; fi
+  if docker exec -e MYSQL_PWD="$PASSWORD" "$MYSQL_CONTAINER" mysql --protocol=TCP -h127.0.0.1 -uroot muledger_reliability_test -e 'SELECT 1' >/dev/null 2>&1; then ready=true; break; fi
   sleep 1
 done
 [ "$ready" = true ] || { echo 'Isolated MySQL did not become ready' >&2; exit 1; }

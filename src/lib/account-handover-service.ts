@@ -1,3 +1,4 @@
+import { lockManagedAccount } from '@/lib/staff/managed-write';
 import { createHash } from 'crypto';
 import { db } from '@/lib/db';
 import { createApiError } from '@/lib/api-error';
@@ -20,8 +21,8 @@ async function targets(user: CurrentUser, sourceId: string, recipientId: string,
   const scope = await getHierarchyScope(user, client);
   const [source, recipient] = await Promise.all([client.user.findUnique({ where: { id: sourceId } }), client.user.findUnique({ where: { id: recipientId } })]);
   const rank = { USER: 1, SALES: 2, ADMIN: 3 };
-  if (!source || !recipient || sourceId === recipientId || sourceId === user.id || !scope.descendantIds.has(sourceId)
-    || !scope.ownerVisibleIds.has(recipientId) || recipient.disabledAt || rank[recipient.role] < rank[source.role]) {
+  if (!source || !recipient || !recipient.ledgerAccess || sourceId === recipientId || sourceId === user.id || !scope.descendantIds.has(sourceId)
+    || (recipientId !== user.id && !scope.descendantIds.has(recipientId)) || recipient.disabledAt || rank[recipient.role] < rank[source.role]) {
     throw createApiError({ code: 'FORBIDDEN', status: 403, message: '交接账户无效、超出管理范围或接收人权限不足' });
   }
   return { source, recipient };
@@ -49,7 +50,7 @@ export async function confirmAccountHandover(user: CurrentUser, input: { sourceI
   return runInTransaction(async (tx) => executeMutationIntent(tx, {
     actorId: user.id, kind: 'account-handover', requestId: input.requestId, payload: input,
   }, async () => {
-    for (const id of [input.sourceId, input.recipientId].sort()) await tx.$queryRaw`SELECT id FROM User WHERE id = ${id} FOR UPDATE`;
+    await lockManagedAccount(tx, user, input.sourceId);
     await targets(user, input.sourceId, input.recipientId, tx);
     const before = await inventory(tx, input.sourceId);
     if (before.fingerprint !== input.fingerprint) throw createApiError({ code: 'CONFLICT', status: 409, message: '交接范围已变化，请重新预览' });
@@ -75,6 +76,7 @@ export async function reactivateManagedUser(user: CurrentUser, userId: string) {
   const target = await db.user.findUnique({ where: { id: userId }, select: { level: true } });
   if (!scope.descendantIds.has(userId) || !target || target.level <= user.level) throw createApiError({ code: 'FORBIDDEN', status: 403, message: '只能管理下级账号' });
   await runInTransaction(async (tx) => {
+    await lockManagedAccount(tx, user, userId);
     await tx.user.update({ where: { id: userId }, data: { disabledAt: null, sessionVersion: { increment: 1 } } });
     await recordAuditEventInTransaction(tx, { action: 'user.reactivated', actorId: user.id, targetType: 'USER', targetId: userId });
   });

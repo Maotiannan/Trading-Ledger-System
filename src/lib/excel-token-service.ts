@@ -219,7 +219,7 @@ export async function verifyExcelApiTokenFromHeader(
           level: true,
           parentId: true,
           createdById: true,
-          disabledAt: true,
+          disabledAt: true, ledgerAccess: true,
         },
       },
     },
@@ -233,7 +233,7 @@ export async function verifyExcelApiTokenFromHeader(
     });
   }
 
-  if (row.user.disabledAt || row.revokedAt) {
+  if (!row.user.ledgerAccess || row.user.disabledAt || row.revokedAt) {
     throw createApiError({
       code: apiErrorCodes.EXCEL_TOKEN_REVOKED,
       status: 401,

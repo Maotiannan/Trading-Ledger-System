@@ -38,7 +38,7 @@ export async function requireWholeInvoice(user: CurrentUser, invoiceId: string, 
 }
 
 export async function writeAliases(tx: Tx, orderId: string, aliases: string[], fundingPools: string[] = []) {
-  const occupiedOrder = await tx.order.findFirst({ where: { canceledAt: null, id: { notIn: [orderId, ...fundingPools] }, orderNo: { in: aliases } } });
+  const occupiedOrder = await tx.order.findFirst({ where: { billingKey: '', canceledAt: null, id: { notIn: [orderId, ...fundingPools] }, orderNo: { in: aliases } } });
   if (occupiedOrder) invoiceConflict('A displayed ORDER NO is already used by another financial order.');
   if (fundingPools.length) await tx.orderAlias.deleteMany({ where: { orderId: { in: fundingPools }, aliasNo: { in: aliases } } });
   const occupied = await tx.orderAlias.findFirst({ where: { aliasNo: { in: aliases }, orderId: { not: orderId } } });

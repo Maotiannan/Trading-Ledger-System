@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 3,
+  "requestId": "reserve-1",
+  "snapshot": {
+    "invoiceBatchId": "batch-b",
+    "invoiceNo": "INV-TEST",
+    "currency": "USD",
+    "invoiceTotal": "120.00",
+    "customers": [
+      {
+        "billingGroupId": "group-b",
+        "muledgerCustomerId": "customer-b",
+        "receivableOwnerUserId": "user-b",
+        "orderRefs": [
+          {
+            "sourceOrderNo": "TEST-01",
+            "displayOrderNo": "TEST-01",
+            "binding": {
+              "type": "MUCONT_SHARED_ALLOCATION",
+              "id": "allocation-1"
+            },
+            "sharedSource": {
+              "worklistRowId": "row-1",
+              "sourceOwnerUserId": "user-a",
+              "prepaymentPolicy": "EXCLUDE_SOURCE"
+            },
+            "goodsAmount": "70.00",
+            "portionId": "invoice-line-1"
+          },
+          {
+            "sourceOrderNo": "TEST-02",
+            "displayOrderNo": "TEST-02",
+            "goodsAmount": "40.00",
+            "portionId": "invoice-line-2",
+            "binding": {
+              "type": "MUCONT_SHARED_ALLOCATION",
+              "id": "allocation-2"
+            },
+            "sharedSource": {
+              "worklistRowId": "row-2",
+              "sourceOwnerUserId": "user-a",
+              "prepaymentPolicy": "EXCLUDE_SOURCE"
+            }
+          }
+        ],
+        "goodsAmount": "110.00",
+        "adjustmentAmount": "0.00",
+        "freightAmount": "10.00",
+        "totalAmount": "120.00"
+      }
+    ]
+  },
+  "plan": {
+    "planId": "plan-1",
+    "version": 1,
+    "hash": "f025ef1cd2b378137b320e542f3b55575634d86496ff099f3db0c4882647162e"
+  },
+  "state": "RESERVED",
+  "financialHash": "78a48f7e074dbf1e3ac8abe13bb3e7f3df67e7da569e00ec1ddde8b50c28e059",
+  "paymentSnapshotAt": "2026-12-15T00:00:00Z",
+  "ledgerInvoiceId": null,
+  "groups": [
+    {
+      "billingGroupId": "group-b",
+      "muledgerCustomerId": "customer-b",
+      "totalAmount": "120.00",
+      "paidBeforeAmount": "0.00",
+      "prepaymentAmount": "0.00",
+      "paidAmount": "0.00",
+      "remainingAmount": "120.00",
+      "unusedAmount": "0.00",
+      "allocations": []
+    }
+  ]
+}

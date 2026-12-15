@@ -19,6 +19,7 @@ export type UserListProps = {
   onResetPassword: (userId: string) => void;
   onDelete: (userId: string) => void;
   onReactivate: (userId: string) => void;
+  onAccess?: (user: User) => void;
   onHandover: (user: User) => void;
 };
 
@@ -33,7 +34,7 @@ export function UserList({
   onResetPassword,
   onDelete,
   onReactivate,
-  onHandover,
+  onHandover, onAccess,
 }: UserListProps) {
   return (
     <Card>
@@ -80,6 +81,9 @@ export function UserList({
                 <TableCell>{row.parentId ? (usersById.get(row.parentId)?.email || row.parentId) : '-'}</TableCell>
                 <TableCell>{formatAppDate(row.createdAt)}</TableCell>
                 <TableCell>
+                  {isAdmin && onAccess && row.ledgerAccess !== undefined && <Button size="sm" variant="outline" onClick={()=>onAccess(row)}>
+                    {tx('权限','Access')} · {[row.ledgerAccess!==false?'Ledger':'',row.contAccess?'Cont':''].filter(Boolean).join(' / ')}
+                  </Button>}
                   <Button size="sm" variant="ghost" onClick={() => onResetPassword(row.id)} title={tx('重置密码', 'Reset password')} disabled={!canManageTarget(row)}>
                     <Key className="h-4 w-4" />
                   </Button>

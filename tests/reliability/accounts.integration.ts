@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { readFileSync, statSync } from 'node:fs';
 import { NextRequest } from 'next/server';
 import { db } from '@/lib/db';
 import { hashPassword, validateUser } from '@/lib/auth';
@@ -16,7 +18,7 @@ import { GET as readDetails } from '@/app/api/detail/route';
 import { GET as readSwifts } from '@/app/api/swift/route';
 import { GET as readOrders, POST as writeOrder } from '@/app/api/orders/route';
 import { GET as readAgents, POST as writeAgent } from '@/app/api/agent/route';
-import { createHash } from 'crypto';
+import { verify, createHash } from 'crypto';
 import { migratePassword } from '@/lib/auth';
 
 let actor: Awaited<ReturnType<typeof db.user.create>>;
@@ -306,4 +308,31 @@ test('legacy invoice assignment rejects disabled, non-admin and unrelated recipi
   }
   expect(await db.invoice.findUniqueOrThrow({ where: { id: invoice.id } })).toMatchObject({ createdBy: actor.id, managedById: null });
   expect(await db.auditLog.count({ where: { action: 'INVOICE_ASSIGN_BRANCH_ADMIN', targetId: invoice.id } })).toBe(0);
+});
+
+test('deployment manifest requires an approved pair and a fresh digest, never a staff login', async () => {
+  const branch = await db.user.create({data:{email:label()+'@example.invalid', password, role:'ADMIN',level:2,parentId:actor.id}});
+  const run = (...args:string[]) => JSON.parse(execFileSync(process.execPath,['scripts/enable-cont-admins.mjs',...args], {
+    env:{...process.env, STAFF_BRANCH_ADMIN_EMAIL:branch.email}, encoding:'utf8',stdio:'pipe',
+  }));
+  const initial = run();
+  expect(()=>run('--export',initial.digest)).toThrow();
+  expect(run('--apply',initial.digest).changed).toBe(2);
+  expect(()=>run('--export',initial.digest)).toThrow();
+  const result = run('--export',run().digest);
+  const file = result.directory+'/manifest.json';
+  expect(statSync(file).mode & 0o777).toBe(0o600);
+  const pem = readFileSync(result.directory+'/public.pem');
+  expect(createHash('sha256').update(pem).digest('hex')).toBe(result.keySha256);
+  const {payload,signature} = JSON.parse(readFileSync(file,'utf8'));
+  const valid = (text:string)=>verify(null,Buffer.from(text),pem,Buffer.from(signature,'base64url'));
+  expect(valid(payload)).toBe(true);
+  expect(valid(payload+'x')).toBe(false);
+  const data = JSON.parse(Buffer.from(payload,'base64url').toString());
+  expect(data.exp-data.iat).toBe(900);
+  expect(data.users).toEqual([
+    {userId:actor.id,parentId:null,level:1,role:'ADMIN',contAccess:true},
+    {userId:branch.id,parentId:actor.id,level:2,role:'ADMIN',contAccess:true},
+  ]);
+  expect(await db.auditLog.count({where:{action:'staff.bootstrap.export',targetId:branch.id}})).toBe(1);
 });

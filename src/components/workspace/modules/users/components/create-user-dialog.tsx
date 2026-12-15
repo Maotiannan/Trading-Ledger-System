@@ -75,6 +75,13 @@ export function CreateUserDialog({
               ))}
             </select>
           </div>
+          {creatableRoles.includes('SALES') && <div className="flex gap-4">
+            {(['ledgerAccess','contAccess'] as const).map(site=><label key={site} className="flex gap-2">
+              <input type="checkbox" checked={newUser[site] ?? (site==='ledgerAccess')}
+                onChange={e=>onNewUserChange(prev=>({...prev,[site]:e.target.checked}))}/>
+              {site==='ledgerAccess'?'MuLedger':'MuCont'}
+            </label>)}
+          </div>}
           {parentOptions.length === 0 && (
             <div>
               <p className="text-xs text-red-500">{tx('当前角色下无可用上级，请先检查层级关系', 'No available parent for this role. Please verify hierarchy.')}</p>

@@ -110,8 +110,17 @@ test('saving layout updates the same-account cache and recovery settings are usa
   await card.getByRole('button', { name: /保存个人偏好|Save Personal Preferences/ }).click();
   expect((await saved).ok()).toBe(true);
   await page.getByRole('button', { name: /^恢复区$|^Recovery Area$/ }).click();
+  const refreshed = page.waitForResponse(response => response.url().endsWith('/api/recovery') && response.request().method()==='GET');
   await page.getByRole('button', { name: /刷新恢复区|Refresh recovery area/ }).click();
-  await expect(page.getByText(/暂无可恢复记录|No recoverable records/)).toBeVisible();
+  const response = await refreshed;
+  expect(response.ok()).toBe(true);
+  const {data} = await response.json();
+  expect(Array.isArray(data)).toBe(true);
+  if (data.length) {
+    await expect(page.getByRole('row').filter({hasText:data[0].resourceId}).getByRole('button',{name:/^恢复$|^Restore$/})).toBeEnabled();
+  } else {
+    await expect(page.getByText(/暂无可恢复记录|No recoverable records/)).toBeVisible();
+  }
   await page.getByRole('button', { name: /^仪表盘$|^Dashboard$/ }).click();
   await expect(firstLabel(page)).toHaveText(/账单总数|Invoice Balance/);
   await page.reload();

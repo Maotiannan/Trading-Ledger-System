@@ -1,0 +1,4 @@
+ALTER TABLE `User`
+  ADD COLUMN `ledgerAccess` BOOLEAN NOT NULL DEFAULT true,
+  ADD COLUMN `contAccess` BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN `staffPolicy` JSON NULL;

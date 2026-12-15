@@ -313,7 +313,7 @@ describe('balance-transfer-reversal-service', () => {
                 { managedById: { in: ['admin-1'] } },
                 { managedById: null, createdBy: { in: ['admin-1'] } },
               ] },
-              { customer: { ownerId: { in: ['admin-1'] } } },
+              { billingKey:'', customer: { ownerId: { in: ['admin-1'] } } },
             ],
           },
         ],

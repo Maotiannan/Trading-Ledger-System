@@ -39,7 +39,7 @@ export async function listManagedUserParentOptions(currentUser: CurrentUser, rol
   }
 
   const scope = await getHierarchyScope(currentUser);
-  const visibleIds = Array.from(scope.visibleIds);
+  const visibleIds = Array.from(scope.ownerVisibleIds);
   const candidates = await db.user.findMany({
     where: { id: { in: visibleIds } },
     select: { id: true, email: true, name: true, role: true, level: true },
@@ -78,10 +78,7 @@ export async function listManagedUsers(currentUser: CurrentUser) {
   const scope = await getHierarchyScope(currentUser);
   const users = await db.user.findMany({
     where: {
-      OR: [
-        { id: { in: Array.from(scope.visibleIds) } },
-        { level: currentUser.level },
-      ],
+      OR: [{ id: { in: Array.from(scope.visibleIds) } }, { level: currentUser.level }],
     },
     select: {
       id: true,
@@ -92,7 +89,7 @@ export async function listManagedUsers(currentUser: CurrentUser) {
       parentId: true,
       createdAt: true,
       createdById: true,
-      disabledAt: true,
+      disabledAt: true, ledgerAccess: true, contAccess: true, sessionVersion: true,
     },
     orderBy: { createdAt: 'desc' },
   });
@@ -108,5 +105,7 @@ export async function listManagedUsers(currentUser: CurrentUser) {
     },
   });
 
-  return { data: users, message: `用户列表已加载，共 ${users.length} 个账号` };
+  const data = users.map(({ ledgerAccess, contAccess, sessionVersion, ...user }) =>
+    scope.ownerVisibleIds.has(user.id) ? { ...user, ledgerAccess, contAccess, sessionVersion } : user);
+  return { data, message: `用户列表已加载，共 ${users.length} 个账号` };
 }

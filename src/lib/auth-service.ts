@@ -1,4 +1,5 @@
-import { UserRole } from '@prisma/client';
+import { lockManagedAccount } from '@/lib/staff/managed-write';
+import { Prisma, UserRole } from '@prisma/client';
 import { hashPassword, verifyPassword } from '@/lib/auth';
 import { recordAuditEventInTransaction } from '@/lib/audit';
 import { auditActions, auditTargetTypes } from '@/lib/audit-catalog';
@@ -62,6 +63,7 @@ export async function createManagedUser(
     name?: string | null;
     role?: unknown;
     parentId?: string | null;
+    ledgerAccess?:boolean; contAccess?:boolean;
   },
 ) {
   ensureManager(currentUser);
@@ -87,7 +89,7 @@ export async function createManagedUser(
     throw createApiError({ code: 'PARENT_NOT_FOUND', status: 400, message: '指定上级不存在' });
   }
 
-  const isVisibleParent = scope.visibleIds.has(parent.id) || parent.id === currentUser.id;
+  const isVisibleParent = scope.ownerVisibleIds.has(parent.id) || parent.id === currentUser.id;
   if (!isVisibleParent) {
     throw createApiError({ code: 'PARENT_SCOPE_FORBIDDEN', status: 403, message: '无权指定该上级账户' });
   }
@@ -114,12 +116,24 @@ export async function createManagedUser(
     throw createApiError({ code: 'EMAIL_ALREADY_EXISTS', status: 400, message: '邮箱已存在' });
   }
 
+  if ((input.ledgerAccess===false && !input.contAccess) ||
+    ((input.ledgerAccess===false || input.contAccess) && (currentUser.role!=='ADMIN' ||
+      (currentUser.level!==1 && !currentUser.contAccess)))) {
+    throw createApiError({code:'FORBIDDEN',status:403,message:'无权授予该站点权限'});
+  }
+  if (password.length < 8) throw createApiError({code:'PASSWORD_TOO_SHORT',status:400,message:'密码至少8位'});
   const hashedPassword = await hashPassword(password);
   const newUser = await runInTransaction(async (tx) => {
+    const {target: liveParent, manager} = await lockManagedAccount(tx, currentUser, parent.id, true);
+    if (liveParent.disabledAt || liveParent.level !== parent.level || liveParent.role !== parent.role ||
+        (input.contAccess && manager.level !== 1 && !manager.contAccess)) {
+      throw createApiError({code:'FORBIDDEN',status:403,message:'上级或授权已变化'});
+    }
     const newUser = await tx.user.create({
       data: {
         email,
         password: hashedPassword,
+        ledgerAccess:input.ledgerAccess??true,contAccess:input.contAccess??false,
         name: input.name || null,
         role: targetRole,
         level: roleLevel[targetRole],
@@ -197,9 +211,15 @@ export async function updateManagedUserRole(
   }
 
   const updated = await runInTransaction(async (tx) => {
+    const {target: live, byId, rows} = await lockManagedAccount(tx, currentUser, userId);
+    const level = roleLevel[newRole];
+    if (!live.parentId || (byId.get(live.parentId)?.level ?? 4) >= level ||
+        rows.some(row => row.parentId === userId && row.level <= level)) {
+      throw createApiError({code:'ROLE_NOT_ALLOWED',status:409,message:'角色与现有层级冲突，请先调整上下级'});
+    }
     const updated = await tx.user.update({
       where: { id: userId, role: target.role, level: target.level },
-      data: { role: newRole, level: roleLevel[newRole] },
+      data: { role: newRole, level, ...(newRole !== live.role ? {staffPolicy: Prisma.DbNull} : {}), sessionVersion: { increment: 1 } },
       select: {
         id: true,
         email: true,
@@ -258,6 +278,7 @@ export async function deleteManagedUser(currentUser: CurrentUser, userIdInput: s
   }
 
   await runInTransaction(async (tx) => {
+    await lockManagedAccount(tx, currentUser, userId);
     await tx.user.update({ where: { id: userId }, data: { disabledAt: new Date(), sessionVersion: { increment: 1 } } });
     await recordAuditEventInTransaction(tx, {
       action: 'user.disabled', actorId: currentUser.id, targetType: auditTargetTypes.USER, targetId: userId,
@@ -292,8 +313,10 @@ export async function resetManagedUserPassword(
     throw createApiError({ code: 'ROLE_NOT_ALLOWED', status: 403, message: '仅可重置下级用户密码' });
   }
 
+  if (password.length < 8) throw createApiError({code:'PASSWORD_TOO_SHORT',status:400,message:'密码至少8位'});
   const hashedPassword = await hashPassword(password);
   await runInTransaction(async (tx) => {
+    await lockManagedAccount(tx, currentUser, userId);
     await tx.user.update({ where: { id: userId }, data: { password: hashedPassword, sessionVersion: { increment: 1 } } });
 
     await recordAuditEventInTransaction(tx, {

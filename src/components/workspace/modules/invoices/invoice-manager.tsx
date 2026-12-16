@@ -138,6 +138,7 @@ export function InvoiceManager() {
     handleCreateInvoice,
     handleUpdateOrder,
     handleDeleteOrder,
+    handleDeleteInvoice,
     handleAddOrder,
   } = useInvoiceActions({
     tx,
@@ -248,6 +249,8 @@ export function InvoiceManager() {
         onOpenTransfer={openTransferDialog}
         onOpenEditOrder={openEditOrder}
         onDeleteOrder={handleDeleteOrder}
+        onDeleteInvoice={handleDeleteInvoice}
+        canDelete={currentListVerified && isAdmin && (user.level === 1 || user.level === 2)}
       />
 
       <CreateInvoiceDialog

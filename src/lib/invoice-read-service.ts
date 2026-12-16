@@ -471,6 +471,10 @@ export async function listInvoiceRecords(currentUser: CurrentUser, search: strin
 
     return {
       ...publicInvoice,
+      ...(wholeInvoice && !mucontSource && currentUser.role === 'ADMIN' && [1, 2].includes(currentUser.level) &&
+        scope.ownerVisibleIds.has(invoice.managedById ?? invoice.createdBy) && orders.length === invoice.orders.length &&
+        invoice.orders.every(row => scope.ownerVisibleIds.has(row.managedById ?? row.createdBy ?? invoice.managedById ?? invoice.createdBy))
+        ? { deleteRevision: invoiceRevision(invoice) } : {}),
       ...(sourceMetadata ? sourceDateFields(sourceMetadata.metadata) : {}),
       ...(mucontSource ? { source: {
         provider: 'MUCONT', generationId: mucontSource.generationId, publicationSequence: mucontSource.publicationSequence,

@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import type { Invoice } from '@/lib/store';
+import { useRef, useState } from 'react';
 import { apiCall, getApiResponseErrorMessage, getErrorMessage } from '@/components/workspace/shared';
 import type { InvoiceDraftOrder } from '../types';
 
@@ -188,27 +189,36 @@ export function useInvoiceActions({
     }
   };
 
-  const handleDeleteOrder = async (orderId: string) => {
-    if (!confirm(tx('确定要删除这个订单吗？', 'Delete this order?'))) return;
-
+  const deleting = useRef(false);
+  const remove = async (message: string, request: () => ReturnType<typeof apiCall>) => {
+    if (deleting.current || submitting || !confirm(message)) return;
+    deleting.current = true;
+    setSubmitting(true);
     try {
-      const result = await apiCall('invoice', {
-        method: 'PUT',
-        body: JSON.stringify({
-          action: 'deleteOrder',
-          orderId,
-        }),
-      });
-
-      if (result.success) {
-        await loadInvoices();
-      } else {
-        alert(getErrorMessage(result, tx('删除失败', 'Delete failed')));
-      }
+      const result = await request();
+      if (result.success) await loadInvoices();
+      else alert(getErrorMessage(result, tx('删除失败', 'Delete failed')));
     } catch (err) {
-      alert(getErrorMessage(err, tx('网络错误，请重试', 'Network error, please retry.')));
-      console.error(err);
+      alert(getErrorMessage(err, tx('请刷新核对删除结果', 'Refresh to verify the deletion.')));
+    } finally {
+      deleting.current = false;
+      setSubmitting(false);
     }
+  };
+
+  const handleDeleteInvoice = (invoice: Invoice) => remove(tx(
+    `永久删除整张账单 ${invoice.invNo} 及其全部 ${invoice.orders.length} 个订单？此操作不可撤销。`,
+    `Permanently delete invoice ${invoice.invNo} and all ${invoice.orders.length} orders? This cannot be undone.`,
+  ), () => apiCall('invoice?' + new URLSearchParams({ id: invoice.id, revision: invoice.deleteRevision ?? '' }), { method: 'DELETE' }));
+
+  const handleDeleteOrder = (orderId: string, invoice?: Invoice, orderNo = '') => {
+    const last = invoice?.orders.length === 1;
+    return remove(tx(
+      `删除订单 ${orderNo}？${last ? '这是最后一行，将同时删除账单 ' + invoice.invNo + '。' : ''}此操作不可撤销。`,
+      `Delete order ${orderNo}? ${last ? 'This last row will also delete invoice ' + invoice.invNo + '. ' : ''}This cannot be undone.`,
+    ), () => apiCall('invoice', {
+      method: 'PUT', body: JSON.stringify({ action: 'deleteOrder', orderId, revision: invoice?.deleteRevision }),
+    }));
   };
 
   const handleAddOrder = async () => {
@@ -262,6 +272,7 @@ export function useInvoiceActions({
     openInvoiceImportPicker,
     handleCreateInvoice,
     handleUpdateOrder,
+    handleDeleteInvoice,
     handleDeleteOrder,
     handleAddOrder,
   };

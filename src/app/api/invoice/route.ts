@@ -291,7 +291,7 @@ export const POST = withRole(UserRole.ADMIN, async (request: NextRequest, curren
 export const DELETE = withRole(UserRole.ADMIN, async (request: NextRequest, currentUser) => {
   try {
     const { searchParams } = new URL(request.url);
-    const result = await deleteInvoiceRecord(currentUser, searchParams.get('id') || '');
+    const result = await deleteInvoiceRecord(currentUser, searchParams.get('id') || '', searchParams.get('revision') ?? undefined);
     return createApiSuccessResponse({ message: result.message }, request);
   } catch (error) {
     logger.error('Delete invoice error', error);
@@ -378,7 +378,7 @@ export const PUT = withRole(UserRole.ADMIN, async (request: NextRequest, current
     }
 
     if (action === 'deleteOrder') {
-      const result = await deleteInvoiceOrder(currentUser, typeof body?.orderId === 'string' ? body.orderId : '');
+      const result = await deleteInvoiceOrder(currentUser, typeof body?.orderId === 'string' ? body.orderId : '', typeof body.revision === 'string' ? body.revision : undefined);
       return createApiSuccessResponse({ message: result.message }, request);
     }
 

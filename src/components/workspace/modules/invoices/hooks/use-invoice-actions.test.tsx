@@ -681,6 +681,14 @@ describe('useInvoiceActions', () => {
       }),
     }));
     expect(loadInvoices).toHaveBeenCalled();
+    const invoice = { id: 'inv/1', invNo: 'INV-1', invAmount: 0, invBalance: 0, orders: [], createdAt: '', deleteRevision: 'v1' };
+    await act(async () => { await result.current.handleDeleteInvoice(invoice); });
+    expect(confirmSpy).toHaveBeenLastCalledWith(expect.stringContaining('INV-1'));
+    expect(mockApiCall).toHaveBeenCalledWith('invoice?id=inv%2F1&revision=v1', { method: 'DELETE' });
+    confirmSpy.mockReturnValue(false);
+    mockApiCall.mockClear();
+    await act(async () => { await result.current.handleDeleteInvoice(invoice); });
+    expect(mockApiCall).not.toHaveBeenCalled();
     confirmSpy.mockRestore();
   });
 

@@ -280,9 +280,11 @@ export default async function run(t) {
 
   const importNo = `INV-IMPORT-${suffix}`;
   await t.request('POST', '/api/invoice', {
-    json: { action: 'import-rows', rows: [31, 32].map(n => ({
-      invNo: importNo, orderNo: `${mark}-${n}`, amount: n, customerMark: mark,
-    })) },
+    // Distinct order groups: numeric suffixes under the same prefix consolidate.
+    json: { action: 'import-rows', rows: [
+      { invNo: importNo, orderNo: `${mark}-31`, amount: 31, customerMark: mark },
+      { invNo: importNo, orderNo: `${fallbackOrderName}-32`, amount: 32, customerMark: fallbackOrder.customerMark },
+    ] },
     expectedStatus: 200,
   });
   const findImport = async () => {

@@ -78,6 +78,12 @@ const exactMessageMap: Record<string, Record<SupportedLocale, string>> = {
   '关联记录不在当前管理范围，请刷新后重试': { zh: '关联记录不在当前管理范围，请刷新后重试', en: 'The linked record is outside your scope. Refresh and try again.' },
   '无法为该单号创建待匹配订单，请核对单号或联系管理员': { zh: '无法为该单号创建待匹配订单，请核对单号或联系管理员', en: 'A pending order could not be created for this number. Check the number or contact an administrator.' },
   '账单号不可用，请核对账单号': { zh: '账单号不可用，请核对账单号', en: 'This invoice number is unavailable. Check the invoice number.' },
+  '账单已变化，请刷新后重试': { zh: '账单已变化，请刷新后重试', en: 'The invoice has changed. Refresh and review it before retrying.' },
+  '该账单下有收据，无法删除': { zh: '该账单下有收据，无法删除', en: 'This invoice has linked receipts and cannot be deleted.' },
+  '该订单下有收据，无法删除': { zh: '该订单下有收据，无法删除', en: 'This order has linked receipts and cannot be deleted.' },
+  '系统池、已取消或涉及预付款分配的记录不能删除': { zh: '系统池、已取消或涉及预付款分配的记录不能删除', en: 'System pools, canceled records and records with prepayment allocations cannot be deleted.' },
+  '只有一、二级管理员可以删除': { zh: '只有一、二级管理员可以删除', en: 'Only level 1 and 2 administrators can delete these records.' },
+  '无权删除该账单或订单': { zh: '无权删除该账单或订单', en: 'You cannot delete this invoice or order.' },
   '关联记录已变化，请刷新后重试': { zh: '关联记录已变化，请刷新后重试', en: 'The linked records changed. Refresh and try again.' },
 
   '联系信息无效：请填写姓名、地址、有效电话和邮箱，WhatsApp 链接必须为 https://wa.me/号码，且与联系电话一致': {

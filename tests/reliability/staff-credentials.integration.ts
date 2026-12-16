@@ -77,7 +77,15 @@ test('Cont-only has no Ledger access; logout is local on both sites, old exchang
   const req=browser(local.id);
   await ledger(new NextRequest(base+'/api/auth',{method:'POST',headers:req.headers,body:JSON.stringify({action:'logout'})}));
   await call('introspect',{},200,r.session);
-  await call('logout',{},200,r.session);
+  const other = await call('login',credentials(cont.email),200);
+  await Promise.all([call('logout',{},200,r.session), call('logout',{},200,r.session)]);
+  await call('introspect',{},403,r.session);
+  await call('introspect',{},200,other.session);
+  const id = createHash('sha256').update(other.session).digest('hex');
+  await db.mutationIntent.update({where:{id},data:{result:{version:0,expires:Date.now()-1}}});
+  await call('introspect',{},403,other.session);
+  await call('logout',{},200,other.session);
+  expect((await db.mutationIntent.findUniqueOrThrow({where:{id}})).completed).toBe(true);
   await call('password',change,401,r.session);
   expect((await getCurrentUser(req))?.id).toBe(local.id);
   const verifier=randomBytes(32).toString('base64url');
@@ -87,6 +95,8 @@ test('Cont-only has no Ledger access; logout is local on both sites, old exchang
   await call('exchange',{code,codeVerifier:verifier},403);
   await db.user.update({where:{id:cont.id},data:{disabledAt:new Date()}});
   await call('introspect',{},403,legacy.session);
+  await call('logout',{},200,legacy.session);
+  await call('logout',{},200,legacy.session);
   await call('login',credentials(cont.email),401);
 });
 

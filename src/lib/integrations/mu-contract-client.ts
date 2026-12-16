@@ -226,6 +226,7 @@ export function createMuContractClient(options: MuContractClientOptions = {}): M
             authorization: `Bearer ${resolved.token}`,
           },
           cache: 'no-store',
+          redirect: 'error',
           signal: controller.signal,
         });
 

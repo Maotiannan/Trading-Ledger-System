@@ -140,6 +140,18 @@ describe('invoice-read-service', () => {
     });
   });
 
+  it.each([1, 2])('limits delete confirmation to fully managed manual invoices for admin %i', async level => {
+    const invoice = { id: 'manual', invNo: 'INV', createdBy: 'sales-1', createdAt: new Date(), _count: { orders: 1 },
+      mucontSource: null, orders: [{ id: 'a', orderNo: 'A', customerId: null, amount: 100, createdBy: 'sales-1', receipts: [] }] };
+    mockDb.invoice.findMany.mockResolvedValueOnce([invoice,
+      { ...invoice, id: 'partial', _count: { orders: 2 } },
+      { ...invoice, id: 'foreign', managedById: 'other' },
+    ]);
+    const { data } = await listInvoiceRecords({ ...makeUser(), role: 'ADMIN', level } as never, '');
+    expect(data.find(row => row.id === 'manual')).toHaveProperty('deleteRevision', expect.any(String));
+    for (const row of data.filter(row => row.id !== 'manual')) expect(row).not.toHaveProperty('deleteRevision');
+  });
+
   it('checks full access and revision against retained groups but only displays active orders', async () => {
     mockDb.invoice.findMany.mockResolvedValueOnce([{
       id: 'invoice', invNo: 'INV', createdBy: 'sales-1', createdAt: new Date(), _count: { orders: 2 },

@@ -2,6 +2,7 @@
 
 import styles from '../../shared/compact-list.module.css';
 
+import { SYSTEM_POOL_INVOICE_NOS } from '@/lib/payment-type-classifier';
 import { activePoolRowCount } from '@/lib/prepayments/pool-types';
 
 import type { CustomerCandidate } from '@/components/workspace/shared';
@@ -61,7 +62,9 @@ export type InvoiceListProps = {
   onOpenOrderHistory: (orderId: string, orderNo: string) => void;
   onOpenTransfer: (order: TransferFromOrder) => void;
   onOpenEditOrder: (invoiceId: string, invoiceInvNo: string, order: Order, sourceLinked: boolean) => void;
-  onDeleteOrder: (orderId: string) => void;
+  canDelete: boolean;
+  onDeleteInvoice: (invoice: Invoice) => void;
+  onDeleteOrder: (orderId: string, invoice: Invoice, orderNo: string) => void;
   onSourceChanged?: () => void | Promise<void>;
 };
 
@@ -106,6 +109,8 @@ export function InvoiceList({
   onOpenOrderHistory,
   onOpenTransfer,
   onOpenEditOrder,
+  canDelete,
+  onDeleteInvoice,
   onDeleteOrder,
   onSourceChanged,
 }: InvoiceListProps) {
@@ -119,11 +124,33 @@ export function InvoiceList({
     );
   }
 
+  function deleteButton(invoice: Invoice, order?: Order) {
+    if (!canDelete) return null;
+    const reason = invoice.source ? tx('请在 MuCont 来源端处理该账单', 'Manage this invoice in MuCont')
+      : SYSTEM_POOL_INVOICE_NOS.has(invoice.invNo) || invoice.depositPool ? tx('系统池不能删除', 'System pools cannot be deleted')
+      : !invoice.deleteRevision ? tx('无法管理完整账单，不能删除', 'Full invoice management access required') : '';
+    const label = order ? tx(`删除订单 ${order.orderNo}`, `Delete order ${order.orderNo}`)
+      : tx(`删除整张账单 ${invoice.invNo}`, `Delete entire invoice ${invoice.invNo}`);
+    return (
+      <Button type="button" variant="ghost" size="sm" disabled={submitting} aria-disabled={!!reason || submitting}
+        title={reason || label} aria-label={reason ? label + ' · ' + reason : label}
+        className={`${order ? 'size-10 p-0' : 'absolute right-1 top-0 size-10'} ${reason ? 'text-muted-foreground' : 'text-red-700 hover:text-red-800'}`}
+        onClick={() => {
+          if (reason) return alert(reason);
+          if (order) onDeleteOrder(order.id, invoice, order.orderNo);
+          else onDeleteInvoice(invoice);
+        }}>
+        <Trash2 className={order ? "size-[18px]" : "size-4"} />
+      </Button>
+    );
+  }
+
   return (
     <div className="space-y-1 @min-[1120px]/workspace:space-y-4">
       {invoices.map((invoice) => (
         <Card key={invoice.id} data-record={invoice.id} className="min-w-0 gap-1 py-1 [overflow-wrap:anywhere] @min-[1120px]/workspace:py-5">
-          <CardHeader className="block px-3 @min-[1120px]/workspace:px-6">
+          <CardHeader className={canDelete ? "relative block pl-3 pr-12 @min-[1120px]/workspace:pl-6" : "block px-3 @min-[1120px]/workspace:px-6"}>
+            {deleteButton(invoice)}
             <div className="flex flex-col gap-1 @min-[560px]/workspace:flex-row @min-[560px]/workspace:items-center @min-[560px]/workspace:justify-between">
               <div className="min-w-0">
                 <CardTitle className="flex flex-wrap items-center gap-1 text-sm sm:text-base">
@@ -304,12 +331,10 @@ export function InvoiceList({
                               <ArrowRight className="h-4 w-4" /><span className={styles.mobile}>{tx('转移多付', 'Transfer')}</span>
                             </Button>
                           )}
-                          {(!invoice.source || invoice.source.revision) && <Button aria-label={tx('编辑', 'Edit')} size="sm" variant="ghost" onClick={() => onOpenEditOrder(invoice.id, invoice.invNo, order, Boolean(invoice.source))}>
-                            <Pencil className="h-4 w-4" /><span className={styles.mobile}>{tx('编辑', 'Edit')}</span>
+                          {(!invoice.source || invoice.source.revision) && <Button aria-label={tx('编辑', 'Edit')} title={tx('编辑', 'Edit')} className="size-10 p-0" size="sm" variant="ghost" onClick={() => onOpenEditOrder(invoice.id, invoice.invNo, order, Boolean(invoice.source))}>
+                            <Pencil className="size-[18px]" />
                           </Button>}
-                          {!invoice.source && <Button aria-label={tx('删除', 'Delete')} size="sm" variant="ghost" onClick={() => onDeleteOrder(order.id)}>
-                            <Trash2 className="h-4 w-4 text-red-700" /><span className={styles.mobile}>{tx('删除', 'Delete')}</span>
-                          </Button>}
+                          {deleteButton(invoice, order)}
                         </TableCell>
                       )}
                     </TableRow>

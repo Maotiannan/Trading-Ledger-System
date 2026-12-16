@@ -54,6 +54,7 @@ export interface Order {
 }
 
 export interface Invoice {
+  deleteRevision?: string;
   depositPool?: DepositPool;
   id: string;
   invNo: string;

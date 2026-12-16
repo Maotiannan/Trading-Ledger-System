@@ -10,7 +10,7 @@ const rows = Array.from({length: 12}, (_, i) => {
     canEdit:true, canEditAdminFields:true, canDelete:true, sourceConflict:i===8 };
   return {
     orders: order,
-    invoice: {id:order.id,invNo:'INV-'+suffix, invAmount:12500, invBalance:7500, orders:[order],
+    invoice: {id:order.id,invNo:'INV-'+suffix, invAmount:12500, invBalance:7500, orders:[order], deleteRevision:i%2 ? undefined : 'fixture',
       source:i%2 ? {metadataStale:i===9, canDownloadBillOfLading:true, canResync:true} : null, shipDate:date, releaseDate:date},
     receipt: {id:order.id,receiptNo:'00100'+suffix, orderNo:order.orderNo, customerMark:order.customerMark, usd:12500,
       balanceAfter:7500, payer:'Barry '+suffix, createdAt:date, status:'SR_Received', needsCustomerFix:i===8},
@@ -26,7 +26,7 @@ for (const language of ['zh','en']) for (const section of ['invoice','orders','r
       const endpoint = new URL(route.request().url()).pathname.slice(5);
       if (endpoint === section) requests++;
       const data = endpoint === 'auth' && route.request().postDataJSON()?.action === 'me'
-        ? {id:'fixture',role:'ADMIN',name:'Admin',email:'fixture@example.com'}
+        ? {id:'fixture',role:'ADMIN',level:2,name:'Admin',email:'fixture@example.com'}
         : endpoint === section ? rows.map(r=>r[section]) : [];
       return route.fulfill({json:{success:true,data}});
     });
@@ -95,6 +95,19 @@ for (const language of ['zh','en']) for (const section of ['invoice','orders','r
     expect(requests).toBe(callsAfterSearch);
     if (section==='orders') await expect(first.getByRole('checkbox')).toBeChecked();
     if (section==='invoice') {
+      const removeRow = first.getByRole('button',{name:/删除订单 PPM-10|Delete order PPM-10/});
+      const removeInvoice = first.getByRole('button',{name:/删除整张账单 INV-10|Delete entire invoice INV-10/});
+      for (const control of [first.getByRole('button',{name:/^(编辑|Edit)$/}),removeRow]) {
+        await expect(control).toHaveText('');
+        await expect(control.locator('svg')).toHaveCSS('width','18px');
+      }
+      for (const control of [removeRow,removeInvoice]) {
+        const prompt = page.waitForEvent('dialog').then(async d => { await d.dismiss(); return d.message(); });
+        await control.click();
+        expect(await prompt).toContain('INV-10');
+        await expect(button).toHaveAttribute('aria-expanded','true');
+      }
+      expect(requests).toBe(callsAfterSearch);
       await first.getByRole('button',{name:/编辑日期|Edit Dates/}).click();
       await expect(button).toHaveAttribute('aria-expanded','true');
     }

@@ -1079,33 +1079,53 @@ describe('invoice-service', () => {
     });
   });
 
+  const admin = makeUser({ role: UserRole.ADMIN, level: 2 });
+  const manual = { id: 'inv-1', createdBy: admin.id, invNo: 'INV-1', orders: [{ id: 'order-1', orderNo: 'ORD-1', amount: 10, customerId: null }] };
+
+  it('requires a level 1 or 2 admin even on direct calls', async () => {
+    await expect(deleteInvoiceOrder(makeUser(), 'order-1')).rejects.toMatchObject({ status: 403 });
+    await expect(deleteInvoiceRecord(makeUser({ role: UserRole.ADMIN }), 'inv-1')).rejects.toMatchObject({ status: 403 });
+  });
+
+  it.each([
+    { ...manual, invNo: 'Un_Associated' }, { ...manual, invNo: 'DEPOSIT_POOL' },
+    { ...manual, managedById: 'another' },
+    { ...manual, orders: [...manual.orders, { id: 'other', managedById: 'another' }] },
+    { ...manual, orders: [{ id: 'funded', paymentAllocationMode: true }] },
+  ])('rejects protected invoice %#', async row => {
+    mockDb.invoice.findFirst.mockResolvedValueOnce(row);
+    await expect(deleteInvoiceRecord(admin, row.id)).rejects.toMatchObject({ status: expect.any(Number) });
+    expect(mockDb.invoice.delete).not.toHaveBeenCalled();
+  });
+
+  it('rejects stale confirmation or linked source', async () => {
+    mockDb.invoice.findFirst.mockResolvedValue(manual);
+    await expect(deleteInvoiceRecord(admin, manual.id, 'old')).rejects.toMatchObject({ code: 'CONFLICT' });
+    (db.mucontInvoiceSource.findUnique as jest.Mock).mockResolvedValueOnce({ id: 'linked' });
+    await expect(deleteInvoiceRecord(admin, manual.id)).rejects.toMatchObject({ status: 409 });
+    expect(mockDb.invoice.delete).not.toHaveBeenCalled();
+  });
+
   it('blocks invoice deletion when a visible receipt already exists', async () => {
-    mockDb.invoice.findFirst.mockResolvedValueOnce({
-      id: 'inv-1',
-      orders: [{ id: 'order-1' }],
-    });
+    mockDb.invoice.findFirst.mockResolvedValueOnce(manual);
     mockDb.receipt.findFirst.mockResolvedValueOnce({ id: 'receipt-1' });
 
-    await expect(deleteInvoiceRecord(makeUser(), 'inv-1')).rejects.toMatchObject({
+    await expect(deleteInvoiceRecord(admin, 'inv-1')).rejects.toMatchObject({
       code: 'CONFLICT',
       status: 400,
       message: '该账单下有收据，无法删除',
       detail: {
         invoiceId: 'inv-1',
-        receiptId: 'receipt-1',
       },
     });
   });
 
   it('deletes invoice in a transaction and records audit when no receipts remain', async () => {
-    mockDb.invoice.findFirst.mockResolvedValueOnce({
-      id: 'inv-1',
-      orders: [{ id: 'order-1' }],
-    });
+    mockDb.invoice.findFirst.mockResolvedValueOnce(manual);
     mockDb.receipt.findFirst.mockResolvedValueOnce(null);
     mockDb.invoice.delete.mockResolvedValueOnce({ id: 'inv-1' });
 
-    const result = await deleteInvoiceRecord(makeUser(), 'inv-1');
+    const result = await deleteInvoiceRecord(admin, 'inv-1');
 
     expect(result).toEqual({ message: '账单已删除' });
     expect(mockCancelSourceNotifications).toHaveBeenCalledWith(mockDb, {
@@ -1114,13 +1134,14 @@ describe('invoice-service', () => {
       reason: 'SOURCE_DELETED',
     });
     expect(mockDb.invoice.delete).toHaveBeenCalledWith({ where: { id: 'inv-1' } });
-    expect(mockRecordAuditEvent).toHaveBeenCalledWith(expect.objectContaining({
+    expect(mockRecordAuditEventInTransaction).toHaveBeenCalledWith(mockDb, expect.objectContaining({
       action: 'INVOICE_DELETE',
       targetId: 'inv-1',
     }));
   });
 
   it('deletes an order and removes its invoice when it is the last remaining order', async () => {
+    mockDb.invoice.findFirst.mockResolvedValueOnce(manual);
     mockDb.order.findFirst.mockResolvedValueOnce({
       id: 'order-1',
       invoiceId: 'inv-1',
@@ -1130,7 +1151,7 @@ describe('invoice-service', () => {
     mockDb.order.delete.mockResolvedValueOnce({ id: 'order-1' });
     mockDb.invoice.delete.mockResolvedValueOnce({ id: 'inv-1' });
 
-    const result = await deleteInvoiceOrder(makeUser(), 'order-1');
+    const result = await deleteInvoiceOrder(admin, 'order-1');
 
     expect(result).toEqual({ message: '订单已删除' });
     expect(mockDb.order.delete).toHaveBeenCalledWith({ where: { id: 'order-1' } });
@@ -1140,10 +1161,10 @@ describe('invoice-service', () => {
       reason: 'SOURCE_DELETED',
     });
     expect(mockDb.invoice.delete).toHaveBeenCalledWith({ where: { id: 'inv-1' } });
-    expect(mockRecordAuditEvent).toHaveBeenCalledWith(expect.objectContaining({
+    expect(mockRecordAuditEventInTransaction).toHaveBeenCalledWith(mockDb, expect.objectContaining({
       action: 'ORDER_DELETE',
       targetId: 'order-1',
-      metadata: { invoiceId: 'inv-1' },
+      metadata: { invoiceId: 'inv-1', removeInvoice: true, orderCount: 1 },
     }));
   });
 
@@ -1257,13 +1278,14 @@ describe('invoice-service', () => {
   });
 
   it('blocks deleting an order that still has receipts', async () => {
+    mockDb.invoice.findFirst.mockResolvedValueOnce(manual);
     mockDb.order.findFirst.mockResolvedValueOnce({
       id: 'order-1',
       invoiceId: 'inv-1',
     });
     mockDb.receipt.findFirst.mockResolvedValueOnce({ id: 'receipt-1' });
 
-    await expect(deleteInvoiceOrder(makeUser(), 'order-1')).rejects.toMatchObject({
+    await expect(deleteInvoiceOrder(admin, 'order-1')).rejects.toMatchObject({
       code: 'CONFLICT',
       message: '该订单下有收据，无法删除',
       detail: expect.objectContaining({ orderId: 'order-1' }),

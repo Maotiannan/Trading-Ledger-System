@@ -122,6 +122,9 @@ export default async function run(t) {
     expectedStatus: 200,
   });
   t.step('second order added');
+  t.assertOk(Boolean(invoiceRow.deleteRevision), 'admin receives delete revision');
+  await t.request('DELETE', `/api/invoice?id=${invoiceId}&revision=${invoiceRow.deleteRevision}`, { expectedStatus: 400 });
+  t.step('stale whole-invoice confirmation cannot remove newly added orders');
 
   const updatedList = await t.request('GET', `/api/invoice?search=${encodeURIComponent(invoiceNo)}`, { expectedStatus: 200 });
   const updatedInvoice = Array.isArray(updatedList.data?.data) ? updatedList.data.data.find((row) => row.invNo === invoiceNo) : null;
@@ -196,6 +199,9 @@ export default async function run(t) {
   const branchInvoiceList = await t.request('GET', `/api/invoice?search=${encodeURIComponent(invoiceNo)}`, { expectedStatus: 200 });
   const branchInvoice = Array.isArray(branchInvoiceList.data?.data) ? branchInvoiceList.data.data.find((row) => row.invNo === invoiceNo) : null;
   t.assertOk(Boolean(branchInvoice?.id), 'assigned branch admin can view invoice');
+  t.assertOk(Boolean(branchInvoice.deleteRevision), 'assigned branch admin can manage all lines');
+  await t.request('DELETE', `/api/invoice?id=${invoiceId}&revision=${branchInvoice.deleteRevision}`, { expectedStatus: 400 });
+  t.step('a linked receipt prevents whole-invoice deletion');
 
   await t.request('PUT', '/api/invoice', {
     json: {
@@ -252,6 +258,7 @@ export default async function run(t) {
     },
     expectedStatus: 403,
   });
+  await t.request('DELETE', `/api/invoice?id=${fallbackInvoice.id}`, { expectedStatus: 403 });
   t.step('sales invoice page is read-only at the API layer');
 
   await t.logout();
@@ -265,6 +272,30 @@ export default async function run(t) {
     expectedStatus: 200,
   });
   t.step('unused order delete works');
+  t.assertOk(Boolean(fallbackInvoice.deleteRevision), 'unpaid invoice has a deletion revision');
+  const deletionUrl = `/api/invoice?id=${fallbackInvoice.id}&revision=${fallbackInvoice.deleteRevision}`;
+  await t.request('DELETE', deletionUrl, { expectedStatus: 200 });
+  await t.request('DELETE', deletionUrl, { expectedStatus: 404 });
+  t.step('unpaid invoice removed once, repeat cannot target another invoice');
+
+  const importNo = `INV-IMPORT-${suffix}`;
+  await t.request('POST', '/api/invoice', {
+    // Distinct order groups: numeric suffixes under the same prefix consolidate.
+    json: { action: 'import-rows', rows: [
+      { invNo: importNo, orderNo: `${mark}-31`, amount: 31, customerMark: mark },
+      { invNo: importNo, orderNo: `${fallbackOrderName}-32`, amount: 32, customerMark: fallbackOrder.customerMark },
+    ] },
+    expectedStatus: 200,
+  });
+  const findImport = async () => {
+    const result = await t.request('GET', `/api/invoice?search=${encodeURIComponent(importNo)}`, { expectedStatus: 200 });
+    return result.data.data.find(row => row.invNo === importNo);
+  };
+  const imported = await findImport();
+  t.assertEqual(imported?.orders.length, 2, 'both imported lines present');
+  t.assertOk(Boolean(imported.deleteRevision), 'imported invoice has a deletion revision');
+  await t.request('DELETE', `/api/invoice?id=${imported.id}&revision=${imported.deleteRevision}`, { expectedStatus: 200 });
+  t.assertOk(!(await findImport()), 'whole imported invoice is gone');
 
   const lateMark = `LATE-${suffix}`;
   const lateOrderBase = `LATEORDER-${suffix}`;

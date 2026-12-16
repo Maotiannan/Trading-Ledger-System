@@ -6,33 +6,108 @@ on:
       - main
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
-  validate:
-    # Playwright 1.58 supports 24.04; do not inherit an unsupported runner OS upgrade.
+  static:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
-
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      key: ${{ steps.plan.outputs.key }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Setup Node
-        uses: actions/setup-node@v5
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npx playwright install --with-deps chromium
+      - id: plan
+        env:
+          PREVIOUS: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+        run: node scripts/verify/remote.mjs
+      - name: Typecheck and lint
+        if: steps.plan.outputs.reuse == ''
+        run: |
+          npm run typecheck
+          npm run lint
+      - name: Mocked mobile layouts
+        if: steps.plan.outputs.reuse == ''
+        run: npm run test:e2e:isolated -- mobile-lists.spec.ts
 
-      - name: Install dependencies
-        run: npm ci
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npm test -- --runInBand --coverage
 
-      - name: Install Playwright browser
+  isolated:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [api, reliability, browser-1, browser-2]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - if: startsWith(matrix.suite, 'browser-')
         run: npx playwright install --with-deps chromium
+      - name: Run isolated suite
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          case "$SUITE" in
+            api|reliability) npm run "test:$SUITE:isolated" ;;
+            browser-1|browser-2) npm run test:e2e:isolated -- --grep-invert='mobile-lists\.spec\.ts' --shard="${SUITE#browser-}/2" ;;
+            *) exit 1 ;;
+          esac
 
-      - name: Generate Prisma client
-        run: npx prisma generate
+  policy:
+    needs: static
+    name: policy-${{ needs.static.outputs.key }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: node scripts/check-maintenance-docs.mjs
+      - run: node --test scripts/verify/*.checks.mjs
 
-      - name: Run CI validation
-        run: npm run test:ci
+  validate:
+    if: always()
+    needs: [static, unit, isolated, policy]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require all upstream checks
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: node -e 'const r=JSON.parse(process.env.RESULTS);if(r.length!==4 || !r.every(v=>v==="success")) process.exit(1)'
 
   offsite-drill:
     runs-on: ubuntu-24.04

@@ -276,7 +276,6 @@ export const apiCatalog: ApiModule[] = [
       { action: 'update-config', method: 'POST', description: 'Update system config (admin)', bodyExample: { action: 'update-config', settings: { OCR_MODEL: 'gpt-4o-mini' } } },
       { action: 'test-ocr', method: 'POST', description: 'Test OCR connectivity (admin)', bodyExample: { action: 'test-ocr' } },
       { action: 'purge-business-data', method: 'POST', description: 'Purge business data but keep users (admin)', bodyExample: { action: 'purge-business-data' } },
-      { action: 'purge-branch-data', method: 'POST', description: 'Purge selected branch modules with dependency cascade (admin)', bodyExample: { action: 'purge-branch-data', targetUserId: 'user-id', modules: ['all'], password: '***' } },
     ],
   },
   {

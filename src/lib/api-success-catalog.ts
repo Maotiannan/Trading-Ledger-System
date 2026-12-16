@@ -104,11 +104,6 @@ const containsSuccessMessages: Array<[string, Record<SupportedLocale, string>]> 
   ['，清理空订单 ', { zh: '，清理空订单 ', en: ', zero-amount orders removed ' }],
   ['成功转移 $', { zh: '成功转移 $', en: 'Transferred $' }],
   [' 到订单 ', { zh: ' 到订单 ', en: ' to order ' }],
-  ['已清空账号 ', { zh: '已清空账号 ', en: 'Purged branch business data for account ' }],
-  [' 分支业务数据（系统配置/用户配置保留）', {
-    zh: ' 分支业务数据（系统配置/用户配置保留）',
-    en: ' (system settings and user configuration preserved)',
-  }],
   ['报表导出已生成：当前可见范围内账单 ', {
     zh: '报表导出已生成：当前可见范围内账单 ',
     en: 'Report export generated: visible invoices ',

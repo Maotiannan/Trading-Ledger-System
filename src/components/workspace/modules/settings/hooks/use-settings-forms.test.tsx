@@ -16,36 +16,16 @@ describe('useSettingsForms', () => {
     expect(result.current.ocrConfigDirty).toBe(false);
   });
 
-  it('updates config fields and toggles purge modules', () => {
+  it('updates config fields', () => {
     const { result } = renderHook(() => useSettingsForms());
 
     act(() => {
       result.current.updateConfigField('DETAIL_RECEIPT_MATCH_TOLERANCE', '9');
     });
     expect(result.current.config.DETAIL_RECEIPT_MATCH_TOLERANCE).toBe('9');
-
-    act(() => {
-      result.current.togglePurgeModule('invoice', true);
-    });
-    expect(result.current.purgeForm.modules).toEqual(['invoice']);
-
-    act(() => {
-      result.current.togglePurgeModule('detail', true);
-    });
-    expect(result.current.purgeForm.modules).toEqual(expect.arrayContaining(['invoice', 'detail']));
-
-    act(() => {
-      result.current.togglePurgeModule('all', true);
-    });
-    expect(result.current.purgeForm.modules).toEqual(['all']);
-
-    act(() => {
-      result.current.togglePurgeModule('all', false);
-    });
-    expect(result.current.purgeForm.modules).toEqual([]);
   });
 
-  it('updates all user preference fields and removes individual purge modules', () => {
+  it('updates all user preference fields', () => {
     const { result } = renderHook(() => useSettingsForms());
 
     act(() => {
@@ -70,17 +50,6 @@ describe('useSettingsForms', () => {
       id: 'invoice-balance',
       visible: false,
     });
-
-    act(() => {
-      result.current.togglePurgeModule('invoice', true);
-      result.current.togglePurgeModule('detail', true);
-    });
-    expect(result.current.purgeForm.modules).toEqual(expect.arrayContaining(['invoice', 'detail']));
-
-    act(() => {
-      result.current.togglePurgeModule('invoice', false);
-    });
-    expect(result.current.purgeForm.modules).toEqual(['detail']);
   });
 
   it('throws when updating an unsupported user preference field', () => {

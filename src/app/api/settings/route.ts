@@ -13,7 +13,6 @@ import {
   listSystemSettingsAuditLogs,
 } from '@/lib/settings-read-service';
 import {
-  purgeBranchBusinessData,
   purgeBusinessData,
   testSettingsOcr,
   updateCurrentUserPreferences,
@@ -167,11 +166,6 @@ export const POST = withAuth(async (request: NextRequest, currentUser) => {
     if (action === 'purge-business-data') {
       const result = await purgeBusinessData(currentUser);
       return createApiSuccessResponse({ message: result.message }, request);
-    }
-
-    if (action === 'purge-branch-data') {
-      const result = await purgeBranchBusinessData(currentUser, body ?? {});
-      return createApiSuccessResponse({ message: result.message, data: result.data }, request);
     }
 
     if (action === 'update-config') {

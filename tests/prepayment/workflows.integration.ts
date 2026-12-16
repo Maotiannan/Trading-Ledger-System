@@ -5,7 +5,9 @@ import { acceptPrepaymentGeneration } from '@/lib/prepayments/generation';
 import { editSourceInvoiceOrder, invoiceRevision, requireWholeInvoice } from '@/lib/integrations/mucont-invoice-service';
 import { listPrepaymentCredits, transferPrepayment, reversePrepaymentTransfer } from '@/lib/prepayments/transfers';
 import { findOrderIdByNoOrAliasWithExecutor, mapOrderIdsByOrderNosWithExecutor } from '@/lib/order-alias-db';
-import { purgeBranchBusinessData } from '@/lib/settings-write-service';
+import { createSessionToken, getSessionCookieName } from '@/lib/session';
+import { POST as postSettings } from '@/app/api/settings/route';
+import { NextRequest } from 'next/server';
 import { listInvoiceRecords } from '@/lib/invoice-read-service';
 import type { CurrentUser } from '@/lib/request-auth';
 import type { FinancialSnapshot, PlanResponse } from '@/lib/prepayments/contract';
@@ -203,8 +205,16 @@ test('settings branch cleanup cannot partially delete an allocated receipt or it
   const plan = await reserve(snapshot(customer.id, [source.order])); await acceptPrepaymentGeneration(generation(plan));
   const history = await db.receiptHistory.create({ data: { receiptId: source.receipt.id, usd: 3000, status: 'RECEIVED', createdBy: operator.id } });
   const before = await db.receipt.findUniqueOrThrow({ where: { id: source.receipt.id } });
-  await expect(purgeBranchBusinessData(admin, { targetUserId: operator.id, password: 'Prepay-isolated-test-123!', modules: ['receipt'] }))
-    .rejects.toMatchObject({ status: 409 });
+  const response = await postSettings(new NextRequest('http://localhost/api/settings', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      cookie: `${getSessionCookieName()}=${createSessionToken(admin.id, admin.sessionVersion)}`,
+    },
+    body: JSON.stringify({ action: 'purge-branch-data', targetUserId: operator.id, modules: ['receipt'] }),
+  }));
+  expect(response.status).toBe(400);
+  expect(await response.json()).toMatchObject({ code: 'INVALID_ACTION' });
   expect(await db.receipt.findUniqueOrThrow({ where: { id: source.receipt.id } })).toEqual(before);
   expect(await db.receiptHistory.findUniqueOrThrow({ where: { id: history.id } })).toEqual(history);
 });

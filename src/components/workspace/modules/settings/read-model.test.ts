@@ -82,17 +82,11 @@ describe('settings read-model', () => {
       settings: { OCR_DISABLED: 'false' },
       canEdit: true,
       canViewAudit: true,
-      canPurgeBranch: false,
-      branchPurgeTargets: [{ id: 'sales-1' }],
-      purgeModuleKeys: ['invoice'],
       auditCapabilities: { defaultPageSize: 25, maxPageSize: 80, maxExportRows: 1000, pageSizeOptions: [25, 50], cursorMode: 'id' },
     })).toEqual({
       config: { OCR_DISABLED: 'false' },
       canEditConfig: true,
       canViewAudit: true,
-      canPurgeBranch: false,
-      branchPurgeTargets: [{ id: 'sales-1' }],
-      purgeModuleKeys: ['invoice'],
       auditMeta: {
         defaultPageSize: 25,
         maxPageSize: 80,
@@ -106,9 +100,6 @@ describe('settings read-model', () => {
       config: {},
       canEditConfig: false,
       canViewAudit: false,
-      canPurgeBranch: false,
-      branchPurgeTargets: [],
-      purgeModuleKeys: [],
       auditMeta: defaultSettingsAuditMeta,
     });
   });

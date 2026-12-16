@@ -15,20 +15,9 @@ import {
   type UserPreferenceSettings,
 } from '@/lib/user-preference-service';
 
-const purgeModuleKeys = ['invoice', 'receipt', 'detail', 'swift', 'customer', 'all'] as const;
-type PurgeModuleKey = typeof purgeModuleKeys[number];
 const SETTINGS_AUDIT_PAGE_SIZE = 20;
 const SETTINGS_AUDIT_MAX_PAGE_SIZE_FALLBACK = 100;
 const SETTINGS_AUDIT_EXPORT_MAX_ROWS_FALLBACK = 5000;
-
-type BranchPurgeTarget = {
-  id: string;
-  email: string;
-  name: string | null;
-  level: number;
-  role: UserRole;
-  parentId: string | null;
-};
 
 export type SystemSettingsAuditChange = {
   key: string;
@@ -397,22 +386,11 @@ export async function listSettings(currentUser: CurrentUser): Promise<{
   settings: Record<string, string>;
   editableKeys: readonly string[];
   canEdit: boolean;
-  branchPurgeTargets: BranchPurgeTarget[];
-  canPurgeBranch: boolean;
-  purgeModuleKeys: readonly PurgeModuleKey[];
   canViewAudit: boolean;
   auditCapabilities: SystemSettingsAuditCapabilities;
 }> {
   const settings = await getSystemSettingsWithDefaults(editableSystemSettingKeys);
   const auditCapabilities = buildSettingsAuditCapabilities(settings);
-
-  let branchPurgeTargets: BranchPurgeTarget[] = [];
-  if (currentUser.role === UserRole.ADMIN) {
-    branchPurgeTargets = await db.user.findMany({
-      select: { id: true, email: true, name: true, level: true, role: true, parentId: true },
-      orderBy: [{ level: 'asc' }, { role: 'asc' }, { createdAt: 'asc' }],
-    });
-  }
 
   await recordAuditEvent({
     action: auditActions.SYSTEM_SETTINGS_VIEW,
@@ -420,7 +398,6 @@ export async function listSettings(currentUser: CurrentUser): Promise<{
     targetType: auditTargetTypes.SYSTEM_SETTING,
     metadata: {
       editableKeyCount: editableSystemSettingKeys.length,
-      branchPurgeTargetCount: branchPurgeTargets.length,
       canEdit: currentUser.role === UserRole.ADMIN,
       canViewAudit: currentUser.role === UserRole.ADMIN,
     },
@@ -430,9 +407,6 @@ export async function listSettings(currentUser: CurrentUser): Promise<{
     settings,
     editableKeys: editableSystemSettingKeys,
     canEdit: currentUser.role === UserRole.ADMIN,
-    branchPurgeTargets,
-    canPurgeBranch: currentUser.role === UserRole.ADMIN,
-    purgeModuleKeys,
     canViewAudit: currentUser.role === UserRole.ADMIN,
     auditCapabilities,
   };

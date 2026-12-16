@@ -4,9 +4,7 @@ import { useCallback, useState } from 'react';
 import { DEFAULT_DASHBOARD_LAYOUT, type DashboardLayoutPreference } from '@/lib/dashboard-layout-preference';
 import { DEFAULT_USER_LIST_PAGE_SIZE_PREFERENCE } from '@/lib/list-page-size-preference';
 import type {
-  BranchPurgeTarget,
   PasswordFormState,
-  PurgeFormState,
   SettingsAuditEntry,
   SettingsAuditExportEntry,
   SettingsAuditFilterState,
@@ -48,10 +46,6 @@ export function useSettingsForms() {
   const [userPreferences, setUserPreferences] = useState<UserPreferenceSettingsDraft>(defaultUserPreferenceSettingsDraft);
   const [canEditConfig, setCanEditConfig] = useState(false);
   const [canViewAudit, setCanViewAudit] = useState(false);
-  const [canPurgeBranch, setCanPurgeBranch] = useState(false);
-  const [branchPurgeTargets, setBranchPurgeTargets] = useState<BranchPurgeTarget[]>([]);
-  const [purgeModuleKeys, setPurgeModuleKeys] = useState<string[]>([]);
-  const [purgingBranch, setPurgingBranch] = useState(false);
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditLoadingMore, setAuditLoadingMore] = useState(false);
   const [auditExporting, setAuditExporting] = useState(false);
@@ -67,11 +61,6 @@ export function useSettingsForms() {
   const [settingsAuditFilters, setSettingsAuditFilters] = useState<SettingsAuditFilterState>(
     buildEmptySettingsAuditFilters(defaultSettingsAuditMeta),
   );
-  const [purgeForm, setPurgeForm] = useState<PurgeFormState>({
-    targetUserId: '',
-    password: '',
-    modules: ['all'],
-  });
   const [pwd, setPwd] = useState<PasswordFormState>({ oldPassword: '', newPassword: '', confirmPassword: '' });
 
   const updateConfigField = (key: string, value: string) => {
@@ -109,21 +98,6 @@ export function useSettingsForms() {
     setUserPreferences((prev) => ({ ...prev, dashboardLayout }));
   };
 
-  const togglePurgeModule = (moduleKey: string, checked: boolean) => {
-    setPurgeForm((prev) => {
-      if (moduleKey === 'all') {
-        return {
-          ...prev,
-          modules: checked ? ['all'] : [],
-        };
-      }
-      const next = new Set(prev.modules.filter((row) => row !== 'all'));
-      if (checked) next.add(moduleKey);
-      else next.delete(moduleKey);
-      return { ...prev, modules: Array.from(next) };
-    });
-  };
-
   return {
     loading,
     setLoading,
@@ -149,14 +123,6 @@ export function useSettingsForms() {
     setCanEditConfig,
     canViewAudit,
     setCanViewAudit,
-    canPurgeBranch,
-    setCanPurgeBranch,
-    branchPurgeTargets,
-    setBranchPurgeTargets,
-    purgeModuleKeys,
-    setPurgeModuleKeys,
-    purgingBranch,
-    setPurgingBranch,
     auditLoading,
     setAuditLoading,
     auditLoadingMore,
@@ -183,15 +149,12 @@ export function useSettingsForms() {
     setSettingsAuditMeta,
     settingsAuditFilters,
     setSettingsAuditFilters,
-    purgeForm,
-    setPurgeForm,
     pwd,
     setPwd,
     updateConfigField,
     ocrConfigDirty,
     updateUserPreferenceField,
     updateDashboardLayoutPreference,
-    togglePurgeModule,
     defaultSettingsAuditMeta,
   };
 }

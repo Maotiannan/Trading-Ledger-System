@@ -1,7 +1,6 @@
 'use client';
 
 import type {
-  BranchPurgeTarget,
   SettingsAuditEntry,
   SettingsAuditExportEntry,
   SettingsAuditFilterState,
@@ -85,9 +84,6 @@ export function normalizeSettingsBootstrap(data: unknown) {
     config: (source.settings && typeof source.settings === 'object') ? (source.settings as Record<string, string>) : {},
     canEditConfig: Boolean(source.canEdit),
     canViewAudit: Boolean(source.canViewAudit),
-    canPurgeBranch: Boolean(source.canPurgeBranch),
-    branchPurgeTargets: Array.isArray(source.branchPurgeTargets) ? (source.branchPurgeTargets as BranchPurgeTarget[]) : [],
-    purgeModuleKeys: Array.isArray(source.purgeModuleKeys) ? source.purgeModuleKeys.map((item) => String(item)) : [],
     auditMeta,
   };
 }

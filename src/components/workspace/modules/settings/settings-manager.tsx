@@ -6,7 +6,6 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { useUiText } from '@/components/workspace/shared';
 import { APP_VERSION } from '@/lib/app-version';
 import {
-  BranchPurgeCard,
   CollapsibleSettingsSection,
   CustomerAnalyticsSettingsCard,
   DashboardSettingsCard,
@@ -53,14 +52,6 @@ export function SettingsManager() {
     setCanEditConfig,
     canViewAudit,
     setCanViewAudit,
-    canPurgeBranch,
-    setCanPurgeBranch,
-    branchPurgeTargets,
-    setBranchPurgeTargets,
-    purgeModuleKeys,
-    setPurgeModuleKeys,
-    purgingBranch,
-    setPurgingBranch,
     auditLoading,
     setAuditLoading,
     auditLoadingMore,
@@ -87,15 +78,12 @@ export function SettingsManager() {
     setSettingsAuditMeta,
     settingsAuditFilters,
     setSettingsAuditFilters,
-    purgeForm,
-    setPurgeForm,
     pwd,
     setPwd,
     updateConfigField,
     ocrConfigDirty,
     updateUserPreferenceField,
     updateDashboardLayoutPreference,
-    togglePurgeModule,
   } = useSettingsForms();
 
   const canManageMuContractSync = user?.role === 'ADMIN';
@@ -118,17 +106,13 @@ export function SettingsManager() {
     handleSaveUserPreferences,
     handleTestOcrConfig,
     handleChangePassword,
-    handlePurgeBranch,
     exportSettingsAudit,
   } = useSettingsActions({
     tx,
     userEmail: user?.email,
     canEditConfig,
     canViewAudit,
-    canPurgeBranch,
     config,
-    branchPurgeTargets,
-    purgeForm,
     pwd,
     auditCursor: settingsAuditCursor,
     auditExportHistoryCursor: settingsAuditExportHistoryCursor,
@@ -150,10 +134,6 @@ export function SettingsManager() {
     setUserPreferences,
     setCanEditConfig,
     setCanViewAudit,
-    setCanPurgeBranch,
-    setBranchPurgeTargets,
-    setPurgeModuleKeys,
-    setPurgingBranch,
     setSettingsAuditEntries,
     setSettingsAuditCursor,
     setSettingsAuditHasMore,
@@ -164,7 +144,6 @@ export function SettingsManager() {
     setSettingsAuditExportHistoryLoadingMore,
     setSettingsAuditMeta,
     setSettingsAuditFilters,
-    setPurgeForm,
     setPwd,
   });
 
@@ -298,20 +277,6 @@ export function SettingsManager() {
       {user?.role === 'ADMIN' && <CollapsibleSettingsSection title={tx('恢复区', 'Recovery Area')}>
         <RecoverySettingsCard tx={tx} config={config} saving={savingConfig} onFieldChange={updateConfigField} onSave={handleSaveConfig} />
       </CollapsibleSettingsSection>}
-
-      <CollapsibleSettingsSection title={tx('分支清理', 'Branch Purge')}>
-        <BranchPurgeCard
-          canPurgeBranch={canPurgeBranch}
-          branchPurgeTargets={branchPurgeTargets}
-          purgeModuleKeys={purgeModuleKeys}
-          purgingBranch={purgingBranch}
-          purgeForm={purgeForm}
-          tx={tx}
-          onPurgeFormChange={setPurgeForm}
-          onTogglePurgeModule={togglePurgeModule}
-          onSubmit={handlePurgeBranch}
-        />
-      </CollapsibleSettingsSection>
 
       <CollapsibleSettingsSection title={tx('客户分析设置', 'Customer Analytics Settings')}>
         <CustomerAnalyticsSettingsCard

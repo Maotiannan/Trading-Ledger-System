@@ -1,3 +1,4 @@
+import { contFetch } from '@/lib/integrations/cont-transport';
 import {
   MuContractContractError,
   type MuContractEventPage,
@@ -107,7 +108,7 @@ function resolveOptions(options: MuContractClientOptions): ResolvedClientOptions
   return {
     baseUrl,
     token,
-    fetchImpl: options.fetchImpl ?? fetch,
+    fetchImpl: options.fetchImpl ?? contFetch,
     sleep: options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
     timeoutMs,
     maxAttempts,

@@ -50,7 +50,7 @@ STAGE="full historical migrations"
 npx prisma migrate deploy > "$WORK/migrate.log" 2>&1
 STAGE="accounts and recovery regressions"
 npx jest --config jest.reliability.config.mjs --runInBand --runTestsByPath \
-  tests/reliability/accounts.integration.ts tests/reliability/recovery.integration.ts tests/reliability/ledger-delivery.integration.ts > "$WORK/tests.log" 2>&1
+  tests/reliability/accounts.integration.ts tests/reliability/staff-credentials.integration.ts tests/reliability/recovery.integration.ts tests/reliability/ledger-delivery.integration.ts > "$WORK/tests.log" 2>&1
 STAGE="create synthetic backup fixtures"
 MULEDGER_RELIABILITY_BACKUP_PHASE=seed npx jest --config jest.reliability.config.mjs --runInBand \
   --runTestsByPath tests/reliability/backup-roundtrip.integration.ts > "$WORK/seed.log" 2>&1

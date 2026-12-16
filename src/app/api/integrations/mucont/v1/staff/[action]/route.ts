@@ -1,3 +1,5 @@
+import { isApiError } from '@/lib/api-error';
+import { staffCredentials, StaffUnauthorized } from '@/lib/staff/credentials';
 import { financeScope } from '@/lib/staff/finance-scope';
 import { listMucontOrderConflicts } from '@/lib/integrations/mucont-order-conflicts';
 import { MucontInvoiceError } from '@/lib/integrations/mucont-invoice-contract';
@@ -23,6 +25,7 @@ const headers = {'Cache-Control':'no-store'};
 
 async function handle(request: NextRequest, action:string) {
   authenticateService(request.headers.get('authorization'));
+  if (action === 'login' || action === 'password') return staffCredentials(request, action);
   const body=await parseJsonRequest(request);
   if (action==='exchange') return exchangeCode(body);
   if (action==='handoverAuthority') {
@@ -86,6 +89,16 @@ export async function POST(request:NextRequest, context:{params:Promise<{action:
   try {
     return NextResponse.json(await handle(request,(await context.params).action),{headers});
   } catch (error) {
+    if (error instanceof StaffUnauthorized || (isApiError(error) && error.status === 409)) {
+      return NextResponse.json({error:{code:'AUTH_REQUIRED'}}, {status:401, headers});
+    }
+    if (isApiError(error) && error.code === 'RATE_LIMITED') {
+      return NextResponse.json({error:{code:'RATE_LIMITED'}}, {status:429, headers});
+    }
+    if (isApiError(error) && [400, 413].includes(error.status)) {
+      const code = error.code === 'INVALID_CREDENTIALS' ? 'INVALID_OLD_PASSWORD' : 'INVALID_REQUEST';
+      return NextResponse.json({error:{code}}, {status:400, headers});
+    }
     if (error instanceof PrepaymentError || error instanceof MucontInvoiceError) {
       const status = error.status === 403 || error.code === 'PREPAYMENT_SOURCE_CONFLICT' ? 403 : error.status;
       return NextResponse.json({error:{code:status===403?'ACCESS_DENIED':error.code}}, {status,headers});

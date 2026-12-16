@@ -27,6 +27,15 @@
       "Authorization": "Bearer <service-credential>",
       "X-Staff-Session": "<opaque-session>"
     },
+    "login": {
+      "omitSessionHeader": true,
+      "request": {"email":"sales-b@example.test","password":"<current-password>"},
+      "response": {"session":"<opaque-session>","expiresAt":"2030-01-01T00:00:00.000Z","snapshot":"<introspect response>"}
+    },
+    "password": {
+      "request": {"oldPassword":"<current-password>","newPassword":"<replacement-password>"},
+      "response": {"success":true}
+    },
     "exchange": {
       "omitSessionHeader": true,
       "request": {

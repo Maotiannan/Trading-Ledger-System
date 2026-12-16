@@ -143,3 +143,11 @@ certificate/key pairing. Start the pinned relay against the restored directory
 in isolation with no published ports. Verify health and the original client's
 CA/name checks, denial of other paths, and renewal. Never replace a missing
 root with a fresh one silently. If compromised, rotate trust rather than restore.
+
+For the two-direction relay, include the optional reverse routing file, Compose
+overlay, both network definitions/aliases, public CA bind and fingerprint, and
+the matching immutable site variants in the encrypted configuration recovery
+set. Keep the prior bundle. Verify isolated restore in forward-only and dual
+mode, including rejection of reverse calls from the caller network. Restore
+the caller configuration only after the original CA, scopes and upstream DNS
+have been verified. This transport changes neither database nor upload scope.

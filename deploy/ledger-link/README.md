@@ -7,11 +7,11 @@ the caller side. No public proxy, browser, external collaboration service or oth
 worker joins it. Keep the caller network internal and explicitly choose a free
 subnet after checking host routes, LAN/storage and all Docker subnets.
 
-The sole origin is `https://ledger-link:8443`. Use the exported public root only
+The forward origin is `https://ledger-link:8443`. Use the exported public root only
 for this origin, not system trust. Check DNS name and chain; no environment proxy,
 redirect, public fallback or cookies. The last hop is the existing private
 `app:3000` backend. The Caddyfile matches the raw URI, caller subnet and method.
-Only the named staff POST actions and single-record credit GET/writeback POST
+Only staff actions, invoice delivery, prepayment operations and single-record credit GET/writeback POST
 are routed, not lists, browser exchange, or arbitrary collaboration endpoints.
 The relay holds no application tokens. Keep the staff bearer, credit read and
 write credentials separate. Verify employee and customer scope before credit
@@ -70,3 +70,42 @@ health; unhealthy is not an automatic restart. For root rotation bootstrap a
 second protected directory, verify and escrow it, deploy both roots to scoped
 clients, switch the relay with the new pins, then remove old trust only after
 all clients and the rollback window are clear.
+
+## Two independent stages
+
+Run the isolated probes with the pinned image available. No site settings, published
+ports or external network are used. The client test uses installed npm dependencies.
+
+```sh
+bash deploy/ledger-link/test.sh
+REVERSE=1 bash deploy/ledger-link/test.sh
+CLIENT=1 bash deploy/ledger-link/test.sh
+```
+
+1. Stage the forward Caddyfile, health check and base Compose file in a new
+   immutable directory. Keep the same project name, networks, CA state and pins.
+   The base service does not mount the reverse route. On 8443 retain staff and
+   credit routes; add invoice generation POST v1–3, preview/reserve/release POST
+   and plan GET (one requestId or one ID) v2–3. Do not open legacy customer
+   routes, order conflicts or invoice history. Use the existing delivery bearer,
+   never an employee fallback. Confirm the caller's tests before its cutover.
+2. Only after the Cont API owns the unique caller-side DNS alias
+   `cont-link-api` on port 8000, layer `compose.reverse.yaml` after
+   `compose.yaml` on the **same** relay. Set LEDGER_BACKEND_CIDR to the
+   independently inspected, non-overlapping Ledger backend subnet. Never use
+   an all-addresses range. Verify both rendered networks and the exact members.
+   Only that backend range may call https://ledger-link:8444; the caller
+   range is explicitly denied even with forged forwarding headers. Source
+   filtering is not an app identity: Cont must authenticate the three distinct
+   service bearers. Do not let any other service claim the API alias.
+   Only order and invoice snapshot/event reads, current bill content, latest
+   generation, date reads and handover preview/execute/status are routed.
+   No proxy retries or redirects; clients retain their own response deadlines.
+   No change to the host diagnostic port or the external collaboration service.
+
+Validate the rendered config and CA/health before each authorized step. Allow a
+brief interruption for replacement of this single relay; drain in-flight writes,
+do not replay a lost response. Confirm network isolation, both anonymous denials,
+and DNS resolution after service replacement. Roll back callers first using their
+approved prior settings, then remove the reverse overlay or revert the relay
+version with the same state. Never replace the CA to recover connectivity.

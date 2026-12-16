@@ -1,3 +1,4 @@
+import { contFetch } from '@/lib/integrations/cont-transport';
 import { MucontInvoiceError } from './mucont-invoice-contract';
 
 export async function invoiceSourceFetch(path: string, init?: RequestInit) {
@@ -9,7 +10,7 @@ export async function invoiceSourceFetch(path: string, init?: RequestInit) {
   let response: Response;
   try {
     const timeout = AbortSignal.timeout(15000);
-    response = await fetch(url, { ...init, headers: { 'Content-Type': 'application/json', ...init?.headers, Authorization: `Bearer ${token}` },
+    response = await contFetch(url, { ...init, headers: { 'Content-Type': 'application/json', ...init?.headers, Authorization: `Bearer ${token}` },
       cache: 'no-store', redirect: 'error', signal: init?.signal ? AbortSignal.any([timeout, init.signal]) : timeout });
   } catch {
     throw new MucontInvoiceError(503, 'SOURCE_UNAVAILABLE', 'Invoice source is temporarily unavailable.');

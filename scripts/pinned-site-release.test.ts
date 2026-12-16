@@ -54,6 +54,19 @@ it('allows only fixed image/version/source changes; refuses service, environment
       HostConfig:{RestartPolicy:{Name:app.restart},PortBindings:{}},NetworkSettings:{Networks:{isolated:{}}},
       Mounts:[{Type:'bind',Source:'/isolated',Destination:'/app/upload',RW:true}]};
     verifyRuntime(app,live,original,['NODE_ENV=production']);
+    const withCA=structuredClone(app),mounted=structuredClone(live);
+    const source='/Users/synthetic/project/out/private/ledger-link-recovery/public/ledger-link-ca.pem';
+    const target='/run/secrets/ledger-link-ca.pem';
+    withCA.volumes.push({type:'bind',source,target,read_only:true});
+    mounted.Mounts.push({Type:'bind',Source:source,Destination:target,RW:false});
+    verifyRuntime(withCA,mounted,original,['NODE_ENV=production']);
+    mounted.Mounts[1].Source='/host_mnt'+source;
+    verifyRuntime(withCA,mounted,original,['NODE_ENV=production']);
+    for(const change of [m=>m[1].Source='/host_mnt/host_mnt'+source,m=>m[1].Source+='.other',
+      m=>m[1].RW=true,m=>m[0].Source='/host_mnt/isolated',m=>m[1].Destination='/other']){
+      const bad=structuredClone(mounted);change(bad.Mounts);
+      assert.throws(()=>verifyRuntime(withCA,bad,original,['NODE_ENV=production']));
+    }
     for(const mutate of [r=>r.Config.Env.push('UNEXPECTED=x'),r=>r.Mounts[0].RW=false,
       r=>r.NetworkSettings.Networks={extra:{}},r=>r.HostConfig.PortBindings={extra:[]},r=>r.Image='different']){
       const drift=structuredClone(live);mutate(drift);assert.throws(()=>verifyRuntime(app,drift,original,['NODE_ENV=production']));
@@ -71,6 +84,7 @@ it('never applies legacy or unregistered sites; adopted sites only recreate app 
     for (const v of ['1.0.1', '1.0.2']) {
       mkdirSync(path.dirname(override(v)), { recursive: true });
       writeFileSync(override(v), '{}');
+      writeFileSync(override(v).replace('site.', 'site.link.'), '{}');
       writeFileSync(override(v).replace('site.', 'site.staff.'), '{}');
     }
     writeFileSync(path.join(dir, 'site.env'), '');
@@ -111,6 +125,17 @@ esac\n`);
     expect(readFileSync(path.join(root, 'calls'), 'utf8')).not.toContain('up -d');
     expect(run('--staff-apply', staff('1.0.1'), digest)).toBe(0);
     expect(run('--check-only')).toBe(0);
+    const link = (v: string) => override(v).replace('site.', 'site.link.');
+    expect(run('--release', link('1.0.2'))).toBe(1);
+    expect(run('--link-preview', link('1.0.1'))).toBe(0);
+    expect(run('--link-preview', link('1.0.2'))).toBe(1);
+    expect(run('--link-apply', link('1.0.1'), 'b'.repeat(64))).toBe(1);
+    expect(run('--link-apply', link('1.0.1'), digest)).toBe(0);
+    expect(run('--check-only')).toBe(0);
+    expect(run('--release', link('1.0.2'))).toBe(0);
+    expect(run('--rollback', link('1.0.1'))).toBe(0);
+    expect(run('--link-preview', staff('1.0.1'))).toBe(0);
+    expect(run('--link-rollback', staff('1.0.1'), digest)).toBe(0);
     expect(run('--release', staff('1.0.2'))).toBe(0);
     expect(run('--rollback', staff('1.0.1'))).toBe(0);
     expect(run('--staff-preview', override('1.0.1'))).toBe(0);
@@ -119,6 +144,55 @@ esac\n`);
     expect(run('--release', override('1.0.2'))).toBe(0);
     expect(run('--rollback', override('1.0.1'))).toBe(0);
     expect(readFileSync(path.join(root, 'state'), 'utf8')).toBe('1.0.1');
-    expect(readFileSync(path.join(root, 'calls'), 'utf8').split('\n').filter(s => s.includes('up -d'))).toHaveLength(6);
+    expect(readFileSync(path.join(root, 'calls'), 'utf8').split('\n').filter(s => s.includes('up -d'))).toHaveLength(10);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it('pins the exact reverse origin and CA without allowing unrelated changes in either direction', () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'link-config-')));
+  try {
+    const ca = path.join(root, 'out/private/ledger-link-recovery/public/ledger-link-ca.pem');
+    mkdirSync(path.dirname(ca), {recursive:true});
+    execFileSync('openssl', ['req','-x509','-newkey','rsa:2048','-nodes','-subj','/CN=synthetic',
+      '-addext','basicConstraints=critical,CA:TRUE','-days','1','-keyout',path.join(root,'key'),'-out',ca],{stdio:'ignore'});
+    execFileSync(process.execPath, ['--input-type=module','-e',`
+      import assert from 'node:assert/strict';
+      import { readFileSync, renameSync, symlinkSync } from 'node:fs';
+      import { createHash } from 'node:crypto';
+      import { compareLinkConfigs, compareReleaseConfigs } from './scripts/check-site-compose.mjs';
+      const [root,source]=process.argv.slice(1), label='org.opencontainers.image.version';
+      const keys=['MU_CONTRACT_SYNC_BASE_URL','MUCONT_INVOICE_BASE_URL','MUCONT_HANDOVER_BASE_URL'];
+      const env={MU_CONTRACT_SYNC_TOKEN:'sync',MUCONT_INVOICE_READ_TOKEN:'invoice',MUCONT_HANDOVER_SERVICE_TOKEN:'transfer'};
+      for(const k of keys)env[k]='http://host.docker.internal:8888';
+      const staff={name:'trading-ledger-system',services:{app:{image:'sha256:'+'1'.repeat(64),labels:{[label]:'1.0.268'},
+        command:['node','server.js'],environment:env,volumes:[],build:{context:root}}}};
+      const link=structuredClone(staff),app=link.services.app;
+      for(const k of keys)app.environment[k]='https://ledger-link:8444';
+      app.environment.MUCONT_LINK_CA_SHA256=createHash('sha256').update(readFileSync(source)).digest('hex');
+      app.volumes.push({source,target:'/run/secrets/ledger-link-ca.pem',type:'bind',read_only:true});
+      assert.equal(compareLinkConfigs(staff,link,root,'link-enable').length,5);
+      assert.equal(compareLinkConfigs(link,staff,root,'link-disable').length,5);
+      assert.throws(()=>compareReleaseConfigs(staff,link,root));
+      const next=structuredClone(link);
+      next.services.app.image='sha256:'+'2'.repeat(64);
+      next.services.app.labels[label]='1.0.269';
+      assert.equal(compareReleaseConfigs(link,next,root).length,2);
+      for(const change of [
+        a=>a.environment.MUCONT_INVOICE_BASE_URL='https://ledger-link:8443',
+        a=>a.environment.MUCONT_HANDOVER_BASE_URL='http://ledger-link:8444',
+        a=>a.environment.MU_CONTRACT_SYNC_BASE_URL='https://untrusted.example.test',
+        a=>a.environment.MUCONT_LINK_CA_SHA256='0'.repeat(64),
+        a=>a.environment.MU_CONTRACT_SYNC_TOKEN='other',a=>a.environment.NODE_EXTRA_CA_CERTS=source,
+        a=>a.volumes[0].read_only=false,a=>a.volumes[0].source='/etc/ledger-link-ca.pem',
+        a=>a.volumes.push(a.volumes[0]),a=>a.volumes=[],a=>a.networks={extra:{}},
+        a=>a.ports=['443'],a=>a.image=next.services.app.image,a=>a.command=['sh']]){
+        const bad=structuredClone(link);change(bad.services.app);
+        assert.throws(()=>compareLinkConfigs(staff,bad,root,'link-enable'));
+        assert.throws(()=>compareLinkConfigs(bad,staff,root,'link-disable'));
+      }
+      renameSync(source,source+'.renamed');
+      symlinkSync(source+'.renamed',source);
+      assert.throws(()=>compareLinkConfigs(staff,link,root,'link-enable'));
+    `,root,ca]);
+  } finally { rmSync(root,{recursive:true,force:true}); }
 });

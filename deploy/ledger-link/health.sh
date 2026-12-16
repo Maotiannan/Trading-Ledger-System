@@ -25,3 +25,9 @@ test "$(echo "$report" | head -1)" = 403
 dates=$(echo "$report" | sed -n 's/^Expire date://p')
 check_expiry "$(echo "$dates" | sed -n '1p')" 3600 leaf
 check_expiry "$(echo "$dates" | sed -n '2p')" 86400 intermediate
+if [ -n "${LEDGER_BACKEND_CIDR:-}" ]; then
+  code=$(curl --silent --show-error --max-time 2 --noproxy '*' --cacert "$ca" \
+    --resolve ledger-link:8444:127.0.0.1 --output /dev/null --write-out '%{response_code}' \
+    https://ledger-link:8444/)
+  test "$code" = 403
+fi

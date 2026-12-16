@@ -60,3 +60,29 @@ If readiness prevents preflight, stop and follow the authorized recovery record.
 For later image releases and image rollbacks keep the same variant filename and
 unchanged settings in each version directory. Never restore an incompatible
 authenticator or downgrade billing keys; see the [recovery guide](backup/muledger-local-backup.md).
+
+### Private reverse transport
+
+First release the compatible application on its existing staff settings. Only
+after the [private relay](../deploy/ledger-link/README.md) and Cont API alias
+are verified, register an immutable sibling `site.link.override.json` on that
+same image. The only differences allowed are the three origins
+MU_CONTRACT_SYNC_BASE_URL, MUCONT_INVOICE_BASE_URL, MUCONT_HANDOVER_BASE_URL
+(all https://ledger-link:8444), MUCONT_LINK_CA_SHA256 (lowercase SHA-256 of the
+public PEM), and a single read-only file bind from the checkout's ignored
+`out/private/ledger-link-recovery/public/ledger-link-ca.pem` to
+`/run/secrets/ledger-link-ca.pem` with create_host_path disabled. Verify the
+pin independently. No private key, global trust, extra network or credential
+change. Keep the original staff variant for the reverse operation.
+
+From the maintained checkout, run the existing check-only and then
+`bash scripts/rebuild-local-app.sh --link-preview "$LINK"` where LINK is the
+absolute registered path. Review the exact changes, image, version and approval
+digest. Only with approval run
+`bash scripts/rebuild-local-app.sh --link-apply "$LINK" "$APPROVAL"`.
+Verify the mounted bytes, health, peers and network again. Later normal releases
+and rollbacks must keep the same variant and compatible client. Before returning
+to a pre-link application, preview the same-version original staff file with
+`--link-preview "$STAFF"`, approve its fresh digest and run
+`bash scripts/rebuild-local-app.sh --link-rollback "$STAFF" "$REVERSE_APPROVAL"`.
+Do not use staff-disable, plain Compose or automatic fallback instead.

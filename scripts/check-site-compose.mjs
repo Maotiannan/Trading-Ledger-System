@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { realpathSync } from 'node:fs';
+import { createHash, X509Certificate } from 'node:crypto';
+import { readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual as equal } from 'node:util';
@@ -44,7 +44,14 @@ export function compareReleaseConfigs(current, next, sourceRoot) {
 
 export function verifyRuntime(app, running, cfg, imageEnv) {
   const parseEnv = entries => Object.fromEntries(entries.map(s => [s.slice(0, s.indexOf('=')), s.slice(s.indexOf('=') + 1)]));
-  const mounts = running.Mounts.map(m => [m.Type, m.Type === 'volume' ? m.Name : m.Source, m.Destination, m.RW]).sort();
+  const ca = app.volumes?.find(m => m.target === caTarget && m.type === 'bind' && m.read_only === true);
+  const mounts = running.Mounts.map(m => {
+    let source = m.Type === 'volume' ? m.Name : m.Source;
+    // Only Docker Desktop's exact alias of the pinned public file is equivalent.
+    if (ca?.source.startsWith('/Users/') && m.Type === 'bind' && m.Destination === caTarget &&
+        m.RW === false && source === '/host_mnt' + ca.source) source = ca.source;
+    return [m.Type, source, m.Destination, m.RW];
+  }).sort();
   const expectedMounts = (app.volumes || []).map(m => [m.type, m.type === 'volume' ? cfg.volumes[m.source].name : m.source, m.target, !m.read_only]).sort();
   const networks = Object.keys(app.networks).map(n => cfg.networks[n].name).sort();
   insist(running.State.Running && running.Image === app.image && running.Config.Labels[label] === app.labels[label] &&
@@ -78,6 +85,46 @@ export function compareStaffConfigs(current, next, sourceRoot, direction) {
   return staffKeys.map(key => 'app.environment.' + key);
 }
 
+const linkKeys = ['MU_CONTRACT_SYNC_BASE_URL', 'MUCONT_INVOICE_BASE_URL', 'MUCONT_HANDOVER_BASE_URL'];
+const pinKey = 'MUCONT_LINK_CA_SHA256';
+const caTarget = '/run/secrets/ledger-link-ca.pem';
+
+function checkLink(app, sourceRoot) {
+  const env = app.environment;
+  insist(linkKeys.every(key => env[key] === 'https://ledger-link:8444'), 'Incomplete or invalid private origin');
+  const [mount, ...extra] = (app.volumes ?? []).filter(v => v.target === caTarget);
+  const file = mount?.source;
+  insist(!extra.length && mount?.type === 'bind' && mount.read_only === true &&
+    file === path.join(sourceRoot, 'out/private/ledger-link-recovery/public/ledger-link-ca.pem') &&
+    file === realpathSync(file) &&
+    !mount.bind?.create_host_path, 'Expected one dedicated read-only link CA');
+  const pem = readFileSync(file);
+  insist(/^-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----\s*$/.test(pem.toString()) &&
+    new X509Certificate(pem).ca && createHash('sha256').update(pem).digest('hex') === env[pinKey],
+    'Private CA fingerprint or certificate mismatch');
+}
+
+export function compareLinkConfigs(current, next, sourceRoot, direction) {
+  insist(['link-enable', 'link-disable'].includes(direction), 'Invalid link configuration direction');
+  const before = direction === 'link-enable' ? current : next;
+  const after = structuredClone(direction === 'link-enable' ? next : current);
+  const old = before.services.app.environment, app = after.services.app;
+  const legacy = URL.parse(old.MU_CONTRACT_SYNC_BASE_URL);
+  insist(legacy?.hostname === 'host.docker.internal' && ['http:', 'https:'].includes(legacy.protocol) &&
+    linkKeys.every(key => old[key] === legacy.origin || old[key] === legacy.origin + '/') &&
+    !Object.hasOwn(old, pinKey) && !before.services.app.volumes?.some(v => v.target === caTarget),
+    'Expected original local staff configuration');
+  const secrets = ['MU_CONTRACT_SYNC_TOKEN', 'MUCONT_INVOICE_READ_TOKEN', 'MUCONT_HANDOVER_SERVICE_TOKEN'];
+  insist(secrets.every(k => old[k]?.trim()) && new Set(secrets.map(k => old[k].trim())).size === secrets.length,
+    'Expected independent integration credentials');
+  checkLink(app, sourceRoot);
+  for (const key of linkKeys) app.environment[key] = old[key];
+  delete app.environment[pinKey];
+  app.volumes = app.volumes.filter(v => v.target !== caTarget);
+  insist(compareReleaseConfigs(before, after, sourceRoot).length === 0, 'Link changes require the identical release');
+  return [...linkKeys, pinKey].map(k => 'app.environment.' + k).concat('app.volumes.' + caTarget);
+}
+
 function check(envFile, override, direction) {
   const ids = docker(['ps', '-q', '--filter', 'label=com.docker.compose.project=' + project, '--filter', 'label=com.docker.compose.service=app']).split(/\s+/);
   insist(ids.length === 1 && ids[0], 'Expected one running app');
@@ -88,9 +135,17 @@ function check(envFile, override, direction) {
   const render = (dir, list) => docker(['compose', '--project-directory', dir, '--env-file', realpathSync(envFile),
     '-p', project, ...list.flatMap(f => ['-f', f]), 'config', '--format', 'json'], true);
   const current = render(cwd, files), next = render(root, [path.join(root, 'docker-compose.yml'), realpathSync(override)]);
-  const changed = direction ? compareStaffConfigs(current, next, root, direction) : compareReleaseConfigs(current, next, root);
+  if (!direction && path.basename(override) === 'site.link.override.json') checkLink(next.services.app, root);
+  const compare = direction?.startsWith('link-') ? compareLinkConfigs : compareStaffConfigs;
+  const changed = direction ? compare(current, next, root, direction) : compareReleaseConfigs(current, next, root);
   const evidence = direction ? { direction, approvalSha256: digest([direction, running.Id, files, override, current, next]) } : {};
   const app = current.services.app;
+  if (path.basename(files.at(-1)) === 'site.link.override.json') {
+    checkLink(app, root);
+    const observed = docker(['exec', running.Id, 'node', '-e',
+      "console.log(require('node:crypto').createHash('sha256').update(require('node:fs').readFileSync(process.argv[1])).digest('hex'))", caTarget]);
+    insist(observed === app.environment[pinKey], 'Mounted public CA differs from release pin');
+  }
   verifyRuntime(app, running, current, docker(['image', 'inspect', '--format', '{{json .Config.Env}}', running.Image], true));
   insist(docker(['image', 'inspect', '--format', '{{.Id}}', next.services.app.image]) === next.services.app.image, 'Candidate image is not present locally');
   return { ...evidence, changed, services: Object.keys(current.services), currentFiles: files.length, candidateFiles: 2,
@@ -100,7 +155,7 @@ function check(envFile, override, direction) {
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    insist(process.argv.length === 4 || (process.argv.length === 5 && ['enable','disable'].includes(process.argv[4])), 'Usage: node scripts/check-site-compose.mjs ENV_FILE SITE_OVERRIDE [enable|disable]');
+    insist(process.argv.length === 4 || (process.argv.length === 5 && ['enable','disable','link-enable','link-disable'].includes(process.argv[4])), 'Usage: node scripts/check-site-compose.mjs ENV_FILE SITE_OVERRIDE [enable|disable|link-enable|link-disable]');
     console.log(JSON.stringify(check(process.argv[2], process.argv[3], process.argv[4]), null, 2));
   } catch (err) { console.error('[site-preflight] ' + err.message); process.exitCode = 1; }
 }

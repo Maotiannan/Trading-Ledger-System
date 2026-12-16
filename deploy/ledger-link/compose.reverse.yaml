@@ -1,0 +1,6 @@
+services:
+  ledger-link:
+    environment:
+      LEDGER_BACKEND_CIDR: ${LEDGER_BACKEND_CIDR:?Ledger backend subnet required}
+    volumes:
+      - ./reverse.caddy:/etc/caddy/optional/reverse.caddy:ro

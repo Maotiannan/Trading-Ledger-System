@@ -1,0 +1,46 @@
+{
+	admin off
+	auto_https disable_redirects
+	skip_install_trust
+	persist_config off
+	servers {
+		protocols h1 h2
+		strict_sni_host on
+	}
+	log {
+		level ERROR
+		output discard
+	}
+}
+
+https://ledger-link:8443 {
+	tls internal
+	header Cache-Control no-store
+	@allowed {
+		remote_ip {$LINK_CIDR}
+		header Authorization "Bearer *"
+		header !Cookie
+		header !Origin
+		header !Sec-Fetch-Site
+		expression (method('POST') && {http.request.orig_uri}.matches('^/api/integrations/(mucont/v1/staff/(login|password|introspect|logout|directory|customers|customerDetail|orderConflicts|prepaymentPreview|handoverAuthority)|collaboration/v2/credit-records/[A-Za-z0-9_-]+/writeback)$')) || (method('GET') && {http.request.orig_uri}.matches('^/api/integrations/collaboration/v2/credit-records/[A-Za-z0-9_-]+$'))
+	}
+	handle @allowed {
+		reverse_proxy app:3000 {
+			header_up -X-Middleware-*
+			header_up -X-Forwarded-*
+			header_up -X-Real-IP
+			header_down -Set-Cookie
+			transport http {
+				dial_timeout 2s
+				response_header_timeout 15s
+			}
+			@redirect status 3xx
+			handle_response @redirect {
+				respond 502
+			}
+		}
+	}
+	handle {
+		respond 403
+	}
+}

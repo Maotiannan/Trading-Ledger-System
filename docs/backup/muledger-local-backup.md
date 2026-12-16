@@ -124,3 +124,22 @@ and outside the repository. The signing key is ephemeral. The database audit
 retains issuance hashes; do not restore or reuse expired manifests. If accounts
 change, stop the import, verify both sides and repeat the preview. Roll back
 mappings only against the recorded pre-change identities, never via legacy login.
+
+## Optional private service link
+
+The [standalone TLS relay](../../deploy/ledger-link/README.md) has its own
+identity outside MySQL and uploads. Before first use and after every CA or
+configuration change, independently escrow the whole dedicated data directory
+(including the local PKI), pinned public certificate digest/expiry and release
+configuration. Keep it out of Git, web roots and business exports. Snapshot
+while the isolated issuer is stopped or from an atomic filesystem snapshot.
+Encrypt to an offline recovery recipient with authenticated encryption, store
+the encrypted copy separately and verify its digest. Do not place the decryption
+key with the archive. Routine leaf renewal does not require a new trust anchor.
+
+Drill: authenticate and decrypt fully before extraction to a new empty 0700
+directory. Check the original UID, 0600 private keys, root fingerprint and
+certificate/key pairing. Start the pinned relay against the restored directory
+in isolation with no published ports. Verify health and the original client's
+CA/name checks, denial of other paths, and renewal. Never replace a missing
+root with a fresh one silently. If compromised, rotate trust rather than restore.

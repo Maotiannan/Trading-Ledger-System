@@ -49,6 +49,7 @@ describe('MU Contract HTTP client', () => {
     );
     expect(new Headers(init?.headers).get('authorization')).toBe('Bearer dedicated-secret');
     expect(init?.cache).toBe('no-store');
+    expect(init?.redirect).toBe('error');
   });
 
   it('reads snapshot pages and obtains their event high-watermark', async () => {

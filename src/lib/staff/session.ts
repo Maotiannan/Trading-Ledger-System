@@ -70,6 +70,16 @@ export async function issueStaffSession(tx: DbTransactionClient, snapshot: Staff
   return {session, expiresAt:new Date(expires).toISOString(), snapshot};
 }
 
+// Revocation must still work after expiry, account disablement or a lost acknowledgement.
+export async function revokeStaffSession(session: string | null) {
+  if (!session || !handle.safeParse(session).success) throw new StaffDenied();
+  await db.mutationIntent.updateMany({
+    where: { id: digest(session), kind: sessionKind, completed: false },
+    data: { completed: true },
+  });
+  return { revoked: true };
+}
+
 export function staffSession(tx:DbTransactionClient,session:string|null) {
   if (!session || !handle.safeParse(session).success) throw new StaffDenied();
   return load(tx,digest(session),sessionKind);

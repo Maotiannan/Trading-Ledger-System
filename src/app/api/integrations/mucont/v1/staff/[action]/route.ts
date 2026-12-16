@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { db } from '@/lib/db';
 import { parseJsonRequest } from '@/lib/http-body';
 import { runInTransaction } from '@/lib/transaction';
-import { authenticateService, exchangeCode, staffSession, StaffDenied } from '@/lib/staff/session';
+import { authenticateService, exchangeCode, revokeStaffSession, staffSession, StaffDenied } from '@/lib/staff/session';
 import { handoverAuthority } from '@/lib/staff/handover';
 import { canWriteCredit, allowsRead, directoryOptions, staffSelect } from '@/lib/staff/policy';
 
@@ -27,6 +27,10 @@ async function handle(request: NextRequest, action:string) {
   authenticateService(request.headers.get('authorization'));
   if (action === 'login' || action === 'password') return staffCredentials(request, action);
   const body=await parseJsonRequest(request);
+  if (action==='logout') {
+    z.strictObject({}).parse(body);
+    return revokeStaffSession(request.headers.get('x-staff-session'));
+  }
   if (action==='exchange') return exchangeCode(body);
   if (action==='handoverAuthority') {
     const {actorUserId,fromUserId,toUserId}=z.strictObject({actorUserId:id,fromUserId:id,toUserId:id}).parse(body);
@@ -35,17 +39,13 @@ async function handle(request: NextRequest, action:string) {
     catch {throw new StaffDenied();}
   }
   return runInTransaction(async tx=>{
-    const {snapshot,users,intent}=await staffSession(tx,request.headers.get('x-staff-session'));
+    const {snapshot,users}=await staffSession(tx,request.headers.get('x-staff-session'));
     if (action==='orderConflicts') return listMucontOrderConflicts(body, tx, financeScope(snapshot));
     if (action==='prepaymentPreview') {
       const {schemaVersion} = z.object({schemaVersion:z.union([z.literal(2),z.literal(3)])}).parse(body);
       return previewInTransaction(tx, body, schemaVersion, financeScope(snapshot));
     }
     if (action==='introspect') return snapshot;
-    if (action==='logout') {
-      await tx.mutationIntent.update({where:{id:intent.id},data:{completed:true}});
-      return {revoked:true};
-    }
     if (action==='directory') {
       const input=z.strictObject({search:z.string().max(191).default(''),managedOwnerId:id.optional()}).parse(body);
       const options=directoryOptions(users,snapshot,input.search,input.managedOwnerId);

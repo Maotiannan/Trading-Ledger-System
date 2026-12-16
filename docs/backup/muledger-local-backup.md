@@ -151,3 +151,20 @@ set. Keep the prior bundle. Verify isolated restore in forward-only and dual
 mode, including rejection of reverse calls from the caller network. Restore
 the caller configuration only after the original CA, scopes and upstream DNS
 have been verified. This transport changes neither database nor upload scope.
+
+## Whole-invoice cancellation recovery
+
+No new database, migration or media path. The full database snapshot must retain
+both completed and refused cancellation records in MutationIntent together with
+Invoice, Order, OrderAlias, OrderTracker, MucontInvoiceSource/Group/Generation,
+prepayment plans and allocations, notification state and AuditLog. Do not purge
+these intents as expired sessions. On an isolated restore check archived numbers
+against the original local and published numbers, the linked generation and
+the single cancellation audit. Compare funds, receipts and customer ownership.
+Replay the original success and refusal on synthetic fixtures only; late
+generation must fail. Reconcile outstanding Cont intents by exact batch,
+generation and receipt before enabling writers after a restore. Never restore
+one system independently into active delivery. Before first use roll callers
+back first, then the receiver and relay. Once a cancellation has been attempted,
+keep both systems fenced until a compatible receiver preserves all terminal
+decisions. An older unguarded image is not a safe live rollback.

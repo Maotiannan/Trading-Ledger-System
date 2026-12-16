@@ -45,7 +45,7 @@ export async function resolveSources(tx: Tx, input: FinancialSnapshot, persist =
       } else if (ref.binding?.type === 'LEDGER_ORDER') {
         orderId = ref.binding.id;
         const order = await tx.order.findUnique({ where: { id: orderId } });
-        if (!order || order.customerId !== group.muledgerCustomerId) conflict('Original financial ORDER customer does not match.', 'PREPAYMENT_SOURCE_CONFLICT');
+        if (!order || order.canceledAt || order.customerId !== group.muledgerCustomerId) conflict('Original financial ORDER customer does not match.', 'PREPAYMENT_SOURCE_CONFLICT');
         row = await tx.prepaymentSource.findUnique({ where: { orderId } });
         if (!row && normalizeOrderIdentifier(order.orderNo) !== normalized) conflict('Financial ORDER binding and original name disagree.', 'PREPAYMENT_SOURCE_CONFLICT');
       }
@@ -73,7 +73,7 @@ export async function resolveSources(tx: Tx, input: FinancialSnapshot, persist =
           }
         }
         if (!orderId) {
-          const orders = await tx.order.findMany({ where: { orderNo: ref.sourceOrderNo, billingKey: '' }, select: { id: true, customerId: true } });
+          const orders = await tx.order.findMany({ where: { canceledAt: null, orderNo: ref.sourceOrderNo, billingKey: '' }, select: { id: true, customerId: true } });
           if (orders.length > 1 || orders.some(order => order.customerId !== group.muledgerCustomerId)) conflict('Original ORDER is ambiguous or belongs to another customer.', 'PREPAYMENT_SOURCE_CONFLICT');
           orderId = orders[0]?.id || null;
         }
@@ -83,13 +83,13 @@ export async function resolveSources(tx: Tx, input: FinancialSnapshot, persist =
       // A durable unbilled source may later gain a real ledger order. Resolve only
       // its stored exact identity; never infer shipment suffixes.
       if (!row.orderId) {
-        const orders = await tx.order.findMany({ where: { customerId: row.customerId, orderNo: row.originalOrderNo, billingKey: '' }, select: { id: true } });
+        const orders = await tx.order.findMany({ where: { canceledAt: null, customerId: row.customerId, orderNo: row.originalOrderNo, billingKey: '' }, select: { id: true } });
         if (orders.length > 1) conflict('Original ORDER now resolves to multiple financial rows.');
         if (orders.length) row = { ...row, orderId: orders[0].id };
       }
       if (row.orderId) {
-        const current = await tx.order.findUnique({ where: { id: row.orderId }, select: { customerId: true, billingKey: true } });
-        if (!current || current.billingKey || current.customerId !== row.customerId) conflict('The stable source ORDER customer has changed.', 'PREPAYMENT_SOURCE_CONFLICT');
+        const current = await tx.order.findUnique({ where: { id: row.orderId }, select: { customerId: true, billingKey: true, canceledAt: true } });
+        if (!current || current.canceledAt || current.billingKey || current.customerId !== row.customerId) conflict('The stable source ORDER customer has changed.', 'PREPAYMENT_SOURCE_CONFLICT');
       }
       if (row.orderTrackerId) {
         const current = await tx.orderTracker.findUnique({ where: { id: row.orderTrackerId }, select: { customerId: true } });

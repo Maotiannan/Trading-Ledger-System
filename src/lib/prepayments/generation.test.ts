@@ -21,7 +21,7 @@ function request(publicationSequence: number, documentVersion: number) {
         adjustmentAmount: '0.00', freightAmount: '0.00', orderRefs: [{ sourceOrderNo: 'O', displayOrderNo: 'O', binding: null }] }] },
     customerSnapshots: [{ billingGroupId: 'g', customerSnapshot: { name: 'C', mark: 'C', phone: null, city: null } }] };
 }
-const source = { invoiceId: 'inv', publicationSequence: 9, documentVersion: 5, groups: [] };
+const source = { invoiceBatchId: 'batch', invoiceId: 'inv', publicationSequence: 9, documentVersion: 5, groups: [] };
 const invoice = { id: 'inv', invNo: 'INV', orders: [] };
 const rows = new Map<string, Record<string, unknown>>();
 const mockTx = {

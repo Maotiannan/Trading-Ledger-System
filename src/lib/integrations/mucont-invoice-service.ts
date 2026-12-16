@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { terminalKey } from './invoice-cancellation-contract';
 import { db } from '@/lib/db';
 import { runFinancialTransaction, type DbTransactionClient } from '@/lib/transaction';
 import { lockOrderBalances } from '@/lib/order-balance-lock';
@@ -235,7 +236,11 @@ export async function acceptInvoiceGeneration(input: unknown, manual?: ManualInt
         await tx.mucontInvoiceSource.upsert({ where: { invoiceBatchId: snapshot.invoiceBatchId },
           create: { invoiceBatchId: snapshot.invoiceBatchId }, update: {} });
         await tx.$queryRaw`SELECT invoiceBatchId FROM MucontInvoiceSource WHERE invoiceBatchId = ${snapshot.invoiceBatchId} FOR UPDATE`;
-        const source = await tx.mucontInvoiceSource.findUniqueOrThrow({ where: { invoiceBatchId: snapshot.invoiceBatchId } });
+        const source = await tx.mucontInvoiceSource.findUniqueOrThrow({ where: { invoiceBatchId: snapshot.invoiceBatchId },
+          include: { invoice: { select: { canceledAt: true } } } });
+        if (source.invoiceBatchId !== snapshot.invoiceBatchId || (source.invoice?.canceledAt &&
+            await tx.mutationIntent.findUnique({ where: { id: terminalKey(source.invoiceBatchId) } })))
+          invoiceConflict('This source batch cannot be reopened.');
         const previous = await tx.mucontInvoiceGeneration.findUnique({ where: { generationId: snapshot.generationId } });
         if (previous && previous.payloadHash !== hash) invoiceConflict('Generation ID was reused with a different payload.');
         if (historyUser) await previewInvoiceGeneration(historyUser, snapshot, tx,

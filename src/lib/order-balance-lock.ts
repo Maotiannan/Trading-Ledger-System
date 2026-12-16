@@ -66,9 +66,15 @@ export function guardFinancialWrites(tx: DbTransactionClient): DbTransactionClie
               const nextIds = data.flatMap((row) => {
                 const relation = row.order as { connect?: Prisma.OrderWhereUniqueInput } | undefined;
                 const scalar = row.orderId as string | { set?: string } | undefined;
-                return [typeof scalar === 'string' ? scalar : scalar?.set, relation?.connect?.id];
+                const merged = row.mergedToId as string | { set?: string } | undefined;
+                const target = row.mergedTo as { connect?: { id: string } } | undefined;
+                return [typeof scalar === 'string' ? scalar : scalar?.set, relation?.connect?.id,
+                  typeof merged === 'string' ? merged : merged?.set, target?.connect?.id];
               }).filter((id): id is string => Boolean(id));
               await lockReceiptBalances(tx, rows.map((row) => row.id), nextIds);
+              if (nextIds.length && data.some(row => row.mergedTo || row.mergedToId) &&
+                  await tx.order.count({ where: { id: { in: nextIds }, canceledAt: { not: null } } }))
+                throw createApiError({ code: 'CONFLICT', status: 409, message: 'Cannot merge into a canceled order.' });
               await guardTransferReceiptWrites(tx, receiptIds, method.startsWith('delete'), data);
               await guardSourceCustomerWrites(tx, 'receipt', method, args, rows.map((row) => row.id));
               await guardPrepaymentWrites(guarded, 'receipt', method, args, rows.map((row) => row.id));

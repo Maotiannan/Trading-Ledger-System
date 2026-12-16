@@ -60,7 +60,7 @@ async function check() {
   for (const path of ['invoices/metadata-query','invoices/transit-dates']) {
     await (await source(path,{method:'POST',body:JSON.stringify(body)})).json();
   }
-  for (const path of ['invoice-snapshot?limit=20&after='+encodeURIComponent('x/y+=&'), 'invoices/b-1/latest-generated']) {
+  for (const path of ['invoice-snapshot?limit=20&after='+encodeURIComponent('x/y+=&'), 'invoices/b-1/latest-generated','invoices/b-1/deletion-evidence']) {
     await (await source(path)).json();
   }
   const file = await source('invoices/b-1/bill-of-lading/current/content');
@@ -69,18 +69,18 @@ async function check() {
   await callContHandover('preview',body);
   await assert.rejects(callContHandover('execute',body));
   assert.equal((await callContHandover('status',body)).status,'APPLIED');
-  assert.equal(hits.size,10);
+  assert.equal(hits.size,11);
   assert.equal(hits.get('order-events?after=1041&limit=100'),1);
   assert.equal(hits.get('order-snapshot?after=ZXhhbXBsZQ.Fake_1&limit=25'),1);
   assert.equal(hits.get('invoice-snapshot?limit=20&after=x%2Fy%2B%3D%26'),1);
   assert([...hits.values()].every(n=>n===1));
   await assert.rejects(source('invoices/redirect/latest-generated'));
   await assert.rejects(source('invoices/timeout/latest-generated',{signal:AbortSignal.timeout(300)}));
-  assert.equal(hits.size,12);
+  assert.equal(hits.size,13);
   await assert.rejects(contFetch('https://ledger-link:8443/'+prefix));
   await assert.rejects(contFetch('https://example.invalid'+prefix));
   process.env.MUCONT_LINK_CA_SHA256='0'.repeat(64);
   await assert.rejects(contFetch(origin+prefix+'order-events?limit=1'));
-  console.log('10 real client operations, exact cursors, scoped credentials, stream checksum, dropped execute response, no replay, timeout and no redirect passed.');
+  console.log('11 real client operations, exact cursors, scoped credentials, stream checksum, dropped execute response, no replay, timeout and no redirect passed.');
 }
 server.listen(8000,'127.0.0.1',()=>check().finally(()=>{server.close();server.closeAllConnections();}));

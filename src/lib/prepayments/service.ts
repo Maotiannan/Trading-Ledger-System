@@ -1,5 +1,6 @@
 import { requirePreviewGroups, requirePreviewSources, type FinanceScope } from '@/lib/staff/finance-scope';
 import { randomUUID } from 'node:crypto';
+import { terminalKey } from '@/lib/integrations/invoice-cancellation-contract';
 import { Prisma, type PrepaymentPlan } from '@prisma/client';
 import { db } from '@/lib/db';
 import { runFinancialTransaction, runInTransaction, type DbTransactionClient } from '@/lib/transaction';
@@ -30,6 +31,11 @@ export async function prepaymentActor(tx: Tx) {
 }
 
 async function requireSnapshotScope(tx: Tx, snapshot: FinancialSnapshot, actor: Awaited<ReturnType<typeof prepaymentActor>>) {
+  const source = await tx.mucontInvoiceSource.findUnique({ where: { invoiceBatchId: snapshot.invoiceBatchId },
+    select: { invoiceBatchId: true, invoice: { select: { canceledAt: true } } } });
+  if (source && (source.invoiceBatchId !== snapshot.invoiceBatchId || (source.invoice?.canceledAt &&
+      await tx.mutationIntent.findUnique({ where: { id: terminalKey(source.invoiceBatchId) } }))))
+    conflict('Cannot reuse a cancelled invoice batch.');
   // Scope is stable across an idempotent replay, even after groups are canceled.
   // Current publication/version validation belongs to quote and apply, not auth.
   const removed = snapshot.groupChanges ? await tx.mucontInvoiceGroup.findMany({ where: {

@@ -18,6 +18,7 @@ import { formatOrderNameDisplay, formatUsdAmount } from '@/lib/display-format';
 import { Loader2, Plus, Trash2, ArrowRight, ChevronDown, ChevronRight, Pencil } from 'lucide-react';
 import type { BranchAdminOption, TransferFromOrder } from '../types';
 import { InvoiceSourceActions } from './invoice-source-actions';
+import { InvoiceCancellationAction } from "./invoice-cancellation-action";
 import { InvoiceRenameAction } from './invoice-rename-action';
 import { DepositPoolTable } from './deposit-pool-table';
 
@@ -126,6 +127,7 @@ export function InvoiceList({
 
   function deleteButton(invoice: Invoice, order?: Order) {
     if (!canDelete) return null;
+    if (!order && invoice.source?.revision) return <InvoiceCancellationAction invoice={invoice} tx={tx} disabled={submitting} onChanged={onSourceChanged} />;
     const reason = invoice.source ? tx('请在 MuCont 来源端处理该账单', 'Manage this invoice in MuCont')
       : SYSTEM_POOL_INVOICE_NOS.has(invoice.invNo) || invoice.depositPool ? tx('系统池不能删除', 'System pools cannot be deleted')
       : !invoice.deleteRevision ? tx('无法管理完整账单，不能删除', 'Full invoice management access required') : '';

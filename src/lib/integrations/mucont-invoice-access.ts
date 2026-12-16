@@ -32,6 +32,7 @@ export async function requireWholeInvoice(user: CurrentUser, invoiceId: string, 
     where: { id: invoiceId, ...buildInvoiceVisibilityWhere(owners, true) }, include: invoiceRevisionInclude,
   });
   if (!invoice) throw new MucontInvoiceError(404, 'INVOICE_NOT_FOUND', 'Invoice is not available.');
+  if (write && invoice.canceledAt && invoice.invNo.startsWith('__cancelled__')) invoiceConflict('Invoice has been cancelled.');
   const visible = await tx.order.count({ where: { invoiceId, ...buildOrderVisibilityWhere(owners, true) } });
   if (visible !== invoice.orders.length) throw new MucontInvoiceError(403, 'PARTIAL_INVOICE_SCOPE', 'Full invoice access is required.');
   return invoice;

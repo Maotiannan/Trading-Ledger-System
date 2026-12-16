@@ -48,7 +48,7 @@ export async function resolveWhatsAppSource(tx: DbTransactionClient, source: Ema
     mucontSource: true,
     orders: { where: { customerId: source.customerId }, include: { customer: { select: customerSelect } } },
   } });
-  const invoice = invoiceRow ? resolveInvoiceDateProjection(invoiceRow) : null;
+  const invoice = invoiceRow && !invoiceRow.canceledAt ? resolveInvoiceDateProjection(invoiceRow) : null;
   const customer = invoice?.orders[0]?.customer;
   const date = source.type === 'SHIPMENT' ? invoice?.shipDate : invoice?.releaseDate;
   if (!invoice || !customer || !date) return null;

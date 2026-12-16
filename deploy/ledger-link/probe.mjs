@@ -86,14 +86,20 @@ async function run() {
       assert.equal(await probe(group+path,'GET'),200,path);
     }
   }
-  for (const path of ['v1/customers/marks','v1/invoice-history','v2/order-conflicts','v4/invoice-generations',
+  for (const action of ['preview','commit','receipt']) {
+    const path = base+'v1/invoice-cancellations/'+action;
+    assert.equal(await probe(path),200);
+    assert.equal(await probe(path,'GET'),403);
+    assert.equal(await probe(path+'?override=1'),403);
+  }
+  for (const path of ['v1/invoice-cancellations/delete','v1/customers/marks','v1/invoice-history','v2/order-conflicts','v4/invoice-generations',
     'v2/prepayment-plans/../release','v3/prepayment-plans?requestId=req','v2/prepayment-plans/a%2Fb/release']) {
     assert.equal(await probe(base+path),403,path);
   }
   for (const query of ['', '?requestId=', '?bad=1','?requestId=a&requestId=b','/plan/extra']) {
     assert.equal(await probe(base+'v3/prepayment-plans'+query,'GET'),403);
   }
-  console.log('Forward: staff, credit and 13 delivery operations passed; legacy and malformed requests denied.');
+  console.log('Forward: staff, credit, 3 cancellation and 13 delivery operations passed; legacy and malformed requests denied.');
   const rev = {port:8444,localAddress:'127.0.0.2'};
   const prefix = '/integrations/muledger/';
   const route = (path,method='GET',opts=rev,headers={}) => probe(prefix+path,method,headers,opts);
@@ -102,7 +108,7 @@ async function run() {
     return;
   }
   for (const path of ['order-events?limit=1','order-snapshot?after=abc.def&limit=10',
-    'invoice-snapshot?limit=10&after=x%2Fy','invoices/id_1/latest-generated','invoices/id_2/bill-of-lading/current/content']) {
+    'invoices/id_1/deletion-evidence','invoice-snapshot?limit=10&after=x%2Fy','invoices/id_1/latest-generated','invoices/id_2/bill-of-lading/current/content']) {
     assert.equal(await route(path),200,path);
     assert.equal(await route(path,'POST'),403);
   }
@@ -121,7 +127,7 @@ async function run() {
   assert.equal(await probe(staff+'login','POST',{}, {localAddress:'127.0.0.2'}),403);
   assert.equal(await route(read,'GET',rev,{'X-Staff-Session':'bad'}),403);
   assert.equal(await route('v1/handovers/execute','POST',rev,{Authorization:'Bearer redirect'}),502);
-  console.log('Reverse: all 10 operations, stream headers, direction and query isolation passed.');
+  console.log('Reverse: all 11 operations, stream headers, direction and query isolation passed.');
 }
 const cont = http.createServer(app.listeners('request')[0]);
 cont.listen(8000,'127.0.0.1',()=>app.listen(3000,'127.0.0.1',()=>run().finally(()=>{

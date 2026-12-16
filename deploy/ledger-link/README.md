@@ -11,7 +11,7 @@ The forward origin is `https://ledger-link:8443`. Use the exported public root o
 for this origin, not system trust. Check DNS name and chain; no environment proxy,
 redirect, public fallback or cookies. The last hop is the existing private
 `app:3000` backend. The Caddyfile matches the raw URI, caller subnet and method.
-Only staff actions, invoice delivery, prepayment operations and single-record credit GET/writeback POST
+Only staff actions, invoice delivery, whole-invoice cancellation (preview, commit and receipt with staff session), prepayment operations and single-record credit GET/writeback POST
 are routed, not lists, browser exchange, or arbitrary collaboration endpoints.
 The relay holds no application tokens. Keep the staff bearer, credit read and
 write credentials separate. Verify employee and customer scope before credit
@@ -99,7 +99,7 @@ CLIENT=1 bash deploy/ledger-link/test.sh
    filtering is not an app identity: Cont must authenticate the three distinct
    service bearers. Do not let any other service claim the API alias.
    Only order and invoice snapshot/event reads, current bill content, latest
-   generation, date reads and handover preview/execute/status are routed.
+   generation, per-batch deletion evidence, date reads and handover preview/execute/status are routed.
    No proxy retries or redirects; clients retain their own response deadlines.
    No change to the host diagnostic port or the external collaboration service.
 

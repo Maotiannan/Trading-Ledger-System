@@ -1,0 +1,315 @@
+{
+  "vectors": [
+    {
+      "payload": {
+        "schemaVersion": 1,
+        "source": "MUCONT",
+        "generationId": "invoice-generation-fixture-001",
+        "publicationSequence": 1,
+        "invoiceBatchId": "invoice-batch-fixture-001",
+        "invoiceNo": "INV-FIXTURE-001",
+        "generatedAt": "2026-11-11T04:00:00Z",
+        "documentVersion": 1,
+        "currency": "USD",
+        "invoiceTotal": "11300.00",
+        "customers": [
+          {
+            "billingGroupId": "customer-group-a",
+            "muledgerCustomerId": "ledger-customer-a",
+            "customerSnapshot": {
+              "mark": "MARK-A",
+              "name": "Équipe 合成",
+              "phone": null,
+              "city": null
+            },
+            "orderRefs": [
+              {
+                "sourceOrderNo": "AB-12",
+                "displayOrderNo": "AB-12B"
+              },
+              {
+                "sourceOrderNo": "AB-13",
+                "displayOrderNo": "AB-13B"
+              }
+            ],
+            "goodsAmount": "10000.00",
+            "adjustmentAmount": "-200.00",
+            "freightAmount": "500.00",
+            "totalAmount": "10300.00"
+          },
+          {
+            "billingGroupId": "customer-group-b",
+            "muledgerCustomerId": "ledger-customer-b",
+            "customerSnapshot": {
+              "mark": "MARK-B",
+              "name": "CUSTOMER B",
+              "phone": null,
+              "city": null
+            },
+            "orderRefs": [
+              {
+                "sourceOrderNo": "CD-1",
+                "displayOrderNo": "CD-1"
+              }
+            ],
+            "goodsAmount": "900.00",
+            "adjustmentAmount": "0.00",
+            "freightAmount": "100.00",
+            "totalAmount": "1000.00"
+          }
+        ]
+      },
+      "payloadHash": "b1b79f481b5a5067b9ea53670f56566abb65635c0a60515dee8c52d20d176bee"
+    },
+    {
+      "payload": {
+        "schemaVersion": 2,
+        "source": "MUCONT",
+        "generationId": "gen-2",
+        "publicationSequence": 2,
+        "generatedAt": "2026-11-11T04:00:00Z",
+        "documentVersion": 2,
+        "snapshot": {
+          "invoiceBatchId": "batch-2",
+          "invoiceNo": "TEST-2",
+          "currency": "USD",
+          "invoiceTotal": "11300.00",
+          "customers": [
+            {
+              "billingGroupId": "customer-group-a",
+              "muledgerCustomerId": "ledger-customer-a",
+              "goodsAmount": "10000.00",
+              "adjustmentAmount": "-200.00",
+              "freightAmount": "500.00",
+              "totalAmount": "10300.00",
+              "orderRefs": [
+                {
+                  "sourceOrderNo": "AB-12",
+                  "displayOrderNo": "AB-12B",
+                  "binding": null
+                },
+                {
+                  "sourceOrderNo": "AB-13",
+                  "displayOrderNo": "AB-13B",
+                  "binding": null
+                }
+              ]
+            },
+            {
+              "billingGroupId": "customer-group-b",
+              "muledgerCustomerId": "ledger-customer-b",
+              "goodsAmount": "900.00",
+              "adjustmentAmount": "0.00",
+              "freightAmount": "100.00",
+              "totalAmount": "1000.00",
+              "orderRefs": [
+                {
+                  "sourceOrderNo": "CD-1",
+                  "displayOrderNo": "CD-1",
+                  "binding": null
+                }
+              ]
+            }
+          ]
+        },
+        "plan": {
+          "planId": "plan-2",
+          "version": 1,
+          "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "customerSnapshots": [
+          {
+            "billingGroupId": "customer-group-a",
+            "customerSnapshot": {
+              "mark": "MARK-A",
+              "name": "Équipe 合成",
+              "phone": null,
+              "city": null
+            }
+          },
+          {
+            "billingGroupId": "customer-group-b",
+            "customerSnapshot": {
+              "mark": "MARK-B",
+              "name": "CUSTOMER B",
+              "phone": null,
+              "city": null
+            }
+          }
+        ]
+      },
+      "payloadHash": "d88576a1c89417054049885bfcbd9020b10981f1255a2d3813c983057c910a2d"
+    },
+    {
+      "payload": {
+        "schemaVersion": 3,
+        "source": "MUCONT",
+        "generationId": "gen-9",
+        "publicationSequence": 9,
+        "generatedAt": "2026-12-15T00:00:00Z",
+        "documentVersion": 5,
+        "snapshot": {
+          "invoiceBatchId": "batch-b",
+          "invoiceNo": "INV-TEST",
+          "currency": "USD",
+          "invoiceTotal": "120.00",
+          "customers": [
+            {
+              "billingGroupId": "group-b",
+              "muledgerCustomerId": "customer-b",
+              "receivableOwnerUserId": "user-b",
+              "orderRefs": [
+                {
+                  "sourceOrderNo": "TEST-01",
+                  "displayOrderNo": "TEST-01",
+                  "binding": {
+                    "type": "MUCONT_SHARED_ALLOCATION",
+                    "id": "allocation-1"
+                  },
+                  "sharedSource": {
+                    "worklistRowId": "row-1",
+                    "sourceOwnerUserId": "user-a",
+                    "prepaymentPolicy": "EXCLUDE_SOURCE"
+                  },
+                  "goodsAmount": "70.00",
+                  "portionId": "invoice-line-1"
+                },
+                {
+                  "sourceOrderNo": "TEST-02",
+                  "displayOrderNo": "TEST-02",
+                  "goodsAmount": "40.00",
+                  "portionId": "invoice-line-2",
+                  "binding": {
+                    "type": "MUCONT_SHARED_ALLOCATION",
+                    "id": "allocation-2"
+                  },
+                  "sharedSource": {
+                    "worklistRowId": "row-2",
+                    "sourceOwnerUserId": "user-a",
+                    "prepaymentPolicy": "EXCLUDE_SOURCE"
+                  }
+                }
+              ],
+              "goodsAmount": "110.00",
+              "adjustmentAmount": "0.00",
+              "freightAmount": "10.00",
+              "totalAmount": "120.00"
+            }
+          ]
+        },
+        "plan": {
+          "planId": "plan-1",
+          "version": 1,
+          "hash": "f025ef1cd2b378137b320e542f3b55575634d86496ff099f3db0c4882647162e"
+        },
+        "customerSnapshots": [
+          {
+            "billingGroupId": "group-b",
+            "customerSnapshot": {
+              "mark": "TEST-B",
+              "name": "Buyer B",
+              "phone": null,
+              "city": null
+            }
+          }
+        ]
+      },
+      "payloadHash": "333fb331f454046c94e00f14b19a36c3eaa1a24a5b92a8b72b77f8a423af239a"
+    }
+  ],
+  "preview": {
+    "requestId": "cancel-001",
+    "invoiceBatchId": "batch-2",
+    "generationId": "gen-2",
+    "publicationSequence": 2,
+    "payloadHash": "d88576a1c89417054049885bfcbd9020b10981f1255a2d3813c983057c910a2d",
+    "actorAccountId": "branch-a"
+  },
+  "commit": {
+    "requestId": "cancel-001",
+    "invoiceBatchId": "batch-2",
+    "generationId": "gen-2",
+    "publicationSequence": 2,
+    "payloadHash": "d88576a1c89417054049885bfcbd9020b10981f1255a2d3813c983057c910a2d",
+    "actorAccountId": "branch-a",
+    "expectedRevision": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  },
+  "ready": {
+    "requestId": "cancel-001",
+    "invoiceBatchId": "batch-2",
+    "generationId": "gen-2",
+    "publicationSequence": 2,
+    "payloadHash": "d88576a1c89417054049885bfcbd9020b10981f1255a2d3813c983057c910a2d",
+    "actorAccountId": "branch-a",
+    "status": "READY",
+    "reasonCodes": [],
+    "ledgerRevision": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "receiptId": null,
+    "ledgerInvoiceNo": "TEST-2-LOCAL",
+    "receivableAmount": "11300.00"
+  },
+  "cancelled": {
+    "requestId": "cancel-001",
+    "invoiceBatchId": "batch-2",
+    "generationId": "gen-2",
+    "publicationSequence": 2,
+    "payloadHash": "d88576a1c89417054049885bfcbd9020b10981f1255a2d3813c983057c910a2d",
+    "actorAccountId": "branch-a",
+    "status": "CANCELLED",
+    "reasonCodes": [],
+    "ledgerRevision": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "receiptId": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  },
+  "blocked": {
+    "requestId": "cancel-001",
+    "invoiceBatchId": "batch-2",
+    "generationId": "gen-2",
+    "publicationSequence": 2,
+    "payloadHash": "d88576a1c89417054049885bfcbd9020b10981f1255a2d3813c983057c910a2d",
+    "actorAccountId": "branch-a",
+    "status": "BLOCKED",
+    "reasonCodes": [
+      "FUNDS_LINKED"
+    ],
+    "ledgerRevision": null,
+    "receiptId": null
+  },
+  "evidence": {
+    "invoiceBatchId": "batch-2",
+    "sourceState": "DELETED",
+    "publication": {
+      "generationId": "gen-2",
+      "publicationSequence": 2,
+      "payloadHash": "d88576a1c89417054049885bfcbd9020b10981f1255a2d3813c983057c910a2d"
+    },
+    "deletionAuditId": "audit-1"
+  },
+  "commitBlocked": {
+    "requestId": "cancel-001",
+    "invoiceBatchId": "batch-2",
+    "generationId": "gen-2",
+    "publicationSequence": 2,
+    "payloadHash": "d88576a1c89417054049885bfcbd9020b10981f1255a2d3813c983057c910a2d",
+    "actorAccountId": "branch-a",
+    "status": "BLOCKED",
+    "reasonCodes": [
+      "FUNDS_LINKED"
+    ],
+    "ledgerRevision": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "receiptId": null
+  },
+  "noReceipt": {
+    "requestId": "cancel-001",
+    "invoiceBatchId": "batch-2",
+    "generationId": "gen-2",
+    "publicationSequence": 2,
+    "payloadHash": "d88576a1c89417054049885bfcbd9020b10981f1255a2d3813c983057c910a2d",
+    "actorAccountId": "branch-a",
+    "status": "BLOCKED",
+    "reasonCodes": [
+      "NO_RECEIPT"
+    ],
+    "ledgerRevision": null,
+    "receiptId": null
+  }
+}

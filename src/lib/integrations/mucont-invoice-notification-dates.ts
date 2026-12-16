@@ -10,7 +10,7 @@ export async function prepareNotificationInvoiceDates(input: {
   if (!input.notificationIds?.length && !input.customerIds?.length) return;
   const eventWhere = { id: { in: input.notificationIds || [] } };
   const sources = await db.mucontInvoiceSource.findMany({ where: { invoice: {
-    AND: [input.invoiceWhere || {}, { OR: [
+    canceledAt: null, AND: [input.invoiceWhere || {}, { OR: [
       { emailNotifications: { some: eventWhere } },
       { orders: { some: { receipts: { some: { emailNotifications: { some: eventWhere } } } } } },
       ...(input.customerIds?.length ? [{ orders: { some: { customerId: { in: input.customerIds } } } }] : []),

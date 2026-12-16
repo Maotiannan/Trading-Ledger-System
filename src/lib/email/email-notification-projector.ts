@@ -394,7 +394,7 @@ async function loadInvoiceProjection(
       },
     },
   });
-  return invoice ? resolveInvoiceDateProjection(invoice) : null;
+  return invoice && !invoice.canceledAt ? resolveInvoiceDateProjection(invoice) : null;
 }
 
 async function markNotificationRowsForSourceRemoval(

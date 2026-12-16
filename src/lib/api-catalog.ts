@@ -13,6 +13,20 @@ export type ApiModule = {
 
 export const apiCatalog: ApiModule[] = [
   {
+    endpoint: "/api/integrations/mucont/v1/invoice-cancellations/{action}",
+    description: "Private delivery credential and live staff session; full invoice management only",
+    actions: [
+      { action: "preview", method: "POST", description: "Verify publication and show local invoice number, USD receivable and revision" },
+      { action: "commit", method: "POST", description: "Confirm exact preview or replay its decision" },
+      { action: "receipt", method: "POST", description: "Read only an existing exact cancellation receipt" },
+    ],
+  },
+  {
+    endpoint: "/api/invoice/{invoiceId}/cancellation",
+    description: "Administrator recovery of deleted source invoices with verified publication and deletion audit",
+    actions: [{ action: "verify", method: "POST", description: "Preview first; confirm with the same request ID and expected revision" }],
+  },
+  {
     endpoint: '/api/integrations/mucont/v2/order-conflicts',
     description: 'Service-authenticated, scoped, read-only batch lookup of formal financial orders',
     actions: [{ action: 'lookup', method: 'POST', description: 'Exact display ORDER conflicts and separate original-order hints; excludes pools and the current source batch',

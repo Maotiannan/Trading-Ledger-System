@@ -15,9 +15,7 @@ import {
   validateListPageSizePreference,
 } from '@/lib/list-page-size-preference';
 import type {
-  BranchPurgeTarget,
   PasswordFormState,
-  PurgeFormState,
   SettingsAuditEntry,
   SettingsAuditExportEntry,
   SettingsAuditFilterState,
@@ -47,12 +45,9 @@ export type SettingsActionDeps = {
   tx: SettingsActionText;
   userEmail?: string | null;
   canEditConfig: boolean;
-  canPurgeBranch: boolean;
   config: Record<string, string>;
   canViewAudit: boolean;
   userPreferences: UserPreferenceSettingsDraft;
-  branchPurgeTargets: BranchPurgeTarget[];
-  purgeForm: PurgeFormState;
   pwd: PasswordFormState;
   auditCursor: string | null;
   auditExportHistoryCursor: string | null;
@@ -73,10 +68,6 @@ export type SettingsActionDeps = {
   setUserPreferences: (value: UserPreferenceSettingsDraft) => void;
   setCanEditConfig: (value: boolean) => void;
   setCanViewAudit: (value: boolean) => void;
-  setCanPurgeBranch: (value: boolean) => void;
-  setBranchPurgeTargets: (value: BranchPurgeTarget[]) => void;
-  setPurgeModuleKeys: (value: string[]) => void;
-  setPurgingBranch: (value: boolean) => void;
   setSettingsAuditEntries: React.Dispatch<React.SetStateAction<SettingsAuditEntry[]>>;
   setSettingsAuditCursor: (value: string | null) => void;
   setSettingsAuditHasMore: (value: boolean) => void;
@@ -87,7 +78,6 @@ export type SettingsActionDeps = {
   setSettingsAuditExportHistoryLoadingMore: (value: boolean) => void;
   setSettingsAuditMeta: (value: SettingsAuditMeta) => void;
   setSettingsAuditFilters: React.Dispatch<React.SetStateAction<SettingsAuditFilterState>>;
-  setPurgeForm: React.Dispatch<React.SetStateAction<PurgeFormState>>;
   setPwd: (value: PasswordFormState) => void;
 };
 
@@ -95,11 +85,8 @@ export function useSettingsActions({
   tx,
   canEditConfig,
   canViewAudit,
-  canPurgeBranch,
   config,
-  branchPurgeTargets,
   userPreferences,
-  purgeForm,
   pwd,
   auditCursor,
   auditExportHistoryCursor,
@@ -120,10 +107,6 @@ export function useSettingsActions({
   setUserPreferences,
   setCanEditConfig,
   setCanViewAudit,
-  setCanPurgeBranch,
-  setBranchPurgeTargets,
-  setPurgeModuleKeys,
-  setPurgingBranch,
   setSettingsAuditEntries,
   setSettingsAuditCursor,
   setSettingsAuditHasMore,
@@ -134,7 +117,6 @@ export function useSettingsActions({
   setSettingsAuditExportHistoryLoadingMore,
   setSettingsAuditMeta,
   setSettingsAuditFilters,
-  setPurgeForm,
   setPwd,
 }: SettingsActionDeps) {
   const normalizeUserPreferences = useCallback((payload: unknown): UserPreferenceSettingsDraft => {
@@ -245,10 +227,6 @@ export function useSettingsActions({
     setCanEditConfig(nextState.canEditConfig);
     const nextCanViewAudit = nextState.canViewAudit;
     setCanViewAudit(nextCanViewAudit);
-    setCanPurgeBranch(nextState.canPurgeBranch);
-    const targets = nextState.branchPurgeTargets;
-    setBranchPurgeTargets(targets);
-    setPurgeModuleKeys(nextState.purgeModuleKeys);
     if (!nextCanViewAudit) {
       setSettingsAuditEntries([]);
       setSettingsAuditCursor(null);
@@ -257,11 +235,7 @@ export function useSettingsActions({
       setSettingsAuditExportHistoryCursor(null);
       setSettingsAuditExportHistoryHasMore(false);
     }
-    setPurgeForm((prev) => ({
-      ...prev,
-      targetUserId: targets.some((row) => row.id === prev.targetUserId) ? prev.targetUserId : (targets[0]?.id || ''),
-    }));
-  }, [setBranchPurgeTargets, setCanEditConfig, setCanPurgeBranch, setCanViewAudit, setConfig, setPurgeForm, setPurgeModuleKeys, setSettingsAuditCursor, setSettingsAuditEntries, setSettingsAuditExportHistoryCursor, setSettingsAuditExportHistoryEntries, setSettingsAuditExportHistoryHasMore, setSettingsAuditFilters, setSettingsAuditHasMore, setSettingsAuditMeta]);
+  }, [setCanEditConfig, setCanViewAudit, setConfig, setSettingsAuditCursor, setSettingsAuditEntries, setSettingsAuditExportHistoryCursor, setSettingsAuditExportHistoryEntries, setSettingsAuditExportHistoryHasMore, setSettingsAuditFilters, setSettingsAuditHasMore, setSettingsAuditMeta]);
 
   const requestText = useRequestText(tx);
   const loadUserPreferences = useCallback(async () => {
@@ -564,67 +538,6 @@ export function useSettingsActions({
     }
   }, [pwd, setError, setMessage, setPasswordLoading, setPwd, tx]);
 
-  const handlePurgeBranch = useCallback(async () => {
-    if (!canPurgeBranch) return;
-    if (!purgeForm.targetUserId || !purgeForm.password) {
-      setError(tx('请先选择账号并填写管理员密码', 'Please choose an account and enter admin password'));
-      setMessage(null);
-      return;
-    }
-    if (!Array.isArray(purgeForm.modules) || purgeForm.modules.length === 0) {
-      setError(tx('请至少选择一个清理模块', 'Please choose at least one purge module'));
-      setMessage(null);
-      return;
-    }
-    const target = branchPurgeTargets.find((row) => row.id === purgeForm.targetUserId);
-    if (!target) {
-      setError(tx('目标账号不存在', 'Target account not found'));
-      setMessage(null);
-      return;
-    }
-    const moduleLabelMap: Record<string, string> = {
-      invoice: 'invoice',
-      receipt: 'receipt',
-      detail: 'detail',
-      swift: 'swift',
-      customer: 'customer',
-      all: 'all',
-    };
-    const moduleText = purgeForm.modules.map((key) => moduleLabelMap[key] || key).join(', ');
-    const confirmed = window.confirm(
-      tx(
-        `确认清空 ${target.email} 分支数据？模块: ${moduleText}。该操作不可恢复。`,
-        `Confirm purging ${target.email}'s branch data? Modules: ${moduleText}. This cannot be undone.`,
-      ),
-    );
-    if (!confirmed) return;
-
-    setPurgingBranch(true);
-    setError(null);
-    setMessage(null);
-    try {
-      const result = await apiCall('settings', {
-        method: 'POST',
-        body: JSON.stringify({
-          action: 'purge-branch-data',
-          targetUserId: purgeForm.targetUserId,
-          password: purgeForm.password,
-          modules: purgeForm.modules,
-        }),
-      });
-      if (result.success) {
-        setMessage(result.message || tx('分支业务数据已清空', 'Branch business data has been purged'));
-        setPurgeForm((prev) => ({ ...prev, password: '' }));
-      } else {
-        setError(getApiErrorMessage(result, tx('清库失败', 'Purge failed')));
-      }
-    } catch (err) {
-      setError(getApiErrorMessage(err, tx('清库失败', 'Purge failed')));
-    } finally {
-      setPurgingBranch(false);
-    }
-  }, [branchPurgeTargets, canPurgeBranch, purgeForm, setError, setMessage, setPurgeForm, setPurgingBranch, tx]);
-
   return {
     loadSettings,
     loadUserPreferences,
@@ -632,7 +545,6 @@ export function useSettingsActions({
     handleSaveUserPreferences,
     handleTestOcrConfig,
     handleChangePassword,
-    handlePurgeBranch,
     loadSettingsAudit,
     loadSettingsAuditExportHistory,
     applyAuditFilters,

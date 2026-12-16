@@ -14,7 +14,15 @@ export default async function run(t) {
 
   const settingsBefore = await t.request('GET', '/api/settings', { expectedStatus: 200 });
   t.assertEqual(Boolean(settingsBefore.data?.data?.canEdit), true, 'admin can edit settings');
-  t.assertEqual(Boolean(settingsBefore.data?.data?.canPurgeBranch), true, 'admin can purge branch data');
+  for (const key of ['canPurgeBranch', 'branchPurgeTargets', 'purgeModuleKeys']) {
+    t.assertEqual(Object.hasOwn(settingsBefore.data.data, key), false, 'retired setting: ' + key);
+  }
+  const retired = await t.request('POST', '/api/settings', {
+    json: { action: 'purge-branch-data', modules: ['all'], targetUserId: 'synthetic' },
+    expectedStatus: 400,
+  });
+
+  t.assertEqual(retired.data?.code, 'INVALID_ACTION', 'branch purge is not a supported action');
 
   const nextTolerance = '7';
   const nextFeeLimit = '41';

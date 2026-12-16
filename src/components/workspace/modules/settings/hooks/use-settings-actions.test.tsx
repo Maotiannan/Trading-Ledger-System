@@ -2,7 +2,6 @@ import { act, renderHook } from '@testing-library/react';
 import { useSettingsActions } from './use-settings-actions';
 import type {
   PasswordFormState,
-  PurgeFormState,
   SettingsAuditEntry,
   SettingsAuditExportEntry,
   SettingsAuditFilterState,
@@ -43,7 +42,6 @@ const originalFetch = globalThis.fetch;
 
 describe('useSettingsActions', () => {
   const tx = (zh: string, _en: string) => zh;
-  let purgeFormState: PurgeFormState;
   let pwdState: PasswordFormState;
   let auditFiltersState: SettingsAuditFilterState;
   let auditMetaState: SettingsAuditMeta;
@@ -59,7 +57,6 @@ describe('useSettingsActions', () => {
     mockPeekPrefetchedApiResult.mockReset();
     mockPeekPrefetchedApiResult.mockReturnValue(null);
     mockRememberPrefetchedApiResult.mockClear();
-    purgeFormState = { targetUserId: 'sales-1', password: 'Admin@2026!', modules: ['customer'] };
     pwdState = { oldPassword: 'old-pass', newPassword: 'new-pass-1', confirmPassword: 'new-pass-1' };
     auditFiltersState = { actorQuery: '', settingKey: '', dateFrom: '', dateTo: '', pageSize: 20, exportLimit: 5000 };
     auditMetaState = { defaultPageSize: 20, maxPageSize: 100, maxExportRows: 5000, pageSizeOptions: [20, 50, 100], cursorMode: 'id' };
@@ -67,7 +64,6 @@ describe('useSettingsActions', () => {
     auditExportHistoryCursorState = null;
     auditEntriesState = [];
     auditExportHistoryEntriesState = [];
-    jest.spyOn(window, 'confirm').mockImplementation(() => true);
   });
 
   afterEach(() => {
@@ -85,7 +81,6 @@ describe('useSettingsActions', () => {
       userEmail: 'admin@example.com',
       canEditConfig: true,
       canViewAudit: true,
-      canPurgeBranch: true,
       userPreferences: {
         imageCompressionEnabled: true,
         imageCompressionQualityFloor: '0.3',
@@ -94,8 +89,6 @@ describe('useSettingsActions', () => {
         listPageSizes: DEFAULT_USER_LIST_PAGE_SIZE_PREFERENCE,
       },
       config: { DETAIL_RECEIPT_MATCH_TOLERANCE: '5' },
-      branchPurgeTargets: [{ id: 'sales-1', email: 'sales@example.com', name: 'Sales', level: 3, role: 'SALES', parentId: 'admin-1' }],
-      purgeForm: purgeFormState,
       pwd: pwdState,
       auditCursor: auditCursorState,
       auditExportHistoryCursor: auditExportHistoryCursorState,
@@ -116,10 +109,6 @@ describe('useSettingsActions', () => {
       setUserPreferences: jest.fn(),
       setCanEditConfig: jest.fn(),
       setCanViewAudit: jest.fn(),
-      setCanPurgeBranch: jest.fn(),
-      setBranchPurgeTargets: jest.fn(),
-      setPurgeModuleKeys: jest.fn(),
-      setPurgingBranch: jest.fn(),
       setSettingsAuditEntries: jest.fn((value: SettingsAuditEntry[] | ((prev: SettingsAuditEntry[]) => SettingsAuditEntry[])) => {
         auditEntriesState = typeof value === 'function' ? value(auditEntriesState) : value;
       }),
@@ -138,16 +127,13 @@ describe('useSettingsActions', () => {
       setSettingsAuditFilters: jest.fn((value: SettingsAuditFilterState | ((prev: SettingsAuditFilterState) => SettingsAuditFilterState)) => {
         auditFiltersState = typeof value === 'function' ? value(auditFiltersState) : value;
       }),
-      setPurgeForm: jest.fn((value: PurgeFormState | ((prev: PurgeFormState) => PurgeFormState)) => {
-        purgeFormState = typeof value === 'function' ? value(purgeFormState) : value;
-      }),
       setPwd: jest.fn((value: PasswordFormState) => {
         pwdState = value;
       }),
     };
   }
 
-  it('loads settings and selects a valid purge target', async () => {
+  it('loads settings', async () => {
     const deps = createDeps();
     mockApiCall.mockResolvedValueOnce({
       success: true,
@@ -155,9 +141,6 @@ describe('useSettingsActions', () => {
         settings: { DETAIL_RECEIPT_MATCH_TOLERANCE: '8' },
         canEdit: true,
         canViewAudit: true,
-        canPurgeBranch: true,
-        branchPurgeTargets: [{ id: 'sales-2', email: 'sales2@example.com', name: 'Sales 2', level: 3, role: 'SALES', parentId: 'admin-1' }],
-        purgeModuleKeys: ['customer', 'invoice', 'all'],
         auditCapabilities: { defaultPageSize: 20, maxPageSize: 80, maxExportRows: 1200, pageSizeOptions: [20, 50, 80], cursorMode: 'id' },
       },
     });
@@ -171,9 +154,6 @@ describe('useSettingsActions', () => {
     expect(deps.setConfig).toHaveBeenCalledWith({ DETAIL_RECEIPT_MATCH_TOLERANCE: '8' });
     expect(deps.setCanEditConfig).toHaveBeenCalledWith(true);
     expect(deps.setCanViewAudit).toHaveBeenCalledWith(true);
-    expect(deps.setCanPurgeBranch).toHaveBeenCalledWith(true);
-    expect(deps.setBranchPurgeTargets).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ id: 'sales-2' })]));
-    expect(purgeFormState.targetUserId).toBe('sales-2');
     expect(auditMetaState).toEqual({ defaultPageSize: 20, maxPageSize: 80, maxExportRows: 1200, pageSizeOptions: [20, 50, 80], cursorMode: 'id' });
     expect(auditFiltersState.exportLimit).toBe(1200);
   });
@@ -186,9 +166,6 @@ describe('useSettingsActions', () => {
         settings: { DETAIL_RECEIPT_MATCH_TOLERANCE: '6' },
         canEdit: true,
         canViewAudit: true,
-        canPurgeBranch: true,
-        branchPurgeTargets: [{ id: 'sales-cached', email: 'cached@example.com', name: 'Cached', level: 3, role: 'SALES', parentId: 'admin-1' }],
-        purgeModuleKeys: ['customer'],
         auditCapabilities: { defaultPageSize: 20, maxPageSize: 50, maxExportRows: 500, pageSizeOptions: [20, 50], cursorMode: 'id' },
       },
     });
@@ -198,9 +175,6 @@ describe('useSettingsActions', () => {
         settings: { DETAIL_RECEIPT_MATCH_TOLERANCE: '7' },
         canEdit: true,
         canViewAudit: true,
-        canPurgeBranch: true,
-        branchPurgeTargets: [{ id: 'sales-fresh', email: 'fresh@example.com', name: 'Fresh', level: 3, role: 'SALES', parentId: 'admin-1' }],
-        purgeModuleKeys: ['customer', 'invoice'],
         auditCapabilities: { defaultPageSize: 20, maxPageSize: 60, maxExportRows: 600, pageSizeOptions: [20, 60], cursorMode: 'id' },
       },
     });
@@ -224,9 +198,6 @@ describe('useSettingsActions', () => {
         settings: { DETAIL_RECEIPT_MATCH_TOLERANCE: '8' },
         canEdit: true,
         canViewAudit: false,
-        canPurgeBranch: true,
-        branchPurgeTargets: [],
-        purgeModuleKeys: ['customer'],
         auditCapabilities: { defaultPageSize: 20, maxPageSize: 100, maxExportRows: 5000, pageSizeOptions: [20, 50, 100], cursorMode: 'id' },
       },
     });
@@ -269,7 +240,6 @@ describe('useSettingsActions', () => {
       pageSize: 999,
       exportLimit: 999999,
     };
-    purgeFormState = { targetUserId: 'missing-target', password: 'Admin@2026!', modules: ['customer'] };
     const deps = createDeps();
     mockApiCall.mockResolvedValueOnce({
       success: true,
@@ -277,9 +247,6 @@ describe('useSettingsActions', () => {
         settings: { DETAIL_RECEIPT_MATCH_TOLERANCE: '8' },
         canEdit: true,
         canViewAudit: true,
-        canPurgeBranch: true,
-        branchPurgeTargets: [{ id: 'sales-2', email: 'sales2@example.com', name: 'Sales 2', level: 3, role: 'SALES', parentId: 'admin-1' }],
-        purgeModuleKeys: ['customer'],
         auditCapabilities: { defaultPageSize: 0, maxPageSize: 0, maxExportRows: -1, pageSizeOptions: ['bad'], cursorMode: 'unexpected' },
       },
     });
@@ -299,7 +266,6 @@ describe('useSettingsActions', () => {
     });
     expect(auditFiltersState.pageSize).toBe(100);
     expect(auditFiltersState.exportLimit).toBe(1);
-    expect(purgeFormState.targetUserId).toBe('sales-2');
   });
 
   it('blocks password change when confirmation mismatches', async () => {
@@ -315,28 +281,6 @@ describe('useSettingsActions', () => {
     expect(mockApiCall).not.toHaveBeenCalled();
   });
 
-  it('purges branch after confirmation and clears password field', async () => {
-    const deps = createDeps();
-    mockApiCall.mockResolvedValueOnce({ success: true, message: 'purged' });
-    const { result } = renderHook(() => useSettingsActions(deps));
-
-    await act(async () => {
-      await result.current.handlePurgeBranch();
-    });
-
-    expect(mockApiCall).toHaveBeenCalledWith('settings', expect.objectContaining({
-      method: 'POST',
-      body: JSON.stringify({
-        action: 'purge-branch-data',
-        targetUserId: 'sales-1',
-        password: 'Admin@2026!',
-        modules: ['customer'],
-      }),
-    }));
-    expect(deps.setMessage).toHaveBeenCalledWith('purged');
-    expect(purgeFormState.password).toBe('');
-  });
-
   it('saves config and reports backend message', async () => {
     const deps = createDeps();
     mockApiCall
@@ -347,9 +291,6 @@ describe('useSettingsActions', () => {
           settings: { DETAIL_RECEIPT_MATCH_TOLERANCE: '7' },
           canEdit: true,
           canViewAudit: true,
-          canPurgeBranch: true,
-          branchPurgeTargets: deps.branchPurgeTargets,
-          purgeModuleKeys: ['customer', 'invoice', 'all'],
           auditCapabilities: auditMetaState,
         },
       })
@@ -883,21 +824,6 @@ describe('useSettingsActions', () => {
     expect(deps.setAuditExporting).not.toHaveBeenCalledWith(true);
   });
 
-  it('blocks purge when target or password is missing', async () => {
-    const deps = createDeps();
-    const { result } = renderHook(() => useSettingsActions({
-      ...deps,
-      purgeForm: { targetUserId: '', password: '', modules: [] },
-    }));
-
-    await act(async () => {
-      await result.current.handlePurgeBranch();
-    });
-
-    expect(deps.setError).toHaveBeenCalledWith('请先选择账号并填写管理员密码');
-    expect(mockApiCall).not.toHaveBeenCalled();
-  });
-
   it('blocks password change when fields are incomplete', async () => {
     pwdState = { oldPassword: '', newPassword: 'new-pass-1', confirmPassword: '' };
     const deps = createDeps();
@@ -922,52 +848,6 @@ describe('useSettingsActions', () => {
     });
 
     expect(deps.setError).toHaveBeenCalledWith('密码修改失败');
-  });
-
-  it('blocks purge when no purge modules are selected', async () => {
-    const deps = createDeps();
-    const { result } = renderHook(() => useSettingsActions({
-      ...deps,
-      purgeForm: { targetUserId: 'sales-1', password: 'Admin@2026!', modules: [] },
-    }));
-
-    await act(async () => {
-      await result.current.handlePurgeBranch();
-    });
-
-    expect(deps.setError).toHaveBeenCalledWith('请至少选择一个清理模块');
-    expect(mockApiCall).not.toHaveBeenCalled();
-  });
-
-  it('blocks purge when selected target is missing from current branch list', async () => {
-    const deps = createDeps();
-    const { result } = renderHook(() => useSettingsActions({
-      ...deps,
-      purgeForm: { targetUserId: 'missing', password: 'Admin@2026!', modules: ['customer'] },
-    }));
-
-    await act(async () => {
-      await result.current.handlePurgeBranch();
-    });
-
-    expect(deps.setError).toHaveBeenCalledWith('目标账号不存在');
-    expect(mockApiCall).not.toHaveBeenCalled();
-  });
-
-  it('surfaces purge api failure through shared error mapper', async () => {
-    const deps = createDeps();
-    mockApiCall.mockResolvedValueOnce({ success: false, error: 'boom' });
-
-    const { result } = renderHook(() => useSettingsActions(deps));
-
-    await act(async () => {
-      await result.current.handlePurgeBranch();
-    });
-
-    expect(mockApiCall).toHaveBeenCalledWith('settings', expect.any(Object));
-    expect(deps.setError).toHaveBeenCalledWith('boom');
-    expect(deps.setPurgingBranch).toHaveBeenCalledWith(true);
-    expect(deps.setPurgingBranch).toHaveBeenLastCalledWith(false);
   });
 
   it('surfaces save config backend failures through shared mapper', async () => {
@@ -998,21 +878,6 @@ describe('useSettingsActions', () => {
     expect(deps.setError).toHaveBeenCalledWith('保存请求失败');
     expect(deps.setSavingConfig).toHaveBeenCalledWith(true);
     expect(deps.setSavingConfig).toHaveBeenLastCalledWith(false);
-  });
-
-  it('surfaces purge request exceptions through shared error mapper', async () => {
-    const deps = createDeps();
-    mockApiCall.mockRejectedValueOnce(new Error('purge request failed'));
-
-    const { result } = renderHook(() => useSettingsActions(deps));
-
-    await act(async () => {
-      await result.current.handlePurgeBranch();
-    });
-
-    expect(deps.setError).toHaveBeenCalledWith('purge request failed');
-    expect(deps.setPurgingBranch).toHaveBeenCalledWith(true);
-    expect(deps.setPurgingBranch).toHaveBeenLastCalledWith(false);
   });
 
   it('loads user image compression preferences from the user-preferences view', async () => {

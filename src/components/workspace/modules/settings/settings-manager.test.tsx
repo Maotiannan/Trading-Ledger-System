@@ -27,7 +27,6 @@ jest.mock('./components', () => {
   const actual = jest.requireActual('./components');
   return {
     ...actual,
-    BranchPurgeCard: () => <div>BranchPurgeBody</div>,
     CustomerAnalyticsSettingsCard: () => <div>CustomerAnalyticsSettingsBody</div>,
     DashboardSettingsCard: () => <div>DashboardSettingsBody</div>,
     ExcelTokenCard: () => <div>ExcelTokenBody</div>,
@@ -110,14 +109,6 @@ describe('SettingsManager', () => {
       setCanEditConfig: jest.fn(),
       canViewAudit: true,
       setCanViewAudit: jest.fn(),
-      canPurgeBranch: true,
-      setCanPurgeBranch: jest.fn(),
-      branchPurgeTargets: [],
-      setBranchPurgeTargets: jest.fn(),
-      purgeModuleKeys: [],
-      setPurgeModuleKeys: jest.fn(),
-      purgingBranch: false,
-      setPurgingBranch: jest.fn(),
       auditLoading: false,
       setAuditLoading: jest.fn(),
       auditLoadingMore: false,
@@ -144,14 +135,11 @@ describe('SettingsManager', () => {
       setSettingsAuditMeta: jest.fn(),
       settingsAuditFilters: { actorQuery: '', settingKey: '', dateFrom: '', dateTo: '', pageSize: 20, exportLimit: 5000 },
       setSettingsAuditFilters: jest.fn(),
-      purgeForm: { accountId: '', password: '', confirmText: '' },
-      setPurgeForm: jest.fn(),
       pwd: { oldPassword: '', newPassword: '', confirmPassword: '' },
       setPwd: jest.fn(),
       updateConfigField: jest.fn(),
       updateUserPreferenceField: jest.fn(),
       updateDashboardLayoutPreference: jest.fn(),
-      togglePurgeModule: jest.fn(),
     });
     mockUseSettingsActions.mockReturnValue({
       loadSettings: jest.fn(),
@@ -164,13 +152,13 @@ describe('SettingsManager', () => {
       handleSaveUserPreferences: jest.fn(),
       handleTestOcrConfig: jest.fn(),
       handleChangePassword: jest.fn(),
-      handlePurgeBranch: jest.fn(),
       exportSettingsAudit: jest.fn(),
     });
   });
 
   it('renders collapsible sections and hides non-default bodies until expanded', () => {
     render(<SettingsManager />);
+    expect(screen.queryByText(/分支清理|Branch Purge/i)).not.toBeInTheDocument();
 
     expect(screen.getByText('PasswordSettingsBody')).toBeInTheDocument();
     expect(screen.queryByText('UserManagerBody')).not.toBeInTheDocument();

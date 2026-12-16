@@ -1,7 +1,6 @@
 import { UserRole } from '@prisma/client';
 import { db } from '@/lib/db';
 import {
-  purgeBranchBusinessData,
   purgeBusinessData,
   testSettingsOcr,
   updateCurrentUserPreferences,
@@ -15,7 +14,6 @@ import {
   listSystemSettingsAuditExportLogs,
   listSystemSettingsAuditLogs,
 } from '@/lib/settings-read-service';
-import { verifyPassword } from '@/lib/auth';
 import { testOcrConnectivity } from '@/lib/ocr';
 import { recordAuditEvent } from '@/lib/audit';
 import {
@@ -54,10 +52,6 @@ jest.mock('@/lib/db', () => ({
     auditLog: { deleteMany: jest.fn(), findMany: jest.fn() },
     $transaction: jest.fn(),
   },
-}));
-
-jest.mock('@/lib/auth', () => ({
-  verifyPassword: jest.fn(),
 }));
 
 jest.mock('@/lib/ocr', () => ({
@@ -182,7 +176,6 @@ const mockDb = db as unknown as {
 
 const mockGetSystemSettingsWithDefaults = getSystemSettingsWithDefaults as jest.Mock;
 const mockInvalidateSystemSettingsCache = invalidateSystemSettingsCache as jest.Mock;
-const mockVerifyPassword = verifyPassword as jest.Mock;
 const mockTestOcrConnectivity = testOcrConnectivity as jest.Mock;
 const mockRecordAuditEvent = recordAuditEvent as jest.Mock;
 
@@ -223,19 +216,14 @@ describe('settings-service', () => {
     });
   });
 
-  it('lists editable settings and branch purge targets for admin', async () => {
-    mockDb.user.findMany.mockResolvedValueOnce([
-      { id: 'sales-1', email: 'sales@example.com', name: 'Sales', level: 3, role: UserRole.SALES, parentId: 'admin-1' },
-    ]);
-
+  it('lists editable settings without a branch directory for admin', async () => {
     const result = await listSettings(makeUser());
 
     expect(result.settings.SWIFT_MAX_FEE_PER_COPY).toBe('40');
     expect(result.settings).not.toHaveProperty('SWIFT_WARNING_TOLERANCE');
     expect(result.canEdit).toBe(true);
+    expect(mockDb.user.findMany).not.toHaveBeenCalled();
     expect(result.canViewAudit).toBe(true);
-    expect(result.canPurgeBranch).toBe(true);
-    expect(result.branchPurgeTargets).toHaveLength(1);
     expect(result.auditCapabilities).toEqual({
       defaultPageSize: 20,
       maxPageSize: 100,
@@ -249,7 +237,6 @@ describe('settings-service', () => {
       actorId: 'admin-1',
       metadata: expect.objectContaining({
         editableKeyCount: 16,
-        branchPurgeTargetCount: 1,
         canEdit: true,
         canViewAudit: true,
       }),
@@ -271,14 +258,11 @@ describe('settings-service', () => {
 
     expect(result.canEdit).toBe(false);
     expect(result.canViewAudit).toBe(false);
-    expect(result.canPurgeBranch).toBe(false);
-    expect(result.branchPurgeTargets).toEqual([]);
     expect(mockDb.user.findMany).not.toHaveBeenCalled();
     expect(mockRecordAuditEvent).toHaveBeenCalledWith(expect.objectContaining({
       action: 'SYSTEM_SETTINGS_VIEW',
       actorId: 'sales-1',
       metadata: expect.objectContaining({
-        branchPurgeTargetCount: 0,
         canEdit: false,
         canViewAudit: false,
       }),
@@ -952,7 +936,6 @@ describe('settings-service', () => {
       SETTINGS_AUDIT_MAX_PAGE_SIZE: '0',
       SETTINGS_AUDIT_EXPORT_MAX_ROWS: '-9',
     });
-    mockDb.user.findMany.mockResolvedValueOnce([]);
 
     const result = await listSettings(makeUser());
 
@@ -1166,124 +1149,6 @@ describe('settings-service', () => {
       code: 'FORBIDDEN',
       status: 403,
     });
-  });
-
-  it('rejects branch purge when target or password is missing', async () => {
-    await expect(purgeBranchBusinessData(makeUser(), {
-      targetUserId: 'sales-1',
-      password: '',
-      modules: ['all'],
-    })).rejects.toMatchObject({
-      code: 'BAD_REQUEST',
-      message: '缺少目标账号或密码',
-    });
-  });
-
-  it('rejects branch purge when selected modules resolve to empty set', async () => {
-    await expect(purgeBranchBusinessData(makeUser(), {
-      targetUserId: 'sales-1',
-      password: 'Admin@2026!',
-      modules: ['unknown-module'],
-    })).rejects.toMatchObject({
-      code: 'BAD_REQUEST',
-      message: '至少选择一个清理模块',
-    });
-  });
-
-  it('rejects branch purge when admin password is wrong', async () => {
-    mockDb.user.findUnique.mockResolvedValueOnce({ id: 'admin-1', password: 'hashed' });
-    mockVerifyPassword.mockResolvedValueOnce(false);
-
-    await expect(purgeBranchBusinessData(makeUser(), {
-      targetUserId: 'sales-1',
-      password: 'bad-password',
-      modules: ['all'],
-    })).rejects.toMatchObject({
-      code: 'BAD_REQUEST',
-      message: '密码错误',
-    });
-  });
-
-  it('rejects branch purge when target account does not exist', async () => {
-    mockDb.user.findUnique
-      .mockResolvedValueOnce({ id: 'admin-1', password: 'hashed' })
-      .mockResolvedValueOnce(null);
-    mockVerifyPassword.mockResolvedValueOnce(true);
-
-    await expect(purgeBranchBusinessData(makeUser(), {
-      targetUserId: 'missing-user',
-      password: 'Admin@2026!',
-      modules: ['invoice'],
-    })).rejects.toMatchObject({
-      code: 'RESOURCE_NOT_FOUND',
-      message: '目标账户不存在',
-    });
-  });
-
-  it('purges only the requested branch modules when a subset is selected', async () => {
-    mockDb.user.findUnique
-      .mockResolvedValueOnce({ id: 'admin-1', password: 'hashed' })
-      .mockResolvedValueOnce({ id: 'sales-1', role: UserRole.SALES, email: 'sales@example.com', name: 'Sales', level: 3 });
-    mockVerifyPassword.mockResolvedValueOnce(true);
-    mockDb.user.findMany.mockResolvedValueOnce([
-      { id: 'admin-1', parentId: null },
-      { id: 'sales-1', parentId: 'admin-1' },
-      { id: 'user-1', parentId: 'sales-1' },
-    ]);
-    mockDb.order.findMany.mockResolvedValueOnce([{ id: 'order-1', invoiceId: 'invoice-1' }]);
-    mockDb.invoice.findMany.mockResolvedValueOnce([{ id: 'invoice-1' }]);
-    mockDb.receipt.findMany.mockResolvedValueOnce([{ id: 'receipt-1' }]);
-    mockDb.detail.findMany.mockResolvedValueOnce([{ id: 'detail-1' }]);
-    mockDb.swift.findMany.mockResolvedValueOnce([{ id: 'swift-1', detailId: 'detail-1' }]);
-    mockDb.customer.findMany.mockResolvedValueOnce([{ id: 'customer-1' }]);
-
-    const result = await purgeBranchBusinessData(makeUser(), {
-      targetUserId: 'sales-1',
-      password: 'Admin@2026!',
-      modules: ['invoice', 'swift'],
-    });
-
-    expect(result.data.modules).toEqual(['invoice', 'swift']);
-    expect(mockDb.swift.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['swift-1'] } } });
-    expect(mockDb.order.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['order-1'] } } });
-    expect(mockDb.invoice.deleteMany).toHaveBeenCalled();
-    expect(mockDb.detail.deleteMany).not.toHaveBeenCalled();
-    expect(mockDb.customer.deleteMany).not.toHaveBeenCalled();
-  });
-
-  it('purges selected branch modules and preserves settings/users', async () => {
-    mockDb.user.findUnique
-      .mockResolvedValueOnce({ id: 'admin-1', password: 'hashed' })
-      .mockResolvedValueOnce({ id: 'sales-1', role: UserRole.SALES, email: 'sales@example.com', name: 'Sales', level: 3 });
-    mockVerifyPassword.mockResolvedValueOnce(true);
-    mockDb.user.findMany
-      .mockResolvedValueOnce([
-        { id: 'admin-1', parentId: null },
-        { id: 'sales-1', parentId: 'admin-1' },
-        { id: 'user-1', parentId: 'sales-1' },
-      ]);
-    mockDb.order.findMany.mockResolvedValueOnce([{ id: 'order-1', invoiceId: 'invoice-1' }]);
-    mockDb.invoice.findMany.mockResolvedValueOnce([{ id: 'invoice-2' }]);
-    mockDb.receipt.findMany.mockResolvedValueOnce([{ id: 'receipt-1' }]);
-    mockDb.detail.findMany.mockResolvedValueOnce([{ id: 'detail-1' }]);
-    mockDb.swift.findMany.mockResolvedValueOnce([{ id: 'swift-1', detailId: 'detail-1' }]);
-    mockDb.customer.findMany.mockResolvedValueOnce([{ id: 'customer-1' }]);
-
-    const result = await purgeBranchBusinessData(makeUser(), {
-      targetUserId: 'sales-1',
-      password: 'Admin@2026!',
-      modules: ['all'],
-    });
-
-    expect(result.data.modules).toEqual(['invoice', 'receipt', 'detail', 'swift', 'customer']);
-    expect(mockDb.detailItem.updateMany).toHaveBeenCalled();
-    expect(mockDb.receipt.updateMany).toHaveBeenCalled();
-    expect(mockDb.balanceTransfer.deleteMany).toHaveBeenCalled();
-    expect(mockDb.swift.deleteMany).toHaveBeenCalled();
-    expect(mockDb.invoice.deleteMany).toHaveBeenCalled();
-    expect(mockDb.customer.deleteMany).toHaveBeenCalled();
-    expect(mockDb.deletionRequest.deleteMany).toHaveBeenCalled();
-    expect(mockDb.auditLog.deleteMany).toHaveBeenCalled();
   });
 
   it('rejects OCR testing for non-admin', async () => {

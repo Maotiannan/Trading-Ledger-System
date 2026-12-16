@@ -48,13 +48,13 @@ jest.mock('@/lib/settings-write-service', () => {
   const actual = jest.requireActual('@/lib/settings-write-service');
   return {
     ...actual,
-    purgeBranchBusinessData: jest.fn(),
     purgeBusinessData: jest.fn(),
     testSettingsOcr: jest.fn(),
     updateSystemSettings: jest.fn(),
   };
 });
 
+import { purgeBusinessData } from '@/lib/settings-write-service';
 import { GET, POST } from '@/app/api/settings/route';
 import { db } from '@/lib/db';
 import { DEFAULT_DASHBOARD_LAYOUT } from '@/lib/dashboard-layout-preference';
@@ -79,6 +79,15 @@ describe('settings route user preferences branch', () => {
 
   afterEach(() => {
     consoleErrorSpy.mockRestore();
+  });
+
+  it('rejects the retired branch action without falling back to a full purge', async () => {
+    const response = await POST({
+      headers: { get: () => 'application/json' },
+      text: async () => JSON.stringify({ action: 'purge-branch-data', modules: ['all'] }),
+    } as never);
+    expect(response.status).toBe(400);
+    expect(purgeBusinessData).not.toHaveBeenCalled();
   });
 
   it('returns current user preferences for user-preferences view', async () => {

@@ -75,7 +75,7 @@ jobs:
         id: build
         if: steps.inputs.outputs.candidate == 'true'
         run: |
-          BUILD_MEMORY_BYTES=3221225472 bash scripts/profile/build-arm64.sh
+          BUILD_MEMORY_BYTES=4294967296 bash scripts/profile/build-arm64.sh
           docker tag ledger-profile:run ledger-profile:candidate
       - name: Measure baseline
         if: ${{ inputs.release_only != true && !cancelled() && (steps.build.outcome == 'success' || steps.build.outcome == 'skipped' || steps.build.outcome == 'failure') }}

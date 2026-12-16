@@ -74,8 +74,10 @@ function sweepExpiredRateLimitKeys(now: number): void {
 function buildRateLimitKey(
   bucket: RateLimitBucket,
   request: NextRequest,
-  options: { currentUser?: CurrentUser | null; identityHint?: string | null },
+  options: { currentUser?: CurrentUser | null; identityHint?: string | null; staffKey?: string },
 ): string {
+  // A trusted service proxy has no per-browser IP. Do not trust forwarded headers here.
+  if (options.staffKey) return `${bucket}:staff:${options.staffKey}`;
   const ip = getClientIp(request);
   if (options.currentUser?.id) {
     return `${bucket}:user:${options.currentUser.id}:ip:${ip}`;
@@ -99,7 +101,7 @@ export function getRateLimitStoreSizeForDiagnostics(): number {
 export async function enforceRateLimit(
   bucket: RateLimitBucket,
   request: NextRequest,
-  options: { currentUser?: CurrentUser | null; identityHint?: string | null } = {},
+  options: { currentUser?: CurrentUser | null; identityHint?: string | null; staffKey?: string } = {},
 ): Promise<void> {
   const config = bucketConfigs[bucket];
   const [windowMs, max] = await Promise.all([

@@ -3,7 +3,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { runInTransaction, type DbTransactionClient } from '@/lib/transaction';
-import { staffSelect, staffSnapshot } from './policy';
+import { staffSelect, staffSnapshot, type StaffSnapshot } from './policy';
 
 export function staffConfigured() {
   return [process.env.MUCONT_STAFF_SERVICE_TOKEN, process.env.MUCONT_STAFF_CALLBACK_URL,
@@ -57,11 +57,17 @@ export async function exchangeCode(body:unknown) {
     if (intent.fingerprint!==digest(challenge)) throw new StaffDenied();
     const consumed=await tx.mutationIntent.updateMany({where:{id,kind:codeKind,completed:false},data:{completed:true}});
     if (consumed.count!==1) throw new StaffDenied();
-    const session=opaque(), expires=Date.now()+7*86400000;
-    await tx.mutationIntent.create({data:{id:digest(session),actorId:snapshot.userId,kind:sessionKind,fingerprint:id,
-      result:{version:snapshot.sessionVersion,expires}}});
-    return {session,expiresAt:new Date(expires).toISOString(),snapshot};
+    return issueStaffSession(tx,snapshot,id);
   });
+}
+
+export async function issueStaffSession(tx: DbTransactionClient, snapshot: StaffSnapshot, fingerprint = digest(opaque())) {
+  const session = opaque(), expires = Date.now() + 7 * 86400000;
+  await tx.mutationIntent.create({data:{
+    id:digest(session), actorId:snapshot.userId, kind:sessionKind, fingerprint,
+    result:{version:snapshot.sessionVersion, expires},
+  }});
+  return {session, expiresAt:new Date(expires).toISOString(), snapshot};
 }
 
 export function staffSession(tx:DbTransactionClient,session:string|null) {

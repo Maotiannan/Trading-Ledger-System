@@ -42,6 +42,16 @@ describe('rate-limit', () => {
     jest.useRealTimers();
   });
 
+  it('isolates staff identities and ignores forwarded IP rotation', async () => {
+    const hit = (staffKey: string, realIp: string) => enforceRateLimit('login', makeRequest({realIp}), {staffKey});
+    await hit('login:a', '10.0.0.1');
+    await hit('login:a', '10.0.0.2');
+    await expect(hit('login:a', '10.0.0.3')).rejects.toMatchObject({status:429});
+    await hit('login:b', '10.0.0.3');
+    await hit('password:a', '10.0.0.3');
+    await enforceRateLimit('login', makeRequest(), {identityHint:'a'});
+  });
+
   it('allows requests below the bucket limit', async () => {
     await expect(enforceRateLimit('login', makeRequest(), { identityHint: 'user@example.com' })).resolves.toBeUndefined();
     await expect(enforceRateLimit('login', makeRequest(), { identityHint: 'user@example.com' })).resolves.toBeUndefined();

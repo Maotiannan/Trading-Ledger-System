@@ -332,8 +332,9 @@ export async function resetManagedUserPassword(
 }
 
 export async function changeCurrentUserPassword(
-  currentUser: CurrentUser,
+  currentUser: Pick<CurrentUser, 'id'>,
   input: { oldPassword: string; newPassword: string },
+  revalidate?: (tx: Prisma.TransactionClient) => Promise<void>,
 ) {
   const oldPassword = String(input.oldPassword || '');
   const newPassword = String(input.newPassword || '');
@@ -359,6 +360,7 @@ export async function changeCurrentUserPassword(
 
   const hashedPassword = await hashPassword(newPassword);
   await runInTransaction(async (tx) => {
+    await revalidate?.(tx);
     const changed = await tx.user.updateMany({ where: { id: currentUser.id, password: userWithPassword.password, disabledAt: null },
       data: { password: hashedPassword, sessionVersion: { increment: 1 } } });
     if (changed.count !== 1) throw createApiError({ code: 'CONFLICT', status: 409, message: '账号或密码已变化，请重新登录' });

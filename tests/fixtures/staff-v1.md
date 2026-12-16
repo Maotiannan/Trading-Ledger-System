@@ -1,6 +1,21 @@
-# staff.v1 (proposed integration contract)
+# staff.v1
 
-Browser: Cont creates a random single-use state and verifier stored against a host-only login attempt; redirect to Ledger GET authorize as in the fixture. No return URL input. Ledger authenticates locally (including Cont-only), then redirects only to the configured absolute Cont callback (fixed path /platform/auth/staff/callback). Cont verifies state before exchanging the code (60 seconds, single use, S256); never send verifier or session in URLs. Strip callback query immediately; no third-party subresources. A cancelled/denied request returns error + original state. Password changes open Ledger /staff/password at top level with no password passing through Cont. No shared cookie domain. Access to the Ledger app requires ledgerAccess, not merely a valid SSO cookie.
+Cont signs in locally. Only its backend sends JSON over HTTPS with the existing service bearer.
+POST login without X-Staff-Session (Ledger email and password, no user ID) returns the same
+session envelope as exchange. POST password requires X-Staff-Session and only oldPassword
+and newPassword (at least 8 characters). On success discard all local credentials for
+this account and require sign-in again. Both sites reject old versions. Ordinary logout
+affects only the local session; never forward a Ledger cookie or send the user to Ledger.
+Cont must check browser origin/CSRF, throttle trusted client sources and never log bodies,
+cookies, bearer, handles or validation input. Server calls omit Origin, Cookie, Sec-Fetch-Site
+and query parameters. Responses are no-store. Per-process throttling uses Ledger login
+settings with separate normalized account and password-change user buckets, not proxy IP.
+
+Errors are {error:{code}}: 400 INVALID_REQUEST / INVALID_OLD_PASSWORD, 401 AUTH_REQUIRED
+(bad login or expired password-change session), 403 ACCESS_DENIED, 429 RATE_LIMITED,
+503 UNAVAILABLE. No fallback to shared login or local passwords.
+
+Legacy browser compatibility only: Cont creates a random single-use state and verifier stored against a host-only login attempt; redirect to Ledger GET authorize as in the fixture. No return URL input. Ledger authenticates locally (including Cont-only), then redirects only to the configured absolute Cont callback (fixed path /platform/auth/staff/callback). Cont verifies state before exchanging the code (60 seconds, single use, S256); never send verifier or session in URLs. Strip callback query immediately; no third-party subresources. A cancelled/denied request returns error + original state. Password changes open Ledger /staff/password at top level with no password passing through Cont. No shared cookie domain. Access to the Ledger app requires ledgerAccess, not merely a valid SSO cookie.
 
 Server: paths relative to backchannel.base; POST JSON, bare responses, no cache. Dedicated service bearer plus X-Staff-Session except exchange. The session is a random handle stored server-side only; the browser holds only the local site's HttpOnly Secure session cookie. Introspect before every operation, including download, delivery and background execution; fail closed on unknown version, unavailable authority, expired session, 401, 403 or missing capability. Logout revokes the handle. Password/reset, disablement, changed grants or role invalidate old versions. Never authorize by email, generic service identity or caller-supplied user ID.
 

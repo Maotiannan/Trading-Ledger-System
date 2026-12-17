@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { ArrowLeftRight } from 'lucide-react';
+import { ArrowLeftRight, ChevronDown } from 'lucide-react';
+import { ApprovalSection } from '../../deletions/approval-section';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -70,7 +71,7 @@ function Summary({ p, tx }: { p: Preview; tx: Text }) {
         </div>
       )}
       {p.returned !== '0.00' && (
-        <p className="text-amber-900">
+        <p className="text-amber-900 dark:text-amber-300">
           {tx('退回未匹配池或原预付款', 'Returned to unmatched funds or original credit')}: ${p.returned}
         </p>
       )}
@@ -406,15 +407,16 @@ export function RelocationInbox({ tx }: { tx: Text }) {
       canReview: boolean;
       currentDue?: string;
       changed: boolean;
-    })[]
-  >([]);
+    })[] | null
+  >(null);
   const [error, setError] = useState('');
   const [busy, wait] = useState(false);
   useEffect(() => {
     let live = true;
     void apiCall('order-relocation?action=inbox', { cache: 'no-store' })
       .then((r) => {
-        if (live && Array.isArray(r.data)) setRows(r.data);
+        if (!Array.isArray(r.data)) throw r;
+        if (live) setRows(r.data);
       })
       .catch((e) => {
         if (live) setError(getApiErrorMessage(e, '订单转移失败 / Relocation failed'));
@@ -427,47 +429,60 @@ export function RelocationInbox({ tx }: { tx: Text }) {
     wait(true);
     setError('');
     try {
-      await post({ action, requestId });
+      const result = await post({ action, requestId });
+      if (result?.status !== (action === 'approve' ? 'APPLIED' : 'REJECTED')) throw result;
       invalidateLedgerData();
-      setRows(rows.filter((r) => r.requestId !== requestId));
+      setRows(current => current?.filter(r => r.requestId !== requestId) ?? null);
     } catch (e) {
       setError(getApiErrorMessage(e, '订单转移失败 / Relocation failed'));
     } finally {
       wait(false);
     }
   }
-  if (!rows.length && !error) return null;
   return (
-    <section className="space-y-2 rounded-xl border p-4">
-      <h3>{tx('订单转移审批', 'Order relocations')}</h3>
-      {error && <p role="alert">{error}</p>}
-      {rows.map((r) => (
-        <div key={r.requestId} className="space-y-2">
-          <p>
-            {r.requester} · {formatAppDate(r.createdAt)} · {r.note}
-          </p>
-          <Summary tx={tx} p={r.preview} />
-          {r.changed && (
-            <p role="alert">
-              {tx(
-                '账务已变化，请拒绝后重新申请。当前整单未付',
-                'Payments changed. Reject and resubmit. Current total due',
-              )}
-              : ${r.preview.previousDue} → ${r.currentDue ?? '—'}
+    <ApprovalSection title={tx('订单转移审批', 'Order relocations')} icon={ArrowLeftRight}
+      pending={rows?.length ?? null} alert={error}>
+      {!error && !rows?.length && (
+        <p className="p-5 text-sm text-muted-foreground">
+          {rows ? tx('暂无待审批的订单转移', 'No pending order relocations') : tx('加载中…', 'Loading…')}
+        </p>
+      )}
+      {rows?.map((r, index) => (
+        <details key={r.requestId} open={index === 0} className="group border-b px-4 last:border-b-0 sm:px-6 [overflow-wrap:anywhere]">
+          <summary className="flex cursor-pointer list-none items-center gap-3 py-4 focus-visible:outline-ring">
+            <span className="min-w-0 flex-1">
+              <strong>{r.preview.orderNo}</strong>
+              <span className="mt-1 block text-sm text-muted-foreground">
+                {descriptions(tx)[r.preview.kind as Operation]} · {r.preview.originalMark} → {r.preview.targetMark}
+              </span>
+            </span>
+            <span className="font-semibold tabular-nums">${money(r.preview.amount)}</span>
+            <ChevronDown aria-hidden className="size-4 shrink-0 group-open:rotate-180" />
+          </summary>
+          <div className="space-y-3 pb-5">
+            <p className="text-sm text-muted-foreground">
+              {tx('申请人', 'Requester')} {r.requester} · {formatAppDate(r.createdAt)}{r.note && ' · ' + r.note}
             </p>
-          )}
-          {r.canReview && (
-            <div className="flex gap-2">
-              <Button disabled={busy || r.changed} onClick={() => void decide(r.requestId, 'approve')}>
-                {tx('批准', 'Approve')}
-              </Button>
-              <Button disabled={busy} variant="outline" onClick={() => void decide(r.requestId, 'reject')}>
-                {tx('拒绝', 'Reject')}
-              </Button>
-            </div>
-          )}
-        </div>
+            <Summary tx={tx} p={r.preview} />
+            {r.changed && (
+              <p role="alert" className="text-sm font-medium text-destructive">
+                {tx('账务已变化，请拒绝后重新申请。当前整单未付', 'Payments changed. Reject and resubmit. Current total due')}
+                : ${r.preview.previousDue} → ${r.currentDue ?? '—'}
+              </p>
+            )}
+            {r.canReview && (
+              <div className="grid grid-cols-2 gap-3 sm:ml-auto sm:max-w-xs">
+                <Button className="min-h-11" disabled={busy} variant="outline" onClick={() => void decide(r.requestId, 'reject')}>
+                  {tx('拒绝', 'Reject')}
+                </Button>
+                <Button className="min-h-11" disabled={busy || r.changed} onClick={() => void decide(r.requestId, 'approve')}>
+                  {tx('批准', 'Approve')}
+                </Button>
+              </div>
+            )}
+          </div>
+        </details>
       ))}
-    </section>
+    </ApprovalSection>
   );
 }

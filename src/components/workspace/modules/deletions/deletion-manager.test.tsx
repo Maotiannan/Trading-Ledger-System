@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { DeletionManager } from './deletion-manager';
+import { apiCall as relocationApi } from '@/components/workspace/api/client';
 import { apiCall, useUiText } from '@/components/workspace/shared';
 import { useStore } from '@/lib/store';
 
@@ -129,6 +130,47 @@ describe('DeletionManager approval pagination', () => {
 
   afterEach(() => {
     jest.useRealTimers();
+  });
+
+  it('uses five independent sections, not the filtered or paginated count', async () => {
+    render(<DeletionManager />);
+    await act(async () => { jest.runOnlyPendingTimers(); });
+    expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(5);
+    const empty = screen.getByRole('button', { name: '订单转移审批 0' });
+    expect(empty).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(empty);
+    expect(screen.getByText('暂无待审批的订单转移')).toBeVisible();
+    const pending = screen.getByRole('button', { name: '删除申请 7' });
+    expect(pending).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.change(screen.getByLabelText('搜索 删除申请'), { target: { value: 'reason-2' } });
+    fireEvent.click(screen.getByLabelText('查询 删除申请'));
+    expect(screen.queryByText('reason-1')).toBeNull();
+    fireEvent.click(pending);
+    expect(screen.getByText('reason-2')).not.toBeVisible();
+    fireEvent.click(pending);
+    expect(screen.getByText('reason-2')).toBeVisible();
+    expect(pending).toHaveTextContent('7');
+  });
+
+  it('keeps changed relocations visible for rejection and removes a completed request', async () => {
+    const preview = { kind: 'PART', orderNo: 'ORDER-01', invoiceNo: 'INV-01', originalMark: 'OLD', targetMark: 'NEW',
+      amount: '25.00', previousDue: '50.00', paid: '10.00', due: '50.00', before: '50.00', after: '25.00',
+      targetBefore: '0.00', targetAfter: '25.00', receipts: ['R-01'], returned: '0.00' };
+    (relocationApi as jest.Mock).mockResolvedValueOnce({ success: true, data: [{
+      requestId: 'move-01', preview, requester: 'Demo', createdAt: '2026-12-01', changed: true, currentDue: '40.00', canReview: true,
+    }] }).mockResolvedValueOnce({ success: true, data: { status: 'REJECTED' } });
+    render(<DeletionManager />);
+    await act(async () => { jest.runOnlyPendingTimers(); });
+    const header = screen.getByRole('button', { name: '订单转移审批 1' });
+    expect(header).toHaveAttribute('aria-expanded', 'true');
+    const section = within(document.getElementById(header.getAttribute('aria-controls')!)!);
+    expect(section.getByText(/OLD → NEW/)).toBeVisible();
+    expect(section.getByText('收据: R-01')).toBeVisible();
+    expect(section.getByRole('alert')).toHaveTextContent('$50.00 → $40.00');
+    expect(section.getByRole('button', { name: '批准' })).toBeDisabled();
+    await act(async () => { fireEvent.click(section.getByRole('button', { name: '拒绝' })); });
+    expect(header).toHaveTextContent('0');
+    expect(header).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('shows the three values for a conflict and leaves rejection available', async () => {

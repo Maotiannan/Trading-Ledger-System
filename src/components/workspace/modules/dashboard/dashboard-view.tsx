@@ -3,6 +3,8 @@
 import React, { useState, useEffect, useCallback, useRef, useSyncExternalStore } from 'react';
 import { useRequestText } from '@/components/workspace/hooks/use-request-text';
 import { useStore } from '@/lib/store';
+import Link from 'next/link';
+import { getWorkspacePath } from '@/components/workspace/routes';
 import { useLocale, useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -131,6 +133,7 @@ type DashboardSummary = {
   pendingReceiptsAmount: number;
   waitingSwift: number;
   pendingDeletion: number;
+  pendingRelocations?: number;
   recentReceipts: Array<{
     id: string;
     orderNo: string | null;
@@ -159,7 +162,7 @@ function DashboardContent() {
   const t = useTranslations('dashboard');
   const tx = useUiText();
   const requestText = useRequestText(tx);
-  const { invoices, receipts, details, deletionRequests, user } = useStore();
+  const { invoices, receipts, details, user } = useStore();
   const dashboardRequestGuard = useLatestRequestGuard();
   const customerSearchRequestGuard = useLatestRequestGuard();
   const customerHistoryRequestGuard = useLatestRequestGuard();
@@ -257,7 +260,6 @@ function DashboardContent() {
   const pendingReceiptsAmount = summary?.pendingReceiptsAmount
     ?? receipts.filter(r => r.status === 'SR_Received').reduce((sum, receipt) => sum + Number(receipt.usd || 0), 0);
   const waitingSwift = summary?.waitingSwift ?? details.filter(d => d.status === 'Waiting_SWIFT').length;
-  const pendingDeletion = summary?.pendingDeletion ?? deletionRequests.filter(d => d.status === 'PENDING').length;
   const recentReceipts = summary?.recentReceipts ?? receipts.slice(0, 5).map((receipt) => ({
     id: receipt.id,
     orderNo: receipt.orderNo,
@@ -320,7 +322,7 @@ function DashboardContent() {
     },
     'pending-approvals': {
       label: tx('待审批', 'Pending Approvals'),
-      value: pendingDeletion,
+      value: summary?.pendingDeletion ?? '—',
       color: 'text-red-600',
     },
   };
@@ -550,8 +552,10 @@ function DashboardContent() {
     }
     const stat = statCards[cardId];
     if (stat) {
-      return (
-        <Card className="min-w-0 gap-3 py-4">
+      const approvals = cardId === 'pending-approvals';
+      const relocations = summary?.pendingRelocations;
+      const card = (
+        <Card className="h-full min-w-0 gap-3 py-4">
           <CardHeader className="px-4">
             <CardDescription>{stat.label}</CardDescription>
           </CardHeader>
@@ -560,9 +564,18 @@ function DashboardContent() {
             {stat.subValue && (
               <p className="whitespace-nowrap text-right text-lg font-semibold">{stat.subValue}</p>
             )}
+            {approvals && user?.role === 'ADMIN' && relocations != null && (
+              <p className="basis-full text-sm text-muted-foreground">
+                {tx(`其中订单转移 ${relocations} 笔`, `Including ${relocations} order relocation${relocations === 1 ? '' : 's'}`)}
+              </p>
+            )}
           </CardContent>
         </Card>
       );
+      return approvals && (user?.role === 'ADMIN' || user?.role === 'SALES')
+        ? <Link href={getWorkspacePath('deletions')} prefetch={false}
+            className="block min-w-0 rounded-xl hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring">{card}</Link>
+        : card;
     }
 
     if (cardId === 'released-unpaid-invoices') {

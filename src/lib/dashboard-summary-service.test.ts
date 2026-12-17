@@ -1,8 +1,10 @@
 import { db } from '@/lib/db';
 import { getDashboardSummary } from '@/lib/dashboard-summary-service';
+import { relocationInbox } from '@/lib/relocation/service';
 import { getOwnerVisibleIds } from '@/lib/resource-visibility';
 import { repairOrderBalanceCacheIfNeeded } from '@/lib/order-balance-service';
 
+jest.mock('@/lib/relocation/service', () => ({ relocationInbox: jest.fn() }));
 jest.mock('@/lib/db', () => ({
   db: {
     invoice: {
@@ -42,6 +44,7 @@ jest.mock('@/lib/resource-visibility', () => ({
   buildInvoiceVisibilityWhere: jest.fn(() => ({})),
   buildOrderVisibilityWhere: jest.fn(() => ({})),
   buildReceiptVisibilityWhere: jest.fn(() => ({})),
+  buildSwiftVisibilityWhere: jest.fn(() => ({})),
   getOwnerVisibleIds: jest.fn(),
 }));
 
@@ -73,7 +76,8 @@ describe('dashboard-summary-service', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     jest.spyOn(Date, 'now').mockReturnValue(new Date('2026-05-08T00:00:00.000Z').getTime());
-    mockGetOwnerVisibleIds.mockResolvedValue(['admin-1']);
+    mockGetOwnerVisibleIds.mockResolvedValue(['admin-1', 'sales-1']);
+    (relocationInbox as jest.Mock).mockResolvedValue([{ canReview: true }, { canReview: false }, { canReview: true }]);
     mockDb.invoice.count.mockResolvedValue(3);
     mockDb.receipt.count.mockResolvedValue(1);
     mockDb.receipt.aggregate.mockResolvedValue({ _sum: { usd: 9876.5 } });
@@ -93,6 +97,14 @@ describe('dashboard-summary-service', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('does not count relocation submissions as reviews for non-admins', async () => {
+    mockDb.invoice.findMany.mockResolvedValue([]);
+    const summary = await getDashboardSummary({ ...makeUser(), id: 'user-1', role: 'USER', level: 4 } as never);
+    expect(relocationInbox).not.toHaveBeenCalled();
+    expect(summary.pendingRelocations).toBe(0);
+    expect(mockDb.deletionRequest.count).toHaveBeenCalledWith({ where: { status: 'PENDING', requestedBy: 'user-1' } });
   });
 
   it('returns released unpaid invoices and uppercase customer outstanding groups', async () => {
@@ -158,7 +170,9 @@ describe('dashboard-summary-service', () => {
     expect(summary.pendingReceiptsAmount).toBe(9876.5);
     expect(summary.pendingReceipts).toBe(2);
     expect(mockDb.receipt.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { status: 'SR_Received' } }));
-    expect(summary.pendingDeletion).toBe(5);
+    expect(relocationInbox).toHaveBeenCalledWith(makeUser());
+    expect(summary.pendingRelocations).toBe(2);
+    expect(summary.pendingDeletion).toBe(7);
     expect(mockDb.invoice.findMany).toHaveBeenCalledWith(expect.objectContaining({
       select: expect.objectContaining({
         orders: expect.objectContaining({
@@ -169,9 +183,10 @@ describe('dashboard-summary-service', () => {
       }),
     }));
     expect(mockDb.deletionRequest.count).toHaveBeenCalledWith({ where: { status: 'PENDING' } });
-    expect(mockDb.receiptEditRequest.count).toHaveBeenCalledWith({ where: { status: 'PENDING' } });
-    expect(mockDb.detailEditRequest.count).toHaveBeenCalledWith({ where: { status: 'PENDING' } });
-    expect(mockDb.swiftEditRequest.count).toHaveBeenCalledWith({ where: { status: 'PENDING' } });
+    const pending = { status: 'PENDING', requestedBy: { in: ['sales-1'] } };
+    expect(mockDb.receiptEditRequest.count).toHaveBeenCalledWith({ where: { ...pending, receipt: {} } });
+    expect(mockDb.detailEditRequest.count).toHaveBeenCalledWith({ where: { ...pending, detail: {} } });
+    expect(mockDb.swiftEditRequest.count).toHaveBeenCalledWith({ where: { ...pending, swift: {} } });
     expect(summary.releasedInvoices).toEqual([
       {
         id: 'invoice-1',

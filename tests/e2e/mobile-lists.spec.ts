@@ -13,7 +13,8 @@ const rows = Array.from({length: 12}, (_, i) => {
     invoice: {id:order.id,invNo:'INV-'+suffix, invAmount:12500, invBalance:7500, orders:[order], deleteRevision:i%2 ? undefined : 'fixture',
       source:i%2 ? {metadataStale:i===9, canDownloadBillOfLading:true, canResync:true} : null, shipDate:date, releaseDate:date},
     receipt: {id:order.id,receiptNo:'00100'+suffix, orderNo:order.orderNo, customerMark:order.customerMark, usd:12500,
-      balanceAfter:7500, payer:'Barry '+suffix, createdAt:date, status:'SR_Received', needsCustomerFix:i===8},
+      balanceAfter:7500, payer:'Barry '+suffix, createdAt:date, status:'SR_Received', needsCustomerFix:i===8,
+      imageUrl:'/upload/images/synthetic.jpg'},
   };
 });
 
@@ -25,6 +26,9 @@ for (const language of ['zh','en']) for (const section of ['invoice','orders','r
     await page.context().addCookies([{url:baseURL!,name:'NEXT_LOCALE',value:language}]);
     await page.route('**/api/**', route => {
       const endpoint = new URL(route.request().url()).pathname.slice(5);
+      if (endpoint === 'receipt' && new URL(route.request().url()).searchParams.get('action') === 'preview-image') {
+        return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="300"/>' });
+      }
       if (endpoint === 'invoice' && route.request().method() !== 'GET') {
         const body = route.request().postDataJSON();
         invoiceWrites.push(body ?? route.request().method());
@@ -67,7 +71,21 @@ for (const language of ['zh','en']) for (const section of ['invoice','orders','r
       if (language==='zh' && width===844) expect.soft(metrics.complete).toBeGreaterThanOrEqual(3);
       if (language==='zh' && width===1024) expect.soft(metrics.complete).toBeGreaterThanOrEqual(section==='invoice'?6:7);
       expect.soft(await first.innerText()).toContain('12,500');
-      if (section!=='invoice' && width<1280) {
+      if (section==='receipt' && width<1280) {
+        const more = first.locator('[data-more]');
+        await expect(more).toHaveText('');
+        await expect(more).toHaveAccessibleName(/更多操作|More actions/);
+        const rect = (await more.boundingBox())!;
+        const row = (await first.boundingBox())!;
+        expect(rect.width).toBeGreaterThanOrEqual(44);
+        expect(rect.height).toBeGreaterThanOrEqual(44);
+        expect(row.x + row.width - rect.x - rect.width).toBeLessThanOrEqual(12);
+        expect(row.y + row.height - rect.y - rect.height).toBeLessThanOrEqual(8);
+        expect(await first.innerText()).not.toMatch(/Barry|MK10/);
+        await expect(first.locator('time')).toHaveCSS('font-size', '12px');
+        await expect(first.getByText(language==='zh'?'已登记收款':'Receipt recorded', {exact:true}).last()).toBeVisible();
+      }
+      if (section==='orders' && width<1280) {
         const lines = await first.locator('[data-more]').evaluate(button => {
           const range = document.createRange();
           range.selectNodeContents(button);
@@ -79,7 +97,7 @@ for (const language of ['zh','en']) for (const section of ['invoice','orders','r
     }
     expect(requests).toBe(count);
     const primary = await first.innerText();
-    for (const field of section==='invoice' ? ['INV-10','7,500','2026'] : section==='orders' ? ['PPM-10','Barry','5,000','2026'] : ['0010010','PPM-10','Barry','7,500','2026']) {
+    for (const field of section==='invoice' ? ['INV-10','7,500','2026'] : section==='orders' ? ['PPM-10','Barry','5,000','2026'] : ['0010010','PPM-10','7,500','2026']) {
       expect(primary).toContain(field);
     }
     const search = page.locator('main input[placeholder]:visible').first();
@@ -93,8 +111,25 @@ for (const language of ['zh','en']) for (const section of ['invoice','orders','r
     await button.focus();
     await button.press('Enter');
     await expect(button).toHaveAttribute('aria-expanded','true');
-    await expect(first.getByText(section==='invoice'?'PPM-10':section==='orders'?'Note 10':language==='zh'?'修改收据':'Edit receipt',{exact:true})).toBeVisible();
-    await expect(first.getByRole('button',{name:/删除|Delete|Request deletion/i}).first()).toBeVisible();
+    const details = section==='receipt' ? page.getByRole('dialog') : first;
+    await expect(details.getByText(section==='invoice'?'PPM-10':section==='orders'?'Note 10':language==='zh'?'修改收据':'Edit receipt',{exact:true})).toBeVisible();
+    await expect(details.getByRole('button',{name:/删除|Delete|Request deletion/i}).first()).toBeVisible();
+    if (section==='receipt') {
+      await expect(details.getByText('MK10')).toBeVisible();
+      await expect(details.getByText('Barry 10')).toBeVisible();
+      await expect.poll(async () => Math.round((await details.boundingBox())!.y + (await details.boundingBox())!.height)).toBe(844);
+      await page.screenshot({path:info.outputPath('receipt-sheet.png')});
+      await page.keyboard.press('Escape');
+      await expect(details).toBeHidden();
+      await expect(button).toBeFocused();
+      await button.click();
+      await details.getByRole('button', { name: /查看图片|View image/ }).click();
+      const preview = page.getByRole('dialog', { name: /收据图片|Receipt image/i });
+      await expect(preview.getByRole('img')).toBeVisible();
+      await expect(preview.getByRole('link', { name: /查看原图|View original/ })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(preview).toBeHidden();
+    }
     for (const width of [320, 768, 1440, 390]) {
       await page.setViewportSize({width,height:844});
       await expect(page.locator('main input[placeholder]:visible').first()).toHaveValue('PPM');
@@ -102,7 +137,7 @@ for (const language of ['zh','en']) for (const section of ['invoice','orders','r
       expect(await page.locator('main').evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
     }
     await expect(button).toBeInViewport();
-    await expect(button).toHaveAttribute('aria-expanded','true');
+    await expect(button).toHaveAttribute('aria-expanded',section==='receipt'?'false':'true');
     expect(requests).toBe(callsAfterSearch);
     if (section==='orders') await expect(first.getByRole('checkbox')).toBeChecked();
     if (section==='invoice') {
@@ -139,3 +174,50 @@ for (const language of ['zh','en']) for (const section of ['invoice','orders','r
     }
   });
 }
+
+test('approval card includes relocations and opens the five inbox sections', async ({ page, baseURL }, info) => {
+  await page.context().addCookies([{url:baseURL!, name:'NEXT_LOCALE', value:'zh'}]);
+  await page.setViewportSize({width:390, height:844});
+  const preview = { kind:'PART', orderNo:'DEMO-07', invoiceNo:'INV-10', originalMark:'ALFA', targetMark:'BETA',
+    amount:'500.00', paid:'200.00', due:'800.00', before:'800.00', after:'300.00',
+    targetBefore:'0.00', targetAfter:'500.00', receipts:[], returned:'0.00' };
+  let pending = true;
+  await page.route('**/api/**', route => {
+    const req = route.request();
+    const endpoint = new URL(req.url()).pathname.slice(5);
+    let data: unknown = [];
+    if (endpoint==='auth') data = {id:'fixture', role:'ADMIN', level:2, name:'Admin', email:'fixture@example.com'};
+    if (endpoint==='dashboard') data = { invoiceCount:12, unpaidTotal:3400, pendingReceipts:3, pendingReceiptsAmount:1200,
+      waitingSwift:1, pendingDeletion:Number(pending), pendingRelocations:Number(pending), recentReceipts:[], recentDetails:[] };
+    if (endpoint==='order-relocation' && req.method()==='POST') {
+      expect(req.postDataJSON()).toEqual({action:'approve',requestId:'request-1'});
+      pending = false;
+      data = {status:'APPLIED'};
+    } else if (endpoint==='order-relocation' && pending) {
+      data = [{requestId:'request-1', preview, createdAt:date, requester:'Demo', note:'客户确认', canReview:true, changed:false}];
+    }
+    return route.fulfill({json:{success:true,data}});
+  });
+  await page.goto('/dashboard');
+  const card = page.getByRole('link', { name:/待审批 1 其中订单转移 1 笔/ });
+  await expect(card).toBeVisible();
+  await page.screenshot({path:info.outputPath('dashboard.png')});
+  await card.click();
+  const main = page.locator('main');
+  const header = main.getByRole('button',{name:/订单转移审批/});
+  await expect(header).toHaveAttribute('aria-expanded','true');
+  await expect(main.getByRole('heading',{level:3})).toHaveCount(5);
+  await expect(main.getByText(/ALFA → BETA/)).toBeVisible();
+  await expect(main.getByRole('button',{name:'删除申请 0'})).toHaveAttribute('aria-expanded','false');
+  for (const width of [390,320,1440,390]) {
+    await page.setViewportSize({width,height:844});
+    await expect(main.getByRole('button',{name:'批准'})).toBeVisible();
+    expect(await main.evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
+    await page.screenshot({path:info.outputPath('approval-'+width+'.png')});
+  }
+  await main.getByRole('button',{name:'批准'}).click();
+  await expect(header).toHaveAttribute('aria-expanded','false');
+  await expect(header).toHaveText('订单转移审批0');
+  await page.goBack();
+  await expect(page.getByRole('link',{ name:/待审批 0 其中订单转移 0 笔/ })).toBeVisible();
+});

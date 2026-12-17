@@ -177,7 +177,7 @@ export const apiCatalog: ApiModule[] = [
     endpoint: '/api/dashboard',
     description: 'Read account-scoped dashboard summary and optional bank-transfer SWIFT card data',
     actions: [
-      { action: 'summary', method: 'GET', description: 'Load the standard dashboard summary' },
+      { action: 'summary', method: 'GET', description: 'Load dashboard summary. pendingDeletion includes pendingRelocations; do not add the subtotal again.' },
       { action: 'bank-transfer-swifts', method: 'GET', description: 'Load 20 visible bank-transfer SWIFT rows and totals for all matching rows', bodyExample: { query: 'action=bank-transfer-swifts&page=1' } },
     ],
   },

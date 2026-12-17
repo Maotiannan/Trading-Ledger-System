@@ -37,7 +37,7 @@
   .list .actions { grid-column: 1 / -1; }
   .list .actions > div { flex-wrap: wrap; }
   .list .extra { display: none; }
-  .list tr:has([aria-expanded=true][data-more]) .extra { display: block; grid-column: 1 / -1; }
+  .orders tr:has([aria-expanded=true][data-more]) .extra { display: block; grid-column: 1 / -1; }
   .list .note { white-space: pre-wrap; }
   .list .client > div {
     display: inline;
@@ -53,20 +53,39 @@
   .orders .pi { grid-area: 3 / 2 / 4 / 3; }
   .orders .date { grid-area: 3 / 1 / 4 / 2; }
   .orders .more { grid-area: 3 / 3 / 4 / 4; justify-self: end; }
-  .receipts tr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 58px; }
+  .receipts tr {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px;
+    padding-block: 9px 2px;
+  }
+  .receipts .number { grid-area: 1 / 1; font-size: 15px; }
   .receipts .money { grid-column: 2 / 4; }
   .receipts .order { grid-area: 2 / 1; }
-  .receipts .payer { grid-area: 3 / 1 / 4 / 3; }
-  .receipts .more { grid-area: 3 / 3 / 5 / 4; }
-  .receipts .date { grid-area: 4 / 2; text-align: right; }
-  .receipts .status { grid-area: 4 / 1; }
-  .receipts .status details { min-width: 0; }
-  .receipts summary { min-height: 36px; }
+  .receipts .desktop, .receipts .payer, .receipts .date { display: none; }
+  .receipts .more { grid-area: 3 / 3; place-self: end; }
+  .receipts td.more button[data-more] {
+    width: 44px;
+    min-height: 44px;
+    justify-content: end;
+    padding: 8px 2px 0;
+    margin-block: -4px -2px;
+  }
+  .receipts .status { grid-area: 3 / 1 / 4 / 3; }
+  .receipts .metadata {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 8px;
+    font-size: 12px;
+    padding-top: 4px;
+    color: var(--muted-foreground);
+  }
+  .metadata time { white-space: nowrap; }
+  .metadata time::before { content: '·'; margin-right: 8px; }
   .pool td:last-child { grid-column: 1 / -1; }
   .pool td > div { white-space: normal; }
 }
 @container workspace (width >= 1120px) {
-  .more, .mobile { display: none; }
+  .more, .mobile, .metadata { display: none; }
 }
 
 @container workspace (width >= 1120px) {
@@ -96,12 +115,12 @@
   .orders .money { grid-area: 1 / 3; }
   .orders .money[data-label] { grid-area: 1 / 4; }
   .orders .pi { grid-area: 2 / 4; justify-self: end; }
-  .orders .more, .receipts .more { grid-area: 1 / 5 / 3 / 6; }
+  .orders .more { grid-area: 1 / 5 / 3 / 6; }
+  .list.receipts tr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto 44px; }
   .receipts .number { grid-area: 1 / 1; }
   .receipts .order { grid-area: 1 / 2; }
   .receipts .money { grid-area: 1 / 3; }
   .receipts .money[data-label] { grid-area: 2 / 3; }
-  .receipts .status { grid-area: 1 / 4; }
-  .receipts .date { grid-area: 2 / 4; }
-  .receipts .payer { grid-area: 2 / 1 / 3 / 3; }
+  .receipts .status { grid-area: 2 / 1 / 3 / 3; }
+  .receipts .more { grid-area: 1 / 4 / 3 / 5; }
 }

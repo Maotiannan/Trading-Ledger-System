@@ -12,12 +12,14 @@ import { compareStoredOrderBalance, effectiveReceiptAmount } from '@/lib/order-b
 import { receiptTransferAmountSelect } from '@/lib/prepayments/balance-select';
 import { addMoney } from '@/lib/money';
 import { logger } from '@/lib/logger';
+import { relocationInbox } from '@/lib/relocation/service';
 import type { CurrentUser } from '@/lib/request-auth';
 import {
   buildDetailVisibilityWhere,
   buildInvoiceVisibilityWhere,
   buildOrderVisibilityWhere,
   buildReceiptVisibilityWhere,
+  buildSwiftVisibilityWhere,
   getOwnerVisibleIds,
 } from '@/lib/resource-visibility';
 
@@ -28,6 +30,7 @@ export type DashboardSummary = {
   pendingReceiptsAmount: number;
   waitingSwift: number;
   pendingDeletion: number;
+  pendingRelocations: number;
   recentReceipts: Array<{
     id: string;
     orderNo: string | null;
@@ -56,6 +59,10 @@ export async function getDashboardSummary(currentUser: CurrentUser): Promise<Das
   const receiptWhere = buildReceiptVisibilityWhere(ownerIds);
   const detailWhere = buildDetailVisibilityWhere(ownerIds);
   const orderWhere = buildOrderVisibilityWhere(ownerIds);
+  // Pending edits in the inbox are for descendants, not ancestors or the manager themself.
+  const requestedBy = currentUser.role === 'ADMIN'
+    ? { in: ownerIds.filter(id => id !== currentUser.id) }
+    : currentUser.id;
 
   const [
     invoiceCount,
@@ -68,6 +75,7 @@ export async function getDashboardSummary(currentUser: CurrentUser): Promise<Das
     pendingReceiptEditRequests,
     pendingDetailEditRequests,
     pendingSwiftEditRequests,
+    pendingRelocations,
   ] = await Promise.all([
     db.invoice.count({ where: invoiceWhere }),
     db.invoice.findMany({
@@ -110,10 +118,16 @@ export async function getDashboardSummary(currentUser: CurrentUser): Promise<Das
         _count: { select: { items: true } },
       },
     }),
-    db.deletionRequest.count({ where: { status: DeletionStatus.PENDING } }),
-    db.receiptEditRequest.count({ where: { status: ReceiptEditRequestStatus.PENDING } }),
-    db.detailEditRequest.count({ where: { status: DetailEditRequestStatus.PENDING } }),
-    db.swiftEditRequest.count({ where: { status: SwiftEditRequestStatus.PENDING } }),
+    db.deletionRequest.count({ where: {
+      status: DeletionStatus.PENDING,
+      ...(currentUser.role === 'USER' ? { requestedBy: currentUser.id } : {}),
+    } }),
+    db.receiptEditRequest.count({ where: { status: ReceiptEditRequestStatus.PENDING, requestedBy, receipt: receiptWhere } }),
+    db.detailEditRequest.count({ where: { status: DetailEditRequestStatus.PENDING, requestedBy, detail: detailWhere } }),
+    db.swiftEditRequest.count({ where: { status: SwiftEditRequestStatus.PENDING, requestedBy, swift: buildSwiftVisibilityWhere(ownerIds) } }),
+    currentUser.role === 'ADMIN'
+      ? relocationInbox(currentUser).then(rows => rows.filter(row => row.canReview).length)
+      : 0,
   ]);
 
   const withDates = await refreshSourceInvoiceDateRows(visibleInvoices);
@@ -144,7 +158,9 @@ export async function getDashboardSummary(currentUser: CurrentUser): Promise<Das
     pendingDeletion: pendingDeletionRequests
       + pendingReceiptEditRequests
       + pendingDetailEditRequests
-      + pendingSwiftEditRequests,
+      + pendingSwiftEditRequests
+      + pendingRelocations,
+    pendingRelocations,
     recentReceipts: recentReceipts.map((receipt) => ({
       id: receipt.id,
       orderNo: receipt.orderNo,

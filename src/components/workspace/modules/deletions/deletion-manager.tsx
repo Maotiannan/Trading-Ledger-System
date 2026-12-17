@@ -5,7 +5,8 @@ import { useRequestText } from '@/components/workspace/hooks/use-request-text';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useStore } from '@/lib/store';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
+import { ApprovalSection } from './approval-section';
+import { invalidateLedgerData } from '../dashboard/ledger-data-revalidation';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -18,9 +19,10 @@ import { formatOrderNameDisplay, formatUsdAmount } from '@/lib/display-format';
 import type { ReceiptEditRequestRow } from '@/lib/receipt-edit-types';
 import type { DetailEditRequestRow } from '@/lib/detail-edit-types';
 import type { SwiftEditRequestRow } from '@/lib/swift-edit-types';
-import { Check, Loader2, X } from 'lucide-react';
+import { Check, FilePenLine, Landmark, Loader2, ReceiptText, Trash2, X } from 'lucide-react';
 
 const APPROVAL_PAGE_SIZE = 5;
+const pendingCount = (rows: { status: string }[]) => rows.filter(row => row.status === 'PENDING').length;
 type ApprovalSectionKey = 'deletions' | 'receiptEdits' | 'detailEdits' | 'swiftEdits';
 
 type ApprovalSectionFilter = {
@@ -111,6 +113,7 @@ export function DeletionManager() {
       const body = endpoint === 'deletion' ? { action: decision, requestId } : { action: 'review-edit', requestId, decision };
       const result = await apiCall(endpoint, { method: 'POST', body: JSON.stringify(body) });
       if (!result.success) throw result;
+      if (decision === 'reject') invalidateLedgerData();
       await loadApprovalData();
     } catch (cause) {
       if (getApiErrorCode(cause) === 'APPROVAL_BASELINE_CONFLICT') {
@@ -169,8 +172,7 @@ export function DeletionManager() {
   const renderSectionHeader = (section: ApprovalSectionKey, label: string) => {
     const filter = approvalFilters[section];
     return (
-      <div className="flex flex-col gap-3 border-b px-6 py-4 lg:flex-row lg:items-center lg:justify-between">
-        <h3 className="text-lg font-semibold">{label}</h3>
+      <div className="border-b px-4 py-3 sm:px-6">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
           <label className="flex items-center gap-2 text-sm text-muted-foreground">
             <input
@@ -394,8 +396,7 @@ export function DeletionManager() {
       </div>
 
       <RelocationInbox tx={tx} />
-      <Card>
-        <CardContent className="p-0">
+      <ApprovalSection title={tx('删除申请', 'Deletion Requests')} icon={Trash2} pending={pendingCount(deletionRequests)}>
           {renderSectionHeader('deletions', tx('删除申请', 'Deletion Requests'))}
           <div className="overflow-x-auto">
           <Table>
@@ -433,11 +434,9 @@ export function DeletionManager() {
           </Table>
           </div>
           {renderSectionPagination('deletions', filteredDeletionRequests.length, tx('删除申请', 'Deletion Requests'))}
-        </CardContent>
-      </Card>
+      </ApprovalSection>
 
-      <Card>
-        <CardContent className="p-0">
+      <ApprovalSection title={tx('收据修改申请', 'Receipt Edit Requests')} icon={ReceiptText} pending={pendingCount(receiptEditRequests)}>
           {renderSectionHeader('receiptEdits', tx('收据修改申请', 'Receipt Edit Requests'))}
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -475,11 +474,9 @@ export function DeletionManager() {
             </table>
           </div>
           {renderSectionPagination('receiptEdits', filteredReceiptEditRequests.length, tx('收据修改申请', 'Receipt Edit Requests'))}
-        </CardContent>
-      </Card>
+      </ApprovalSection>
 
-      <Card>
-        <CardContent className="p-0">
+      <ApprovalSection title={tx('付款明细修改申请', 'Payment Detail Edit Requests')} icon={FilePenLine} pending={pendingCount(detailEditRequests)}>
           {renderSectionHeader('detailEdits', tx('付款明细修改申请', 'Payment Detail Edit Requests'))}
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -517,11 +514,9 @@ export function DeletionManager() {
             </table>
           </div>
           {renderSectionPagination('detailEdits', filteredDetailEditRequests.length, tx('付款明细修改申请', 'Payment Detail Edit Requests'))}
-        </CardContent>
-      </Card>
+      </ApprovalSection>
 
-      <Card>
-        <CardContent className="p-0">
+      <ApprovalSection title={tx('SWIFT修改申请', 'SWIFT Edit Requests')} icon={Landmark} pending={pendingCount(swiftEditRequests)}>
           {renderSectionHeader('swiftEdits', tx('SWIFT修改申请', 'SWIFT Edit Requests'))}
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -559,8 +554,7 @@ export function DeletionManager() {
             </table>
           </div>
           {renderSectionPagination('swiftEdits', filteredSwiftEditRequests.length, tx('SWIFT修改申请', 'SWIFT Edit Requests'))}
-        </CardContent>
-      </Card>
+      </ApprovalSection>
     </div>
   );
 }

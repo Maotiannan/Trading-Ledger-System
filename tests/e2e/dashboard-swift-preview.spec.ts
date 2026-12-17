@@ -26,7 +26,7 @@ test('preview dialogs fit landscape images on desktop and narrow screens', async
 
   async function checkPreview(button: Locator, minWidth: number, viewportWidth: number) {
     await button.click();
-    const dialog = page.getByRole('dialog');
+    const dialog = page.getByRole('dialog').filter({ has: page.getByRole('img') });
     const img = dialog.getByRole('img');
     await expect.poll(() => img.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBeGreaterThan(0);
     await expect.poll(async () => Math.round((await dialog.boundingBox())?.width ?? 0)).toBeGreaterThan(minWidth);
@@ -46,7 +46,7 @@ test('preview dialogs fit landscape images on desktop and narrow screens', async
   await checkPreview(receiptPreview, 850, 1440);
   await page.setViewportSize({ width: 390, height: 650 });
   await page.getByRole('row').filter({ hasText: orderNo }).locator('[data-more]').click();
-  await checkPreview(receiptPreview, 320, 390);
+  await checkPreview(page.getByRole('dialog').getByRole('button', { name: /查看图片|View image/ }), 320, 390);
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/details');

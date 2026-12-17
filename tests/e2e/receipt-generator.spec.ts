@@ -264,8 +264,9 @@ test.describe('mobile signed receipt flow', () => {
     const receiptRow = page.locator('tr', { hasText: orderNo }).first();
     await expect(receiptRow).toBeVisible();
     await receiptRow.locator('[data-more]').click();
-    await expect(receiptRow.getByTitle(/查看图片|View image/i)).toBeVisible();
-    await expect(receiptRow.getByTitle(/继续签名|Resume signing/i)).toHaveCount(0);
+    const sheet = page.getByRole('dialog');
+    await expect(sheet.getByTitle(/查看图片|View image/i)).toBeVisible();
+    await expect(sheet.getByTitle(/继续签名|Resume signing/i)).toHaveCount(0);
     const originalRequests: string[] = [];
     page.on('request', request => {
       if (new URL(request.url()).pathname === '/api/upload-image') originalRequests.push(request.url());
@@ -273,7 +274,7 @@ test.describe('mobile signed receipt flow', () => {
     const previewResponse = page.waitForResponse(response =>
       new URL(response.url()).searchParams.get('action') === 'preview-image' && response.status() === 200,
     );
-    await receiptRow.getByTitle(/查看图片|View image/i).click();
+    await sheet.getByTitle(/查看图片|View image/i).click();
     expect((await previewResponse).headers()['content-type']).toBe('image/jpeg');
     const preview = page.getByRole('img', { name: /收据图片|Receipt image/i });
     await expect(preview).toBeVisible();

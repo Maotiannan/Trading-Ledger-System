@@ -139,6 +139,19 @@ describe('Dashboard customer outstanding status dialog', () => {
   });
 
 
+  it('links the inclusive total to approvals and refreshes the relocation breakdown', async () => {
+    const data = { ...makeSummary(), pendingDeletion: 7, pendingRelocations: 2 };
+    mockApiCall.mockImplementation(async endpoint => ({ success: true, data: endpoint === 'dashboard?action=summary'
+      ? { ...data } : { dashboardLayout: DEFAULT_DASHBOARD_LAYOUT } }));
+    render(<Dashboard />);
+    const link = await screen.findByRole('link', { name: /Pending Approvals 7 Including 2 order relocations/ });
+    expect(link).toHaveAttribute('href', '/deletions');
+    data.pendingDeletion = 6;
+    data.pendingRelocations = 1;
+    act(() => invalidateLedgerData());
+    expect(await screen.findByRole('link', { name: /Pending Approvals 6 Including 1 order relocation/ })).toBeVisible();
+  });
+
   it('shows cached summary immediately, checks it in the background, and rejects pre-write responses', async () => {
     const summary = makeSummary();
     rememberDashboardSummary('admin-1', summary);

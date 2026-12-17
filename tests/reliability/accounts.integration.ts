@@ -421,3 +421,61 @@ test('staff credit checks live authority before write and before returning an id
     }
   }
 });
+
+test('staff buyer fields follow customer access, independently of extended sales and finance rights', async () => {
+  const staff = await import('@/app/api/integrations/mucont/v1/staff/[action]/route');
+  const {authorizeCode, exchangeCode} = await import('@/lib/staff/session');
+  const branch = await db.user.create({data:{email:label()+'@example.invalid',password,role:'ADMIN',level:2,parentId:actor.id,contAccess:true}});
+  const employee = await db.user.create({data:{email:label()+'@example.invalid',password,role:'SALES',level:3,
+    parentId:branch.id,contAccess:true,ledgerAccess:false}});
+  const key=label();
+  const base={name:'Contact',mark:key,normalizedMark:key,orderName:'PRIMARY',phone:'000765',city:'City',
+    companyName:'  Example Buyer  ',companyAddress:'  Suite 19  ',consignee:'Other',createdBy:actor.id};
+  const hidden=await db.customer.create({data:{...base,ownerId:actor.id,mark:label(),normalizedMark:label()}});
+  const buyer=await db.customer.create({data:{...base,ownerId:employee.id,
+    orderNames:{create:[{orderName:'ALIAS',normalizedOrderName:'alias'}]},
+    consignees:{create:[{consignee:'Receiver',isPrimary:true,normalizedConsignee:'receiver',normalizedConsigneeHash:label()},
+      {consignee:'OTHER',normalizedConsignee:'other',normalizedConsigneeHash:label()}]}}});
+  const old=process.env.MUCONT_STAFF_SERVICE_TOKEN;
+  const token='isolated-buyer-field-test-only-123456789012345';
+  process.env.MUCONT_STAFF_SERVICE_TOKEN=token;
+  try {
+    const codeVerifier='v'.repeat(43);
+    const code=await authorizeCode(employee.id,employee.sessionVersion,createHash('sha256').update(codeVerifier).digest('base64url'));
+    const {session}=await exchangeCode({code,codeVerifier});
+    const invoke=(action:string,input:unknown)=>staff.POST(new NextRequest('http://isolated.local/api/integrations/mucont/v1/staff/'+action,{
+      method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+token,'x-staff-session':session},
+      body:JSON.stringify(input),
+    }),{params:Promise.resolve({action})});
+    const read=async ()=>(await (await invoke('customerDetail',{customerId:buyer.id})).json()).customer;
+    const detail=await read();
+    expect(detail).toEqual({id:buyer.id,ownerUserId:employee.id,canWriteCredit:false,destinationCountry:null,
+      name:'Contact',companyName:'Example Buyer',companyAddress:'Suite 19',mark:key,phone:'000765',city:'City',
+      orderName:'PRIMARY',orderNames:['PRIMARY','ALIAS'],consignee:'Receiver',consignees:['Receiver','OTHER']});
+    const fixture=(await import('../fixtures/staff-v1.json')).default.backchannel.customerDetail.response.customer;
+    expect(Object.keys(detail).sort()).toEqual(Object.keys(fixture).sort());
+    expect((await invoke('customerDetail',{customerId:hidden.id})).status).toBe(403);
+    for (const search of ['Example Buyer','ALIAS','000765','Contact',key]) {
+      const page=await (await invoke('customers',{search,limit:1,view:'settings'})).json();
+      expect(page).toEqual({customers:[{id:buyer.id,mark:key,name:'Contact',companyName:'Example Buyer',
+        orderNames:['PRIMARY','ALIAS'],phone:'000765',companyAddress:'Suite 19'}],nextCursor:null});
+    }
+    expect((await (await invoke('customers',{search:'',limit:1})).json()).customers)
+      .toEqual([{id:buyer.id,mark:key,name:'Contact'}]);
+    expect((await (await invoke('customers',{search:'ALIAS',view:'picker'})).json()).customers)
+      .toEqual([{id:buyer.id,mark:key,name:'Contact',companyName:'Example Buyer',orderNames:['PRIMARY','ALIAS']}]);
+    expect((await (await invoke('customers',{customerIds:[buyer.id,hidden.id]})).json()).customers)
+      .toEqual([{id:buyer.id,mark:key,name:'Contact'}]);
+    const second=await db.customer.create({data:{...base,ownerId:employee.id,mark:label(),normalizedMark:label()}});
+    const firstPage=await (await invoke('customers',{search:'Example Buyer',limit:1,view:'picker'})).json();
+    expect(firstPage.nextCursor).toBe(firstPage.customers[0].id);
+    const lastPage=await (await invoke('customers',{search:'Example Buyer',limit:1,view:'picker',cursor:firstPage.nextCursor})).json();
+    expect(lastPage.nextCursor).toBeNull();
+    expect([firstPage.customers[0].id,lastPage.customers[0].id].sort()).toEqual([buyer.id,second.id].sort());
+    await db.customer.update({where:{id:buyer.id},data:{companyAddress:null,companyName:null,consignee:null,consignees:{deleteMany:{}}}});
+    expect(await read()).toMatchObject({companyName:null,companyAddress:null,consignee:null,consignees:[]});
+  } finally {
+    if (old===undefined) delete process.env.MUCONT_STAFF_SERVICE_TOKEN;
+    else process.env.MUCONT_STAFF_SERVICE_TOKEN=old;
+  }
+});

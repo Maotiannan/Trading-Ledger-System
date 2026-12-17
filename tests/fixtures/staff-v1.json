@@ -199,7 +199,11 @@
           "orderName": "Example Order",
           "phone": "000000",
           "city": "Example City",
-          "consignee": null,
+          "companyName": "Example Company",
+          "companyAddress": "19 Sample Avenue",
+          "orderNames": ["Example Order", "Alias"],
+          "consignee": "Receiver One",
+          "consignees": ["Receiver One", "Receiver Two"],
           "destinationCountry": null
         }
       }

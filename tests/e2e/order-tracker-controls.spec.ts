@@ -32,9 +32,9 @@ test('Orders inline PI and confirmed deletion work on desktop and mobile', async
   await checkbox.click();
   await expect(checkbox).not.toBeChecked();
   const trash = page.getByRole('button', { name: new RegExp(`(?:删除订单|Delete order) ${orderNo}`) });
-  const more = page.getByRole('button', { name: new RegExp(`(?:更多|More) ${orderNo}`) });
+  const more = page.getByRole('button', { name: new RegExp(`(?:更多操作|More actions) ${orderNo}`) });
   await more.click();
-  await expect(more).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('dialog', { name: orderNo })).toBeVisible();
   await trash.click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog).toBeVisible();
@@ -44,6 +44,7 @@ test('Orders inline PI and confirmed deletion work on desktop and mobile', async
   await page.screenshot({ path: '/tmp/muledger-orders-mobile-delete.png', animations: 'disabled' });
   await dialog.getByRole('button', { name: /^取消$|^Cancel$/ }).click();
   await expect(checkbox).toBeAttached();
+  await more.click();
   await trash.click();
   await dialog.getByRole('button', { name: /^删除$|^Delete$/ }).click();
   await expect(dialog).not.toBeVisible();

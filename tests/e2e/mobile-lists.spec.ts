@@ -4,7 +4,7 @@ const sizes = [[390,844],[320,640],[360,800],[430,932],[540,720],[720,900],[768,
 const date = '2026-06-15T12:00:00Z';
 const rows = Array.from({length: 12}, (_, i) => {
   const suffix = i === 8 ? 'LONG'.repeat(30) : String(i+10);
-  const order = { id: 'row'+i, orderNo: 'PPM-'+suffix, customerMark: 'MK'+suffix, customerName: 'Barry '+suffix,
+  const order = { id: 'row'+i, orderNo: 'PPM-'+suffix, customerId:'customer'+i, customerMark: 'MK'+suffix, customerName: 'Barry '+suffix,
     status:'Confirmed', confirmedAt: date, piCurrency:'USD', piOfficialAmount:12500, amount:12500, orderBalance:7500,
     piStatus:true, piCreatedAt:date, depositAmount:5000, remark:'Note '+suffix, systemNote:'System '+suffix,
     canEdit:true, canEditAdminFields:true, canDelete:true, sourceConflict:i===8 };
@@ -28,6 +28,13 @@ for (const language of ['zh','en']) for (const section of ['invoice','orders','r
       const endpoint = new URL(route.request().url()).pathname.slice(5);
       if (endpoint === 'receipt' && new URL(route.request().url()).searchParams.get('action') === 'preview-image') {
         return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="300"/>' });
+      }
+      if (endpoint === 'order-relocation' && route.request().method() === 'GET' && new URL(route.request().url()).searchParams.get('orderId')==='row0') {
+        return route.fulfill({json:{success:true,data:{
+          invoiceNo:'INV-10', orderNo:'PPM-10', originalMark:'MK10', amount:'12500.00', paid:'5000.00', due:'7500.00',
+          shares:[{customerId:'customer0', mark:'MK10', amount:'12500.00', paid:'5000.00', due:'7500.00'}],
+          receipts:[], unassigned:[], history:[],
+        }}});
       }
       if (endpoint === 'invoice' && route.request().method() !== 'GET') {
         const body = route.request().postDataJSON();
@@ -67,11 +74,11 @@ for (const language of ['zh','en']) for (const section of ['invoice','orders','r
       if ([390,768,844,1024,1440].includes(width)) await page.screenshot({path:info.outputPath(section+'-'+width+'.png')});
       expect.soft(metrics.overflow).toBe(0);
       expect.soft(metrics.clipped).toEqual([]);
-      if (language==='zh' && width===390) expect.soft(metrics.complete).toBeGreaterThanOrEqual(section==='invoice'?5:6);
-      if (language==='zh' && width===844) expect.soft(metrics.complete).toBeGreaterThanOrEqual(3);
+      if (width===390) expect.soft(metrics.complete).toBeGreaterThanOrEqual(section==='receipt'?6:7);
+      if (width===844) expect.soft(metrics.complete).toBeGreaterThanOrEqual(3);
       if (language==='zh' && width===1024) expect.soft(metrics.complete).toBeGreaterThanOrEqual(section==='invoice'?6:7);
       expect.soft(await first.innerText()).toContain('12,500');
-      if (section==='receipt' && width<1280) {
+      if (width<1280) {
         const more = first.locator('[data-more]');
         await expect(more).toHaveText('');
         await expect(more).toHaveAccessibleName(/更多操作|More actions/);
@@ -81,23 +88,29 @@ for (const language of ['zh','en']) for (const section of ['invoice','orders','r
         expect(rect.height).toBeGreaterThanOrEqual(44);
         expect(row.x + row.width - rect.x - rect.width).toBeLessThanOrEqual(12);
         expect(row.y + row.height - rect.y - rect.height).toBeLessThanOrEqual(8);
+        if (section==='orders' && width<=540) await expect(first.locator('time')).toHaveCSS('font-size','12px');
+      }
+      if (section==='receipt' && width<1280) {
         expect(await first.innerText()).not.toMatch(/Barry|MK10/);
         await expect(first.locator('time')).toHaveCSS('font-size', '12px');
         await expect(first.getByText(language==='zh'?'已登记收款':'Receipt recorded', {exact:true}).last()).toBeVisible();
       }
-      if (section==='orders' && width<1280) {
-        const lines = await first.locator('[data-more]').evaluate(button => {
-          const range = document.createRange();
-          range.selectNodeContents(button);
-          return range.getClientRects().length;
-        });
-        expect(lines).toBe(1);
+      if (section==='receipt' && width<=540) {
+        const controls = page.getByTestId('receipt-manager-primary-actions').getByRole('button');
+        expect(await controls.allInnerTexts()).toEqual(language==='zh'?['创建','生成','上传']:['Create','Generate','Upload']);
+        const boxes = await controls.evaluateAll(buttons => buttons.map(b=>b.getBoundingClientRect().top));
+        expect(new Set(boxes).size).toBe(1);
+        await expect(controls.locator('svg:visible')).toHaveCount(3);
+      }
+      if (section==='invoice' && width>=1280) {
+        await expect(first.locator('[data-more]')).toBeHidden();
+        await expect(first.getByRole('button',{name:/删除整张账单 INV-10|Delete entire invoice INV-10/})).toBeVisible();
       }
       if (section!=='invoice') expect.soft(await first.evaluate(el=>getComputedStyle(el).display)).toBe(width>=1280?'table-row':'grid');
     }
     expect(requests).toBe(count);
     const primary = await first.innerText();
-    for (const field of section==='invoice' ? ['INV-10','7,500','2026'] : section==='orders' ? ['PPM-10','Barry','5,000','2026'] : ['0010010','PPM-10','7,500','2026']) {
+    for (const field of section==='invoice' ? ['INV-10','7,500','2026'] : section==='orders' ? ['PPM-10','MK10','5,000','2026'] : ['0010010','PPM-10','7,500','2026']) {
       expect(primary).toContain(field);
     }
     const search = page.locator('main input[placeholder]:visible').first();
@@ -111,9 +124,27 @@ for (const language of ['zh','en']) for (const section of ['invoice','orders','r
     await button.focus();
     await button.press('Enter');
     await expect(button).toHaveAttribute('aria-expanded','true');
-    const details = section==='receipt' ? page.getByRole('dialog') : first;
+    const details = section==='invoice' ? first : page.getByRole('dialog');
     await expect(details.getByText(section==='invoice'?'PPM-10':section==='orders'?'Note 10':language==='zh'?'修改收据':'Edit receipt',{exact:true})).toBeVisible();
-    await expect(details.getByRole('button',{name:/删除|Delete|Request deletion/i}).first()).toBeVisible();
+    if (section!=='invoice') await expect(details.getByRole('button',{name:/删除|Delete|Request deletion/i}).first()).toBeVisible();
+    if (section==='orders') {
+      await expect(details.getByText('Barry 10')).toBeVisible();
+      await expect(details.getByText('System 10')).toBeVisible();
+      await page.screenshot({path:info.outputPath('order-sheet.png'),animations:'disabled'});
+      await page.keyboard.press('Escape');
+      await expect(button).toBeFocused();
+      await button.click();
+      await details.getByRole('button',{name:/删除订单 PPM-10|Delete order PPM-10/}).click();
+      const confirmation = page.getByRole('alertdialog');
+      await expect(confirmation).toBeVisible();
+      await confirmation.getByRole('button',{name:/^(Cancel|取消)$/}).click();
+      await expect(confirmation).toBeHidden();
+      await expect(details).toBeHidden();
+    }
+    if (section==='invoice') {
+      await expect(first.getByRole('button',{name:/删除|Delete|Edit|编辑/i})).toHaveCount(0);
+      await page.screenshot({path:info.outputPath('invoice-expanded.png')});
+    }
     if (section==='receipt') {
       await expect(details.getByText('MK10')).toBeVisible();
       await expect(details.getByText('Barry 10')).toBeVisible();
@@ -137,17 +168,22 @@ for (const language of ['zh','en']) for (const section of ['invoice','orders','r
       expect(await page.locator('main').evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
     }
     await expect(button).toBeInViewport();
-    await expect(button).toHaveAttribute('aria-expanded',section==='receipt'?'false':'true');
+    await expect(button).toHaveAttribute('aria-expanded',section==='invoice'?'true':'false');
     expect(requests).toBe(callsAfterSearch);
     if (section==='orders') await expect(first.getByRole('checkbox')).toBeChecked();
     if (section==='invoice') {
-      const removeRow = first.getByRole('button',{name:/删除订单 PPM-10|Delete order PPM-10/});
-      const removeInvoice = first.getByRole('button',{name:/删除整张账单 INV-10|Delete entire invoice INV-10/});
-      for (const control of [first.getByRole('button',{name:/^(编辑|Edit)$/}),removeRow]) {
-        await expect(control).toHaveText('');
-        await expect(control.locator('svg')).toHaveCSS('width','18px');
-      }
-      for (const control of [removeRow,removeInvoice]) {
+      const sheet = page.getByRole('dialog');
+      const rowActions = first.getByRole('button',{name:/更多操作 PPM-10|More actions PPM-10/});
+      const invoiceActions = first.getByRole('button',{name:/更多操作 INV-10|More actions INV-10/});
+      for (const trigger of [rowActions,invoiceActions]) {
+        await trigger.click();
+        if (trigger===rowActions) {
+          await expect(sheet.getByRole('button',{name:/^(编辑|Edit)$/})).toBeVisible();
+          await expect(sheet.getByRole('button',{name:/订单转移|Order Relocation/})).toBeVisible();
+          await page.screenshot({path:info.outputPath('invoice-line-sheet.png'),animations:'disabled'});
+        }
+        const control = sheet.getByRole('button',{name:trigger===rowActions
+          ? /删除订单 PPM-10|Delete order PPM-10/ : /删除整张账单 INV-10|Delete entire invoice INV-10/});
         const prompt = page.waitForEvent('dialog').then(async d => { await d.dismiss(); return d.message(); });
         await control.click();
         const message = await prompt;
@@ -157,7 +193,29 @@ for (const language of ['zh','en']) for (const section of ['invoice','orders','r
         await expect(button).toHaveAttribute('aria-expanded','true');
       }
       expect(requests).toBe(callsAfterSearch);
-      await first.getByRole('button',{name:/编辑日期|Edit Dates/}).click();
+      await rowActions.click();
+      await sheet.getByRole('button',{name:/订单转移|Order Relocation/}).click();
+      const relocation = page.getByRole('dialog', {name:/订单转移|Order Relocation/});
+      await expect(relocation.getByText('INV-10 / PPM-10 · MK10')).toBeVisible();
+      await expect(relocation.getByRole('button',{name:/一键转移未付|Transfer Outstanding Only/})).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(relocation).toBeHidden();
+      await page.keyboard.press('Escape');
+      await expect(sheet).toBeHidden();
+      await invoiceActions.click();
+      await sheet.getByRole('button',{name:/编辑日期|Edit Dates/}).click();
+      await expect(first.locator('input[type=date]:visible')).toHaveCount(2);
+      const filters = page.getByRole('button',{name:/^筛选|^Filters/});
+      await filters.click();
+      const missing = page.getByRole('button',{name:/未填发货日期|Missing Ship Date/});
+      await missing.click();
+      await expect(records).toHaveCount(0);
+      await filters.click();
+      await expect(filters).toContainText('1');
+      await filters.click();
+      await page.getByRole('button',{name:/重置筛选|Reset Filters/}).click();
+      await expect(search).toHaveValue('');
+      await expect(first).toBeVisible();
       await expect(button).toHaveAttribute('aria-expanded','true');
       expect(invoiceWrites).toEqual([
         {action:'previewDelete',orderId:'row0',revision:'fixture'},

@@ -18,7 +18,10 @@ import { MoneyInput } from '@/components/workspace/modules/shared/money-input';
 import { formatOrderNameDisplay, formatUsdAmount } from '@/lib/display-format';
 import { Loader2, Plus, Trash2, ArrowRight, ChevronDown, ChevronRight, Pencil } from 'lucide-react';
 import type { BranchAdminOption, TransferFromOrder } from '../types';
-import { InvoiceSourceActions } from './invoice-source-actions';
+import { SheetClose } from '@/components/ui/sheet';
+import { formatAppDate } from '@/lib/app-time';
+import { ListMore, MoreFields } from '../../shared/list-more';
+import { useInvoiceSourceActions } from './invoice-source-actions';
 import { InvoiceCancellationAction } from "./invoice-cancellation-action";
 import { InvoiceRenameAction } from './invoice-rename-action';
 import { DepositPoolTable } from './deposit-pool-table';
@@ -69,6 +72,51 @@ export type InvoiceListProps = {
   onDeleteOrder: (orderId: string, invoice: Invoice, orderNo: string) => void;
   onSourceChanged?: () => void | Promise<void>;
 };
+
+function entryCount(invoice: Invoice, tx: InvoiceListProps['tx']) {
+  const n = invoice.depositPool ? activePoolRowCount(invoice.depositPool.rows) : invoice.orders.length;
+  return tx(n + ' 个条目', n + (n === 1 ? ' item' : ' items'));
+}
+
+const sheetButtons = "flex flex-wrap gap-2 [&_button]:min-h-11 [&_button]:h-auto [&_button]:grow [&_button]:whitespace-normal";
+
+function InvoiceControls({ invoice, isAdmin, isManager, tx, onSourceChanged, onOpenInvoiceDateEditor, mobileDelete }:
+  Pick<InvoiceListProps, 'isAdmin' | 'isManager' | 'tx' | 'onSourceChanged' | 'onOpenInvoiceDateEditor'> &
+  { invoice: Invoice; mobileDelete: React.ReactNode }) {
+  // Keep the resync request identity and busy state across sheet dismissal and resizing.
+  const sourceActions = useInvoiceSourceActions({ invoice, tx, onChanged: onSourceChanged });
+  const rename = (mobile: boolean) => <InvoiceRenameAction mobile={mobile} invoice={invoice} isAdmin={isAdmin} tx={tx} onChanged={onSourceChanged} />;
+  return <>
+    <div className={styles.desktop + " flex items-center gap-1"}>
+      {rename(false)}
+      {sourceActions?.(false)}
+    </div>
+    <div className={styles.invoiceMore}>
+      <ListMore label={tx('更多操作', 'More actions') + ' ' + invoice.invNo} title={invoice.invNo}
+        description={invoice.depositPool ? tx('定金池', 'Deposit pool') : tx('总金额', 'Total') + ' · ' + formatUsdAmount(invoice.invAmount)}>
+        <MoreFields fields={[
+          [tx('发货日期', 'Ship date'), formatAppDate(invoice.shipDate)],
+          [tx('放单日期', 'Release date'), formatAppDate(invoice.releaseDate)],
+          [invoice.depositPool ? tx('可用余额', 'Available') : tx('未收金额', 'Outstanding'), formatUsdAmount(invoice.depositPool?.availableTotal ?? invoice.invBalance)],
+          ...(invoice.source ? [
+            [tx('预计到港', 'ETA'), formatAppDate(invoice.estimatedArrivalDate)],
+            [tx('信保', 'Credit insurance'), invoice.source.creditInsurance || '-'],
+          ] as [string, string][] : []),
+        ]} />
+        <div className={sheetButtons}>
+          {isManager && !invoice.source && <SheetClose asChild>
+            <Button variant="outline" onClick={() => onOpenInvoiceDateEditor(invoice.id, invoice.shipDate, invoice.releaseDate)}>
+              <Pencil />{tx('编辑日期', 'Edit Dates')}
+            </Button>
+          </SheetClose>}
+          {rename(true)}
+          {sourceActions?.(true)}
+          {mobileDelete}
+        </div>
+      </ListMore>
+    </div>
+  </>;
+}
 
 export function InvoiceList({
   invoices,
@@ -126,30 +174,55 @@ export function InvoiceList({
     );
   }
 
-  function deleteButton(invoice: Invoice, order?: Order) {
+  function deleteButton(invoice: Invoice, order?: Order, mobile = false) {
     if (!canDelete) return null;
-    if (!order && invoice.source?.revision) return <InvoiceCancellationAction invoice={invoice} tx={tx} disabled={submitting} onChanged={onSourceChanged} />;
+    if (!order && invoice.source?.revision) return <InvoiceCancellationAction mobile={mobile} invoice={invoice} tx={tx} disabled={submitting} onChanged={onSourceChanged} />;
     const reason = invoice.source ? tx('请在 MuCont 来源端处理该账单', 'Manage this invoice in MuCont')
       : SYSTEM_POOL_INVOICE_NOS.has(invoice.invNo) || invoice.depositPool ? tx('系统池不能删除', 'System pools cannot be deleted')
       : !invoice.deleteRevision ? tx('无法管理完整账单，不能删除', 'Full invoice management access required') : '';
     const label = order ? tx(`删除订单 ${order.orderNo}`, `Delete order ${order.orderNo}`)
       : tx(`删除整张账单 ${invoice.invNo}`, `Delete entire invoice ${invoice.invNo}`);
-    return (
-      <Button type="button" variant="ghost" size="sm" disabled={submitting} aria-disabled={!!reason || submitting}
+    const button = (
+      <Button type="button" variant={mobile ? 'outline' : 'ghost'} size="sm" disabled={submitting} aria-disabled={!!reason || submitting}
         title={reason || label} aria-label={reason ? label + ' · ' + reason : label}
-        className={`${order ? 'size-10 p-0' : 'absolute right-1 top-0 size-10'} ${reason ? 'text-muted-foreground' : 'text-red-700 hover:text-red-800'}`}
+        className={`${mobile ? '' : order ? 'size-10 p-0' : 'absolute right-1 top-0 size-10'} ${reason ? 'text-muted-foreground' : 'text-red-700 hover:text-red-800'}`}
         onClick={() => {
           if (reason) return alert(reason);
           if (order) onDeleteOrder(order.id, invoice, order.orderNo);
           else onDeleteInvoice(invoice);
         }}>
         <Trash2 className={order ? "size-[18px]" : "size-4"} />
+        {mobile && (order ? tx('删除订单', 'Delete order') : tx('删除整张账单', 'Delete invoice'))}
       </Button>
     );
+    return mobile && !reason ? <SheetClose asChild>{button}</SheetClose> : button;
+  }
+
+  function orderActions(invoice: Invoice, order: Order, mobile: boolean) {
+    const closeOnAction = (button: React.ReactElement) => mobile ? <SheetClose asChild>{button}</SheetClose> : button;
+    return <>
+      {!SYSTEM_POOL_INVOICE_NOS.has(invoice.invNo) && !!order.customerId && !order.needsCustomerFix &&
+        <RelocationAction mobile={mobile} tx={tx} orderId={order.id} onChanged={onSourceChanged} />}
+      {isManager && <>
+        {order.orderBalance < 0 && closeOnAction(
+          <Button size="sm" variant="ghost" className="text-blue-600" title={tx('转移多付金额', 'Transfer Overpayment')}
+            onClick={() => onOpenTransfer({ id: order.id, orderNo: order.orderNo, balance: order.orderBalance })}>
+            <ArrowRight className="size-4" />{mobile && tx('转移多付', 'Transfer overpayment')}
+          </Button>
+        )}
+        {(!invoice.source || invoice.source.revision) && closeOnAction(
+          <Button aria-label={tx('编辑', 'Edit')} title={tx('编辑', 'Edit')} className={mobile ? undefined : 'size-10 p-0'}
+            size="sm" variant={mobile ? 'outline' : 'ghost'} onClick={() => onOpenEditOrder(invoice.id, invoice.invNo, order, Boolean(invoice.source))}>
+            <Pencil className="size-[18px]" />{mobile && tx('编辑', 'Edit')}
+          </Button>
+        )}
+        {deleteButton(invoice, order, mobile)}
+      </>}
+    </>;
   }
 
   return (
-    <div className="space-y-1 @min-[1120px]/workspace:space-y-4">
+    <div className={styles.invoices + " space-y-1 @min-[1120px]/workspace:space-y-4"}>
       {invoices.some(i=>i.orders.some(o=>o.returnedUnmatched))&&<details className="rounded-lg border p-3">
         <summary className="cursor-pointer font-medium">{tx('未匹配池 · 转移撤销退回','Unmatched · Returned from Relocation')}</summary>
         {invoices.flatMap(i=>i.orders.filter(o=>o.returnedUnmatched).map(o=><div key={o.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
@@ -159,35 +232,37 @@ export function InvoiceList({
       </details>}
       {invoices.map((invoice) => (
         <Card key={invoice.id} data-record={invoice.id} className="min-w-0 gap-1 py-1 [overflow-wrap:anywhere] @min-[1120px]/workspace:py-5">
-          <CardHeader className={canDelete ? "relative block pl-3 pr-12 @min-[1120px]/workspace:pl-6" : "block px-3 @min-[1120px]/workspace:px-6"}>
-            {deleteButton(invoice)}
-            <div className="flex flex-col gap-1 @min-[560px]/workspace:flex-row @min-[560px]/workspace:items-center @min-[560px]/workspace:justify-between">
+          <CardHeader className={styles.invoiceHead + " " + (canDelete ? "relative block pl-3 pr-12 @min-[1120px]/workspace:pl-6" : "block px-3 @min-[1120px]/workspace:px-6")}>
+            <div className={styles.desktop}>{deleteButton(invoice)}</div>
+            <div className={styles.invoiceGrid + " flex items-center justify-between gap-1"}>
               <div className="min-w-0">
-                <CardTitle className="flex flex-wrap items-center gap-1 text-sm sm:text-base">
-                  <button type="button" className="flex min-h-10 min-w-0 flex-1 items-center gap-1 text-left"
-                    aria-expanded={expandedInvoices.has(invoice.id)} onClick={() => onToggleInvoice(invoice.id)}>
-                    {expandedInvoices.has(invoice.id) ? <ChevronDown className="size-4 shrink-0" /> : <ChevronRight className="size-4 shrink-0" />}
-                    <span className="min-w-0">{invoice.invNo}</span>
-                    <span className="text-xs font-normal text-muted-foreground">{invoice.source ? 'MuCont' : invoice.depositPool ? tx('定金池', 'Pool') : null}</span>
-                  </button>
-                  <InvoiceRenameAction invoice={invoice} isAdmin={isAdmin} tx={tx} onChanged={onSourceChanged} />
-                    <InvoiceSourceActions invoice={invoice} tx={tx} onChanged={onSourceChanged} />
+                  <CardTitle className="flex flex-wrap items-center gap-1 text-sm sm:text-base">
+                    <button type="button" className="flex min-h-10 min-w-0 flex-1 items-center gap-1 text-left"
+                      aria-expanded={expandedInvoices.has(invoice.id)} onClick={() => onToggleInvoice(invoice.id)}>
+                      {expandedInvoices.has(invoice.id) ? <ChevronDown className="size-4 shrink-0" /> : <ChevronRight className="size-4 shrink-0" />}
+                      <span className="min-w-0">{invoice.invNo}</span>
+                      <span className={styles.sourceTag + " text-xs font-normal text-muted-foreground"}>{invoice.source ? 'MuCont' : invoice.depositPool ? tx('定金池', 'Pool') : null}</span>
+                      <span className={styles.entries}>{entryCount(invoice, tx)}</span>
+                    </button>
+                    <InvoiceControls invoice={invoice} tx={tx} isAdmin={isAdmin} isManager={isManager}
+                      onSourceChanged={onSourceChanged} onOpenInvoiceDateEditor={onOpenInvoiceDateEditor}
+                      mobileDelete={deleteButton(invoice, undefined, true)} />
                   </CardTitle>
                   <CardDescription>
                     <div className="flex flex-wrap items-center gap-x-2 text-[13px]">
-                      <span>{tx(`${invoice.depositPool ? activePoolRowCount(invoice.depositPool.rows) : invoice.orders.length} 个条目`, `${invoice.depositPool ? activePoolRowCount(invoice.depositPool.rows) : invoice.orders.length} entries`)}</span>
+                      <span className={styles.desktop}>{entryCount(invoice, tx)}</span>
                       {editingInvoiceDateId === invoice.id ? (
-                        <div className="flex flex-wrap items-center gap-2" onClick={(event) => event.stopPropagation()}>
+                        <div className="col-span-full flex flex-wrap items-center gap-2 pr-10 @min-[1120px]/workspace:pr-0" onClick={(event) => event.stopPropagation()}>
                           <span>{tx('发货', 'SHIP')}</span>
                           <Input
-                            type="date"
+                            type="date" aria-label={tx('发货日期', 'Ship date')}
                             value={editingInvoiceShipDate}
                             onChange={(event) => onEditingInvoiceShipDateChange(event.target.value)}
                             className="h-8 w-[150px]"
                           />
                           <span>{tx('放货', 'RELEASE')}</span>
                           <Input
-                            type="date"
+                            type="date" aria-label={tx('放单日期', 'Release date')}
                             value={editingInvoiceReleaseDate}
                             onChange={(event) => onEditingInvoiceReleaseDateChange(event.target.value)}
                             className="h-8 w-[150px]"
@@ -204,12 +279,12 @@ export function InvoiceList({
                           </Button>
                         </div>
                       ) : (
-                        <>
-                          <span>{`${tx('发货', 'SHIP')}: ${invoice.shipDate ? new Date(invoice.shipDate).toLocaleDateString() : '-'}`}</span>
-                          <span>{`${tx('放货', 'RELEASE')}: ${invoice.releaseDate ? new Date(invoice.releaseDate).toLocaleDateString() : '-'}`}</span>
+                        <div className={styles.invoiceDates}>
+                          <span>{tx('发货', 'Ship')} {formatAppDate(invoice.shipDate)}</span>
+                          <span>{tx('放单', 'Release')} {formatAppDate(invoice.releaseDate)}</span>
                           {invoice.source && <>
-                            <span>{tx('预计到港', 'ETA')}: {invoice.estimatedArrivalDate ? new Date(invoice.estimatedArrivalDate).toLocaleDateString() : '-'}</span>
-                            {invoice.source.creditInsurance && <span>{tx('信保', 'Credit insurance')}: {invoice.source.creditInsurance}</span>}
+                            <span className={styles.desktop}>{tx('预计到港', 'ETA')}: {formatAppDate(invoice.estimatedArrivalDate)}</span>
+                            {invoice.source.creditInsurance && <span className={styles.desktop}>{tx('信保', 'Credit insurance')}: {invoice.source.creditInsurance}</span>}
                             {invoice.source.metadataStale && <span role="status">{tx('来源资料暂未更新，显示上次成功内容', 'Source unavailable; showing last successful data')}</span>}
                           </>}
                           {isManager && !invoice.source && (
@@ -220,23 +295,26 @@ export function InvoiceList({
                                 event.stopPropagation();
                                 onOpenInvoiceDateEditor(invoice.id, invoice.shipDate, invoice.releaseDate);
                               }}
-                              className="h-9 w-9 px-1 sm:w-auto"
+                              className={styles.desktop + " h-9 w-9 px-1 sm:w-auto"}
                             >
                               <Pencil className="h-3.5 w-3.5" /><span className="sr-only sm:not-sr-only">{tx('编辑日期', 'Edit Dates')}</span>
                             </Button>
                           )}
-                        </>
+                        </div>
                       )}
                     </div>
                   </CardDescription>
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-x-3 text-sm tabular-nums @min-[560px]/workspace:shrink-0 @min-[560px]/workspace:justify-end">
+              <div className={styles.invoiceAmounts + " flex shrink-0 flex-wrap items-center justify-end gap-x-3 text-sm tabular-nums"}>
                 <div className="flex flex-wrap items-baseline gap-x-1 text-right sm:block">
-                  <div className="text-gray-500">{invoice.depositPool ? tx('预留 / 冻结', 'Reserved / Held') : tx('总金额', 'Total Amount')}</div>
+                  <div className={invoice.depositPool ? "text-muted-foreground" : styles.desktop + " text-gray-500"}>{invoice.depositPool ? tx('预留 / 冻结', 'Reserved / Held') : tx('总金额', 'Total Amount')}</div>
                   <div className="font-semibold">{invoice.depositPool ? `${formatUsdAmount(invoice.depositPool.reservedTotal)} / ${formatUsdAmount(invoice.depositPool.heldTotal)}` : formatUsdAmount(invoice.invAmount)}</div>
                 </div>
                 <div className="flex flex-wrap items-baseline gap-x-1 text-right sm:block">
-                  <div className="text-gray-500">{invoice.depositPool ? tx('可用余额', 'Available') : tx('未收金额', 'Outstanding')}</div>
+                  <div className="text-gray-500">{invoice.depositPool ? tx('可用余额', 'Available') : <>
+                    <span className={styles.desktop}>{tx('未收金额', 'Outstanding')}</span>
+                    <span className={styles.mobile}>{tx('未收', 'Due')}</span>
+                  </>}</div>
                   <div className={`font-semibold ${invoice.invBalance > 0 ? 'text-red-700' : 'text-green-700'}`}>
                     {formatUsdAmount(invoice.depositPool?.availableTotal ?? invoice.invBalance)}
                   </div>
@@ -246,10 +324,10 @@ export function InvoiceList({
           </CardHeader>
 
           {expandedInvoices.has(invoice.id) && (
-            <CardContent className="border-t px-2 pt-2 sm:px-6">
+            <CardContent className={styles.invoiceBody + " border-t px-2 pt-2 sm:px-6"}>
               {invoice.depositPool ? <DepositPoolTable pool={invoice.depositPool} tx={tx} isAdmin={isAdmin}
                 onHistory={onOpenOrderHistory} onTransfer={onOpenTransfer} onChanged={() => { void onSourceChanged?.(); }} /> : <>
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
+              <div className={styles.detailsTitle + " mb-2 flex flex-wrap items-center justify-between gap-1"}>
                 <h4 className="font-medium">{tx('订单明细', 'Order Details')}</h4>
                 <div className="flex min-w-0 flex-wrap gap-1 sm:justify-end">
                   {isAdmin && (
@@ -282,7 +360,7 @@ export function InvoiceList({
                         </Button>
                       </>
                     ) : (
-                      <div className="text-xs text-gray-500">
+                      <div className={styles.desktop + " text-xs text-gray-500"}>
                         {tx('当前无可分配的分支ADMIN', 'No branch admin available')}
                       </div>
                     )
@@ -296,8 +374,8 @@ export function InvoiceList({
                 </div>
               </div>
 
-              <div className="min-w-0">
-              <Table className={styles.list}>
+              <div className={styles.detailPanel + " min-w-0"}>
+              <Table className={styles.list + " " + styles.invoiceLines}>
                 <TableHeader>
                   <TableRow>
                     <TableHead>{tx('客户单号 (ORDER)', 'Order No. (ORDER)')}</TableHead>
@@ -322,31 +400,26 @@ export function InvoiceList({
                           <div className="text-xs text-red-700">{tx('请修复客户信息', 'Please fix customer information')}</div>
                         )}
                       </TableCell>
-                      <TableCell data-label="MARK">{order.customerMark || '-'}{!!order.relocationMarks?.length&&<span className="ml-1 text-teal-800">→ {order.relocationMarks.join(' / ')}</span>}</TableCell>
-                      <TableCell data-label={tx('金额', 'Amount')}>{formatUsdAmount(order.amount)}</TableCell>
+                      <TableCell>{order.customerMark || '-'}{!!order.relocationMarks?.length&&<span className="ml-1 text-teal-800">→ {order.relocationMarks.join(' / ')}</span>}</TableCell>
+                      <TableCell className={styles.money}>{formatUsdAmount(order.amount)}</TableCell>
                       <TableCell data-label={tx('未收', 'Due')} className={order.orderBalance > 0 ? 'text-red-700' : 'text-green-700'}>
                         {formatUsdAmount(Math.abs(order.orderBalance))}
                         {order.orderBalance < 0 && <span className="ml-1 text-xs">{tx('(多付)', '(Overpaid)')}</span>}
                       </TableCell>
-                      <TableCell className={styles.actions + " text-right"}>
-                          {!SYSTEM_POOL_INVOICE_NOS.has(invoice.invNo)&&!!order.customerId&&!order.needsCustomerFix&&<RelocationAction tx={tx} orderId={order.id} onChanged={onSourceChanged}/>}
-                          {isManager&&<>
-                          {order.orderBalance < 0 && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => onOpenTransfer({ id: order.id, orderNo: order.orderNo, balance: order.orderBalance })}
-                              title={tx('转移多付金额', 'Transfer Overpayment')}
-                              className="text-blue-600 hover:text-blue-700"
-                            >
-                              <ArrowRight className="h-4 w-4" /><span className={styles.mobile}>{tx('转移多付', 'Transfer')}</span>
-                            </Button>
-                          )}
-                          {(!invoice.source || invoice.source.revision) && <Button aria-label={tx('编辑', 'Edit')} title={tx('编辑', 'Edit')} className="size-10 p-0" size="sm" variant="ghost" onClick={() => onOpenEditOrder(invoice.id, invoice.invNo, order, Boolean(invoice.source))}>
-                            <Pencil className="size-[18px]" />
-                          </Button>}
-                          {deleteButton(invoice, order)}</>}
-                        </TableCell>
+                      <TableCell className={styles.extra + " text-right"}>
+                        {orderActions(invoice, order, false)}
+                      </TableCell>
+                      <td className={styles.more}>
+                        <ListMore label={tx('更多操作', 'More actions') + ' ' + order.orderNo}
+                          title={formatOrderNameDisplay(order.orderNo)}
+                          description={invoice.invNo + ' · ' + (order.customerMark || '-')}>
+                          <MoreFields fields={[
+                            [tx('金额', 'Amount'), formatUsdAmount(order.amount)],
+                            [order.orderBalance < 0 ? tx('多付', 'Overpaid') : tx('未收金额', 'Outstanding'), formatUsdAmount(Math.abs(order.orderBalance))],
+                          ]} />
+                          <div className={sheetButtons}>{orderActions(invoice, order, true)}</div>
+                        </ListMore>
+                      </td>
                     </TableRow>
                   ))}
                   {invoice.orders.length === 0 && (

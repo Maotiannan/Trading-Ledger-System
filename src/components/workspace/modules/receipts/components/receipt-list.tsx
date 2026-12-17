@@ -1,7 +1,8 @@
 'use client';
 
 import styles from '../../shared/compact-list.module.css';
-import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
+import { ListMore } from '../../shared/list-more';
+import { SheetClose } from '@/components/ui/sheet';
 
 import { canEditReceiptStatus } from '@/lib/ledger-action-policy';
 import type { Receipt } from '@/lib/store';
@@ -13,7 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { ListPagination } from '@/components/workspace/modules/shared/list-pagination';
 import { formatAppDate } from '@/lib/app-time';
 import { formatOrderNameDisplay, formatUsdAmount } from '@/lib/display-format';
-import { Check, Ellipsis, Eye, PenSquare, Pencil, RotateCcw, Trash2 } from 'lucide-react';
+import { Check, Eye, PenSquare, Pencil, RotateCcw, Trash2 } from 'lucide-react';
 
 export type ReceiptListProps = {
   receipts: Receipt[];
@@ -224,24 +225,18 @@ export function ReceiptList({
                 </TableCell>
                 <TableCell className={styles.date}>{date}</TableCell>
                 <td className={styles.more}>
-                  <Sheet>
-                    <SheetTrigger asChild>
-                      <Button type="button" data-more variant="ghost"
-                        aria-label={tx('更多操作', 'More actions') + ' ' + (receipt.receiptNo || receipt.orderNo || receipt.id)}>
-                        <Ellipsis className="size-5" />
-                      </Button>
-                    </SheetTrigger>
-                    <SheetContent side="bottom" className="max-h-[85dvh] gap-3 rounded-t-2xl p-5 pb-[max(1rem,env(safe-area-inset-bottom))] [overflow-wrap:anywhere] [&>button:last-child]:size-10 [&>button:last-child]:grid [&>button:last-child]:place-items-center">
-                      <SheetTitle className="pr-12">{tx('收据', 'Receipt')} {receipt.receiptNo || '-'}</SheetTitle>
-                      <SheetDescription>{formatOrderNameDisplay(receipt.orderNo)} · {formatUsdAmount(receipt.usd)}</SheetDescription>
-                      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-5 gap-y-2 text-sm">
-                        <dt className="text-muted-foreground">MARK</dt><dd>{receipt.customerMark || '-'}</dd>
-                        <dt className="text-muted-foreground">{tx('付款人', 'Payer')}</dt><dd>{payer}</dd>
-                      </dl>
-                      {transferDetails}
-                      {actions(true)}
-                    </SheetContent>
-                  </Sheet>
+                  <ListMore
+                    label={tx('更多操作', 'More actions') + ' ' + (receipt.receiptNo || receipt.orderNo || receipt.id)}
+                    title={tx('收据', 'Receipt') + ' ' + (receipt.receiptNo || '-')}
+                    description={formatOrderNameDisplay(receipt.orderNo) + ' · ' + formatUsdAmount(receipt.usd)}
+                  >
+                    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-5 gap-y-2 text-sm">
+                      <dt className="text-muted-foreground">MARK</dt><dd>{receipt.customerMark || '-'}</dd>
+                      <dt className="text-muted-foreground">{tx('付款人', 'Payer')}</dt><dd>{payer}</dd>
+                    </dl>
+                    {transferDetails}
+                    {actions(true)}
+                  </ListMore>
                 </td>
                 <TableCell className={styles.extra}>{actions(false)}</TableCell>
               </TableRow>

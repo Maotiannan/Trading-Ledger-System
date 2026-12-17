@@ -195,7 +195,7 @@ describe('ReceiptManager', () => {
     });
   });
 
-  it('orders top receipt actions for mobile-first flow and enables wrapping layout', async () => {
+  it('orders top receipt actions for mobile-first flow with short labels and icons', async () => {
     await act(async () => {
       render(<ReceiptManager />);
     });
@@ -205,12 +205,9 @@ describe('ReceiptManager', () => {
       name: /上传收据|直接创建|生成签名收据/,
     });
 
-    expect(actionGroup).toHaveClass('flex-wrap');
-    expect(actionButtons.map((button) => button.textContent?.trim())).toEqual([
-      '直接创建',
-      '生成签名收据',
-      '上传收据',
-    ]);
+    expect(actionGroup).toHaveClass('grid-flow-col');
+    expect(actionButtons.map(button => button.querySelector('span')?.textContent)).toEqual(['创建', '生成', '上传']);
+    for (const button of actionButtons) expect(button.querySelector('svg')).not.toBeNull();
   });
 
   it('keeps receipt status filters in a dropdown draft until query is clicked', async () => {

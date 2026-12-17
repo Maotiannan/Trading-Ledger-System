@@ -1,7 +1,8 @@
 'use client';
 
 import styles from '../shared/compact-list.module.css';
-import { ListMore } from '../shared/list-more';
+import { SheetClose } from '@/components/ui/sheet';
+import { ListMore, MoreFields } from '../shared/list-more';
 
 import { useRequestText } from '@/components/workspace/hooks/use-request-text';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -39,6 +40,10 @@ import { formatAppDate } from '@/lib/app-time';
 import { formatOrderNameDisplay, formatUsdAmount } from '@/lib/display-format';
 import { Loader2, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import type { OrderTrackerCustomerOption, OrderTrackerRow } from './types';
+
+function orderAmount(row: OrderTrackerRow) {
+  return row.piCurrency === 'USD' && row.piOfficialAmount !== null ? formatUsdAmount(row.piOfficialAmount) : '-';
+}
 
 const MAX_REMARK_LENGTH = 300;
 const DEFAULT_STATUS_LABELS: Record<string, { zh: string; en: string }> = {
@@ -391,6 +396,34 @@ export function OrderTrackerManager() {
     }
   };
 
+  function rowActions(row: OrderTrackerRow, mobile: boolean) {
+    const closeOnAction = (button: React.ReactElement) => mobile ? <SheetClose asChild>{button}</SheetClose> : button;
+    return (
+      <div className={mobile ? "flex flex-wrap gap-2 [&_button]:min-h-11 [&_button]:flex-1" : "flex flex-wrap items-center gap-2"}>
+        {(row.canEdit || row.canEditAdminFields || row.canResolveSourceCustomer) && (
+          closeOnAction(<Button size="sm" variant="outline" disabled={pendingRows.has(row.id)} onClick={() => openEditDialog(row)}>
+            <Pencil className="size-4" />
+            {tx('修改', 'Edit')}
+          </Button>)
+        )}
+        {row.canDelete && (
+          closeOnAction(<Button
+            size="sm" variant={mobile ? "outline" : "ghost"}
+            aria-label={`${tx('删除订单', 'Delete order')} ${row.orderNo}`}
+            title={tx('删除订单', 'Delete order')}
+            disabled={pendingRows.has(row.id)}
+            onClick={() => { setDeleteError(''); setDeletingOrder(row); }}
+          >
+            <Trash2 className="h-4 w-4 text-destructive" />{mobile && tx('删除', 'Delete')}
+          </Button>)
+        )}
+        {!row.canEdit && !row.canEditAdminFields && !row.canResolveSourceCustomer && !row.canDelete && (
+          <span className="text-xs text-muted-foreground">{tx('只读', 'Read only')}</span>
+        )}
+      </div>
+    );
+  }
+
   const canSave = dialogMode === 'create'
     ? Boolean(form.orderNo.trim() && form.customerId && form.remark.length <= MAX_REMARK_LENGTH)
     : Boolean(editingOrder
@@ -507,11 +540,12 @@ export function OrderTrackerManager() {
                     </TableCell>
                     <TableCell className={styles.extra} data-label={tx('PI 创建', 'PI created')}>{formatAppDate(row.piCreatedAt)}</TableCell>
                     <TableCell className={styles.money}>
-                      {row.piCurrency === 'USD' && row.piOfficialAmount !== null
-                        ? formatUsdAmount(row.piOfficialAmount)
-                        : '-'}
+                      {orderAmount(row)}
                     </TableCell>
-                    <TableCell className={styles.state}><Badge variant={statusBadgeVariant(row.status)}>{statusLabel(row.status)}</Badge></TableCell>
+                    <TableCell className={styles.state}>
+                      <span className={styles.stateDot} aria-hidden data-status={row.status} />
+                      <Badge variant={statusBadgeVariant(row.status)}>{statusLabel(row.status)}</Badge>
+                    </TableCell>
                     <TableCell className={styles.pi}>
                       <div className="flex min-h-9 items-center gap-2">
                         <label className="flex min-h-9 min-w-9 items-center justify-center">
@@ -529,36 +563,29 @@ export function OrderTrackerManager() {
                     <TableCell className={styles.extra + " " + styles.note + " min-w-[160px] whitespace-pre-wrap [overflow-wrap:anywhere]"} data-label={tx('备注', 'Remark')}>{row.remark || '-'}</TableCell>
                     <TableCell className={styles.extra + " " + styles.note + " min-w-[160px] whitespace-pre-wrap [overflow-wrap:anywhere]"} data-label={tx('系统备注', 'System note')}>{row.systemNote || '-'}</TableCell>
                     <TableCell className={styles.money} data-label={tx('定金', 'Deposit')}>{row.depositAmount ? formatUsdAmount(row.depositAmount) : '-'}</TableCell>
-                    <TableCell className={styles.date} data-label={tx('确认', 'Confirmed')}>{formatAppDate(row.confirmedAt)}</TableCell>
+                    <TableCell className={styles.date} data-label={tx('确认', 'Confirmed')}><time aria-label={tx('确认日期', 'Confirmed') + ' ' + formatAppDate(row.confirmedAt)}>{formatAppDate(row.confirmedAt)}</time></TableCell>
                     <TableCell className={styles.client}>
-                      <div className="max-w-[180px] truncate text-sm font-medium" title={row.customerMark || '-'}>{row.customerMark || '-'}</div>
+                      <div className="max-w-[180px] truncate text-sm font-medium" title={row.customerMark || '-'} data-has-mark={!!row.customerMark}>
+                        {row.customerMark || '-'}
+                      </div>
                       <div className="max-w-[180px] truncate text-xs text-muted-foreground" title={row.customerName || row.customerPhone || '-'}>{row.customerName || row.customerPhone || '-'}</div>
                     </TableCell>
-                    <ListMore id={row.orderNo} label={tx('更多', 'More')} />
-                    <TableCell className={styles.extra}>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {(row.canEdit || row.canEditAdminFields || row.canResolveSourceCustomer) && (
-                          <Button size="sm" variant="outline" disabled={pendingRows.has(row.id)} onClick={() => openEditDialog(row)}>
-                            <Pencil className="mr-2 h-4 w-4" />
-                            {tx('修改', 'Edit')}
-                          </Button>
-                        )}
-                        {row.canDelete && (
-                          <Button
-                            size="sm" variant="ghost"
-                            aria-label={`${tx('删除订单', 'Delete order')} ${row.orderNo}`}
-                            title={tx('删除订单', 'Delete order')}
-                            disabled={pendingRows.has(row.id)}
-                            onClick={() => { setDeleteError(''); setDeletingOrder(row); }}
-                          >
-                            <Trash2 className="h-4 w-4 text-destructive" /><span className={styles.mobile}>{tx('删除', 'Delete')}</span>
-                          </Button>
-                        )}
-                        {!row.canEdit && !row.canEditAdminFields && !row.canResolveSourceCustomer && !row.canDelete && (
-                          <span className="text-xs text-muted-foreground">{tx('只读', 'Read only')}</span>
-                        )}
-                      </div>
-                    </TableCell>
+                    <td className={styles.more}>
+                      <ListMore label={tx('更多操作', 'More actions') + ' ' + row.orderNo}
+                        title={formatOrderNameDisplay(row.orderNo)}
+                        description={(row.customerMark || '-') + ' · ' + orderAmount(row)}>
+                        <MoreFields fields={[
+                          [tx('客户', 'Customer'), row.customerName || row.customerPhone || '-'],
+                          [tx('定金', 'Deposit'), row.depositAmount ? formatUsdAmount(row.depositAmount) : '-'],
+                          [tx('PI 创建日期', 'PI created'), formatAppDate(row.piCreatedAt)],
+                          [tx('确认日期', 'Confirmed'), formatAppDate(row.confirmedAt)],
+                          [tx('备注', 'Remark'), row.remark || '-'],
+                          [tx('系统备注', 'System note'), row.systemNote || '-'],
+                        ]} />
+                        {rowActions(row, true)}
+                      </ListMore>
+                    </td>
+                    <TableCell className={styles.extra}>{rowActions(row, false)}</TableCell>
                   </TableRow>
                 ))}
                 {orders.length === 0 && (

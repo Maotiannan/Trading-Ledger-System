@@ -10,8 +10,8 @@ import { toast } from '@/hooks/use-toast';
 
 type Decision = { requestId: string; invoiceRevision: string; expectedRevision: string; amount: string; number: string; deposit: string; unmatched: string };
 
-export function InvoiceCancellationAction({ invoice, tx, onChanged, disabled }: {
-  invoice: Invoice; tx: (zh: string, en: string) => string; onChanged?: () => void | Promise<void>; disabled?: boolean;
+export function InvoiceCancellationAction({ mobile = false, invoice, tx, onChanged, disabled }: {
+  mobile?: boolean; invoice: Invoice; tx: (zh: string, en: string) => string; onChanged?: () => void | Promise<void>; disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -68,8 +68,8 @@ export function InvoiceCancellationAction({ invoice, tx, onChanged, disabled }: 
   };
   return <>
     <Button type="button" variant="ghost" size="sm" disabled={disabled || busy} title={title}
-      aria-label={title + ' ' + invoice.invNo} className="absolute right-1 top-0 size-10 text-red-700"
-      onClick={() => void submit(null)}><Trash2 className="size-4" /></Button>
+      aria-label={title + ' ' + invoice.invNo} className={mobile ? "text-destructive" : "absolute right-1 top-0 size-10 text-red-700"}
+      onClick={() => void submit(null)}><Trash2 className="size-4" />{mobile && title}</Button>
     <Dialog open={open} onOpenChange={next => { if (!busy && !next) { setOpen(false); setDecision(null); } }}>
       <DialogContent>
         <DialogHeader>

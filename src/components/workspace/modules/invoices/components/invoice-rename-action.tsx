@@ -11,8 +11,8 @@ import { apiCall } from '@/components/workspace/api/client';
 import { SYSTEM_POOL_INVOICE_NOS } from '@/lib/payment-type-classifier';
 import type { Invoice } from '@/lib/store';
 
-export function InvoiceRenameAction({ invoice, isAdmin, tx, onChanged }: {
-  invoice: Invoice; isAdmin: boolean; tx: (zh: string, en: string) => string; onChanged?: () => void | Promise<void>;
+export function InvoiceRenameAction({ mobile = false, invoice, isAdmin, tx, onChanged }: {
+  mobile?: boolean; invoice: Invoice; isAdmin: boolean; tx: (zh: string, en: string) => string; onChanged?: () => void | Promise<void>;
 }) {
   const inputId = useId();
   const [open, setOpen] = useState(false);
@@ -36,14 +36,14 @@ export function InvoiceRenameAction({ invoice, isAdmin, tx, onChanged }: {
       toast({ variant: 'destructive', title: error instanceof Error ? error.message : tx('修改失败', 'Update failed') });
     } finally { setBusy(false); }
   };
-  return <span className="inline-flex shrink-0" onClick={event => event.stopPropagation()}>
+  return <span className={mobile ? "contents" : "inline-flex shrink-0"} onClick={event => event.stopPropagation()}>
     <Dialog open={open} onOpenChange={next => {
       if (busy) return;
       if (next) { setInvNo(invoice.invNo); setExpectedInvNo(invoice.invNo); }
       setOpen(next);
     }}>
-      <DialogTrigger asChild><Button variant="ghost" size="icon" className="size-8" title={title} aria-label={title}>
-        <Pencil className="size-4" />
+      <DialogTrigger asChild><Button variant={mobile ? "outline" : "ghost"} size={mobile ? "default" : "icon"} className={mobile ? undefined : "size-8"} title={title} aria-label={title}>
+        <Pencil className="size-4" />{mobile && title}
       </Button></DialogTrigger>
       <DialogContent className="w-[calc(100vw-2rem)] max-w-md">
         <form onSubmit={event => void save(event)} className="flex min-w-0 flex-col gap-4">

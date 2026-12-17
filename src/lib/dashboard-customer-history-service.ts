@@ -1,3 +1,4 @@
+import {buyerWhere} from './relocation/portions';
 import type { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { activeBusinessInvoiceWhere } from '@/lib/outstanding-invoice-scope';
@@ -47,7 +48,7 @@ export async function searchDashboardCustomers(
 
   const matchedOrderId = await findOrderIdByNoOrAlias(query, orderVisibilityWhere);
   const matchedOrder = matchedOrderId
-    ? await db.order.findUnique({ where: { id: matchedOrderId }, select: { customerId: true } })
+    ? await db.order.findUnique({ where: { id: matchedOrderId }, select: { customerId: true,relocations:{where:{revokedAt:null},select:{customerId:true}} } })
     : null;
 
   const matchWhere: Prisma.CustomerWhereInput = {
@@ -56,6 +57,7 @@ export async function searchDashboardCustomers(
       { orderNames: { some: { normalizedOrderName: normalizedQuery } } },
       { orderName: { equals: query } },
       { name: { contains: query } },
+      ...(matchedOrder?.relocations||[]).map(m=>({id:m.customerId})),
       ...(matchedOrder?.customerId ? [{ id: matchedOrder.customerId }] : []),
     ],
   };
@@ -117,7 +119,7 @@ export async function getDashboardCustomerHistory(
     ownerIds,
   });
   const customerOrderWhere: Prisma.OrderWhereInput = {
-    AND: [orderWhere, { customerId: history.data.customer.id }],
+    AND: [orderWhere, buyerWhere([history.data.customer.id])],
   };
   const invoices = await db.invoice.findMany({
     where: {
@@ -130,7 +132,7 @@ export async function getDashboardCustomerHistory(
   const snapshot = buildDashboardOutstandingSnapshot(invoices.map(invoice => {
     const dates = history.datesByInvoice.get(invoice.id);
     return dates ? { ...invoice, releaseDate: dates.releaseDate } : invoice;
-  }));
+  }), Date.now(), currentUser);
 
   return {
     data: {

@@ -1,3 +1,4 @@
+import {protectedOrders,protectedConflict} from '../relocation/collection';
 import { Prisma } from '@prisma/client';
 import type { DbTransactionClient } from '@/lib/transaction';
 import { recordAuditEventInTransaction } from '@/lib/audit';
@@ -12,6 +13,7 @@ export async function validateGroupChanges(tx: DbTransactionClient, snapshot: Sn
   const source = await tx.mucontInvoiceSource.findUnique({ where: { invoiceBatchId: snapshot.invoiceBatchId },
     select: { publicationSequence: true, groups: { select: { billingGroupId: true, orderId: true, customerId: true,
       order: { select: { canceledAt: true } } } } } });
+  if(await protectedOrders(tx,(source?.groups||[]).map(g=>g.orderId)))protectedConflict();
   const removed = (source?.groups || []).filter(g => !g.order?.canceledAt && !snapshot.customers.some(c => c.billingGroupId === g.billingGroupId));
   const changes = snapshot.groupChanges;
   if (!changes) {

@@ -4,6 +4,7 @@ import { apiErrorCodes, createApiError } from '@/lib/api-error';
 import { toApiErrorResponse } from '@/lib/api-error-response';
 import { createApiSuccessResponse } from '@/lib/api-success-response';
 import {
+  changeSigningBuyer,
   createReceiptGeneratorSession,
   finalizeReceiptGeneratorSession,
 } from '@/lib/receipt-generator-service';
@@ -79,9 +80,11 @@ export const POST = withAuth(async (request: NextRequest, currentUser) => {
       const body = await request.json().catch(() => ({} as Record<string, unknown>));
       const action = typeof body.action === 'string' ? body.action : '';
 
+      if(action==='change-buyer')return createApiSuccessResponse(await changeSigningBuyer(currentUser,String(body.sessionId||''),String(body.buyerId||''),String(body.ticketDigest||'')),request);
       if (action === 'create-session') {
         if (body.operatorId !== undefined && body.operatorId !== currentUser.id) throw createApiError({ code:'FORBIDDEN',status:403,message:'Account changed. Sign in again.' });
         const result = await createReceiptGeneratorSession(currentUser, {
+          buyerId: typeof body.buyerId==='string'?body.buyerId:undefined,
           operationId: String(body.operationId || ''),
           orderNo: typeof body.orderNo === 'string' ? body.orderNo : '',
           usdAmount: Number(body.usdAmount),

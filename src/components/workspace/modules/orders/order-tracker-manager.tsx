@@ -476,6 +476,7 @@ export function OrderTrackerManager() {
                   <TableRow key={row.id} data-record={row.id}>
                     <TableCell className={styles.number}>
                       <div>{formatOrderNameDisplay(row.orderNo)}</div>
+                      {!!row.relocationMarks?.length&&<div className="text-sm text-teal-800 whitespace-normal">→ {row.relocationMarks.join(' / ')}</div>}
                       {(row.sourceState === 'INACTIVE'
                         || row.sourceMatchStatus === 'UNMATCHED'
                         || row.sourceMatchStatus === 'CONFLICT'

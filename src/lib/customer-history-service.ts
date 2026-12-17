@@ -1,3 +1,5 @@
+import {addMoney} from './money';
+import {buyerWhere,activeMoves,attributedOrders} from './relocation/portions';
 import type { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { refreshSourceInvoiceDateRows } from '@/lib/integrations/mucont-invoice-metadata';
@@ -99,11 +101,12 @@ export async function readCustomerHistory(input: CustomerHistoryReadInput) {
   );
 
   const orderRows = await db.order.findMany({
-    where: combineWhere({ customerId }, input.orderWhere as Record<string, unknown> | undefined),
+    where: combineWhere(buyerWhere([customerId]), input.orderWhere as Record<string, unknown> | undefined),
     include: {
       invoice: {
         select: { id: true, invNo: true, shipDate: true, releaseDate: true, mucontSource: { select: { invoiceBatchId: true } } },
       },
+      relocations:activeMoves,
       receipts: { select: receiptBalanceSelect },
       paymentAllocations: paymentAllocationsSelect,
     },
@@ -113,15 +116,15 @@ export async function readCustomerHistory(input: CustomerHistoryReadInput) {
   const sourceDates = await refreshSourceInvoiceDateRows([...new Map(orderRows.filter((row) => row.invoice?.mucontSource).map((row) => [row.invoice.id, row.invoice])).values()]);
   const datesByInvoice = new Map(sourceDates.map((row) => [row.id, row]));
   const sortedOrders = sortCustomerHistoryOrders(orderRows
-    .filter((row) => !normalizedOrderName || orderMatchesOrderName(row.orderNo, normalizedOrderName))
+    .filter(row=>!normalizedOrderName||row.relocations?.some(m=>m.customerId===customerId)||orderMatchesOrderName(row.orderNo,normalizedOrderName))
+    .flatMap(row=>attributedOrders(row,Array.isArray(row.receipts)?computeOrderBalanceFromReceipts(row):row.orderBalance)
+      .filter(s=>!row.relocations?.length||s.customerId===customerId))
     .map((row) => ({
       id: row.id,
       orderNo: row.orderNo,
       invNo: row.invoice?.invNo || null,
       amount: Number(row.amount),
-      outstanding: Array.isArray(row.receipts)
-        ? computeOrderBalanceFromReceipts(row)
-        : Number(row.orderBalance),
+      outstanding:row.outstanding,
       shipDate: (datesByInvoice.get(row.invoice?.id) || row.invoice)?.shipDate || null,
       releaseDate: (datesByInvoice.get(row.invoice?.id) || row.invoice)?.releaseDate || null,
       createdAt: row.createdAt,
@@ -132,7 +135,8 @@ export async function readCustomerHistory(input: CustomerHistoryReadInput) {
     orderPaginationRequest.pageSize,
   );
 
-  const receiptWhere = combineWhere({ customerId }, input.receiptWhere as Record<string, unknown> | undefined);
+  const orderIds=orderRows.map(o=>o.id);
+  const receiptWhere = combineWhere({ OR:[{customerId},{attributedPayments:{some:{orderId:{in:orderIds},customerId,closedAt:null}}}] }, input.receiptWhere as Record<string, unknown> | undefined);
   const totalReceipts = await db.receipt.count({ where: receiptWhere });
   const receiptTotalPages = Math.max(1, Math.ceil(totalReceipts / receiptPaginationRequest.pageSize));
   const receiptPage = Math.min(receiptPaginationRequest.page, receiptTotalPages);
@@ -144,6 +148,8 @@ export async function readCustomerHistory(input: CustomerHistoryReadInput) {
       orderNo: true,
       invNo: true,
       ...receiptHistoryPaymentSelect,
+      customerId:true,
+      attributedPayments:{where:{closedAt:null},select:{customerId:true,kind:true,amount:true,orderId:true}},
       date: true,
       createdAt: true,
       imageUrl: true,
@@ -172,6 +178,15 @@ export async function readCustomerHistory(input: CustomerHistoryReadInput) {
       orderPagination,
       receipts: receipts.map((row) => {
         const visibleImage = canReadReceiptHistoryImage(row.generatedByBalanceTransfer, input.ownerIds);
+        const payment=projectReceiptHistoryPayment(row,input.ownerIds);
+        const entries=row.attributedPayments||[];
+        const assigned=entries.filter(p=>p.customerId===customerId&&orderIds.includes(p.orderId||'')&&!['EXCESS','UNMATCHED'].includes(p.kind));
+        if(entries.length){
+          if(row.customerId!==customerId)payment.cashInflowAmount=0;
+          const usedElsewhere=addMoney(entries.filter(p=>p.orderId===row.orderId&&!['EXCESS','UNMATCHED'].includes(p.kind)).map(p=>p.amount));
+          const original=row.customerId===customerId?Math.max(0,Number(payment.appliedToOrderAmount)-usedElsewhere.toNumber()):0;
+          payment.appliedToOrderAmount=addMoney([original,...assigned.map(p=>p.amount)]).toNumber();
+        }
         return {
           id: row.id,
           receiptNo: row.receiptNo,
@@ -180,7 +195,7 @@ export async function readCustomerHistory(input: CustomerHistoryReadInput) {
           boundInvNo: row.order?.invoice?.invNo || row.invNo || null,
           usd: Number(row.usd),
           status: row.status,
-          ...projectReceiptHistoryPayment(row, input.ownerIds),
+          ...payment,
           date: toDateText(row.date),
           createdAt: row.createdAt.toISOString(),
           imageUrl: visibleImage ? row.imageUrl : null,

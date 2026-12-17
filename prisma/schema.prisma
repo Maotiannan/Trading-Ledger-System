@@ -364,6 +364,8 @@ model Invoice {
 
 // ==================== 订单表 (Order) ====================
 model Order {
+  relocations OrderRelocation[]
+  attributedPayments OrderPaymentAttribution[]
   canceledAt DateTime?
   managedById String?
   @@index([managedById])
@@ -645,6 +647,7 @@ model IntegrationReconcilePreview {
 
 // ==================== 收据表 (Receipt) ====================
 model Receipt {
+  attributedPayments OrderPaymentAttribution[]
   managedById String?
   @@index([managedById])
   id           String         @id @default(cuid())
@@ -1047,6 +1050,7 @@ model PaymentAgentFile {
 
 // ==================== 客户表 ====================
 model Customer {
+  receivedRelocations OrderRelocation[]
   whatsappContacts CustomerWhatsAppContact[]
   id             String   @id @default(cuid())
   mark           String
@@ -1525,4 +1529,55 @@ model RecoveryEntry {
   lastError String? @db.Text
   @@index([status, recoverableUntil])
   @@index([ownerId, status])
+}
+
+
+// Order and receipt remain the commercial / cash originals. Only responsibility moves.
+model OrderRelocation {
+  id String @id @default(cuid())
+  orderId String?
+  originalOrderId String
+  originalCustomerId String
+  customerId String
+  amount Decimal @db.Decimal(18,2)
+  createdAt DateTime @default(now())
+  revokedAt DateTime?
+  requestId String @unique
+  order Order? @relation(fields: [orderId],references:[id],onDelete:SetNull)
+  customer Customer @relation(fields:[customerId],references:[id],onDelete:Restrict)
+  payments OrderPaymentAttribution[]
+  @@index([orderId,revokedAt,createdAt])
+}
+
+model OrderPaymentAttribution {
+  id String @id @default(cuid())
+  orderId String?
+  relocationId String?
+  receiptId String?
+  allocationId String?
+  customerId String
+  kind String
+  amount Decimal @db.Decimal(18,2)
+  createdAt DateTime @default(now())
+  closedAt DateTime?
+  order Order? @relation(fields:[orderId],references:[id],onDelete:SetNull)
+  relocation OrderRelocation? @relation(fields:[relocationId],references:[id],onDelete:Restrict)
+  receipt Receipt? @relation(fields:[receiptId],references:[id],onDelete:SetNull)
+  @@index([orderId,closedAt])
+  @@index([receiptId,closedAt])
+}
+
+model OrderRelocationRequest {
+  id String @id
+  orderId String
+  requesterId String
+  reviewerId String?
+  revision String
+  proposal Json
+  preview Json
+  status String
+  createdAt DateTime @default(now())
+  decidedAt DateTime?
+  @@index([orderId,status])
+  @@index([requesterId,status])
 }

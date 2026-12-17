@@ -4,9 +4,9 @@ import { buildReceiptGeneratorLayout, normalizeReceiptGeneratorFraisStatus, norm
   normalizeReceiptGeneratorPaymentType, normalizeReceiptGeneratorReceivedBy, type ReceiptGeneratorLayoutData } from './receipt-generator-layout';
 
 type TicketSession = ReceiptGeneratorSession & { receipt?: Partial<Receipt> | null };
-export function ticketDigest(ticket: { operatorId: string; id: string; receiptId: string | null; customerId: string | null; orderId?: string | null; layout: ReceiptGeneratorLayoutData }) {
+export function ticketDigest(ticket: { buyerRevision?: string; operatorId: string; id: string; receiptId: string | null; customerId: string | null; orderId?: string | null; layout: ReceiptGeneratorLayoutData }) {
   const fields = Object.entries(ticket.layout).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
-  return createHash('sha256').update(JSON.stringify(['ticket/v1', ticket.operatorId, ticket.id, ticket.receiptId, ticket.customerId, ticket.orderId, fields])).digest('hex');
+  return createHash('sha256').update(JSON.stringify(['ticket/v1', ticket.operatorId, ticket.id, ticket.receiptId, ticket.customerId, ticket.orderId, fields, ...(ticket.buyerRevision ? [ticket.buyerRevision] : [])])).digest('hex');
 }
 
 export function mapSessionForClient(session: TicketSession, operatorId = session.createdBy) {
@@ -45,7 +45,7 @@ export function mapSessionForClient(session: TicketSession, operatorId = session
     operatorId,
     signedDigest: session.status === 'FINALIZED' && snapshot?.signedBy === operatorId ? snapshot?.signedDigest : null,
     layout,
-    ticketDigest: ticketDigest({ operatorId, id: session.id, receiptId: session.receiptId, customerId: receipt?.customerId === undefined ? session.customerId : receipt.customerId, orderId: receipt?.orderId, layout }),
+    ticketDigest: ticketDigest({ buyerRevision: typeof snapshot?.buyerRevision === 'string' ? snapshot.buyerRevision : undefined, operatorId, id: session.id, receiptId: session.receiptId, customerId: receipt?.customerId === undefined ? session.customerId : receipt.customerId, orderId: receipt?.orderId, layout }),
     finalImageUrl: session.finalImageUrl,
     finalImageName: session.finalImageName,
     createdAt: session.createdAt,

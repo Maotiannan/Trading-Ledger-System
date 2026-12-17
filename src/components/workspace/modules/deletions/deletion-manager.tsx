@@ -1,5 +1,6 @@
 'use client';
 
+import {RelocationInbox} from '../invoices/components/relocation-action';
 import { useRequestText } from '@/components/workspace/hooks/use-request-text';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useStore } from '@/lib/store';
@@ -392,6 +393,7 @@ export function DeletionManager() {
         {loading && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
       </div>
 
+      <RelocationInbox tx={tx} />
       <Card>
         <CardContent className="p-0">
           {renderSectionHeader('deletions', tx('删除申请', 'Deletion Requests'))}

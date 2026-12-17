@@ -1,3 +1,4 @@
+import { verifiedBuyer } from '../relocation/collection';
 import type { DbTransactionClient } from '@/lib/transaction';
 import { createApiError } from '@/lib/api-error';
 import { getCustomerPayerBase } from '@/lib/customer-display';
@@ -71,6 +72,6 @@ export async function guardSourceCustomerWrites(tx: DbTransactionClient, model: 
   const identities = new Map(groups.map((row) => [row.orderId, row.customerId]));
   for (const row of candidates) {
     const expected = row.orderId ? identities.get(row.orderId) : undefined;
-    if (expected && row.customerId !== expected) throw identityConflict();
+    if (expected && row.customerId !== expected && verifiedBuyer(tx,row.orderId)?.customerId!==row.customerId) throw identityConflict();
   }
 }

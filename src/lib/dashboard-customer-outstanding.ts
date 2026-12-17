@@ -1,3 +1,4 @@
+import {activeMoves,attributedOrders,type Move} from './relocation/portions';
 import type { Prisma } from '@prisma/client';
 import { formatOrderNameDisplay } from '@/lib/display-format';
 import { addMoney, moneyToNumber, type MoneyInput } from '@/lib/money';
@@ -7,6 +8,7 @@ import { customerBusinessLabel, customerBusinessSelect, type CustomerBusinessPro
 
 export type DashboardOutstandingOrderInput = {
   id: string;
+  relocations?:Move[];
   orderNo: string;
   customerId: string | null;
   customerName: string | null;
@@ -81,6 +83,7 @@ export function dashboardOutstandingInvoiceSelect(orderWhere: Prisma.OrderWhereI
       select: {
         id: true,
         orderNo: true,
+        relocations: activeMoves,
         customerId: true,
         customerName: true,
         customerMark: true,
@@ -97,6 +100,7 @@ export function dashboardOutstandingInvoiceSelect(orderWhere: Prisma.OrderWhereI
 export function buildDashboardOutstandingSnapshot(
   invoices: DashboardOutstandingInvoiceInput[],
   nowMs = Date.now(),
+  viewer?: { id: string; role: string },
 ): DashboardOutstandingSnapshot {
   const orderBalances = new Map<string, number>();
   for (const invoice of invoices) {
@@ -114,15 +118,20 @@ export function buildDashboardOutstandingSnapshot(
     invoices.flatMap((invoice) => invoice.orders.map((order) => Math.max(balanceFor(order.id), 0))),
   ));
   const releasedInvoices: DashboardReleasedInvoice[] = [];
+  const inTransitBalances: number[] = [];
   const customerOutstandingMap = new Map<string, DashboardCustomerOutstanding>();
 
   for (const invoice of invoices) {
     const positiveBalances: number[] = [];
 
-    for (const order of invoice.orders) {
-      const outstanding = Math.max(balanceFor(order.id), 0);
+    for (const row of invoice.orders) for(const order of attributedOrders(row,balanceFor(row.id))){
+      const outstanding = Math.max(order.outstanding, 0);
       if (outstanding <= 0) continue;
       positiveBalances.push(outstanding);
+      if (!invoice.releaseDate) inTransitBalances.push(outstanding);
+      // The invoice total is visible, but that does not grant access to its new buyers.
+      const recipient = row.relocations?.find(m => m.customerId === order.customerId);
+      if (recipient && viewer && viewer.role !== 'ADMIN' && recipient.customer.ownerId !== viewer.id) continue;
 
       const customerLabel = customerBusinessLabel(order.customer, order.customerMark || order.orderNo);
       const customerKey = order.customerId ? `customer:${order.customerId}` : `order:${order.id}`;
@@ -205,7 +214,7 @@ export function buildDashboardOutstandingSnapshot(
     customerOutstanding,
     outstandingTotals: {
       released: moneyToNumber(addMoney(releasedInvoices.map(invoice => invoice.outstanding))),
-      inTransit: moneyToNumber(addMoney(customerOutstanding.map(customer => customer.statusSubtotals.inTransit))),
+      inTransit: moneyToNumber(addMoney(inTransitBalances)),
     },
   };
 }

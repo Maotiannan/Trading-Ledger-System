@@ -340,7 +340,7 @@ export function useDetailActions({
       }
 
       const selectedReceiptItems = directSelectedReceipts.map((receipt) => ({
-        mark: receipt.order?.customerMark || receipt.customerMark || null,
+        mark: receipt.customerMark || receipt.order?.customerMark || null,
         orderNo: receipt.order?.orderNo || receipt.orderNo || null,
         amount: Number(receipt.usd),
         receiptId: receipt.id,

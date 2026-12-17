@@ -1,3 +1,5 @@
+import { buyerChoices } from './relocation/collection';
+import {activeMoves} from './relocation/portions';
 import { ReceiptStatus } from '@prisma/client';
 import { db } from '@/lib/db';
 import { recordAuditEvent } from '@/lib/audit';
@@ -81,7 +83,7 @@ export async function listOrderReceiptRecords(
 
   const pageSize = Math.min(50, Math.max(5, Number(options.pageSize) || 30));
   const page = Math.max(1, Number(options.page) || 1);
-  const records = await loadOrderPaymentRecords(orderId, ownerIds);
+  const records = await loadOrderPaymentRecords(orderId, ownerIds,currentUser);
   const totalItems = records.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
   const currentPage = Math.min(page, totalPages);
@@ -204,7 +206,7 @@ export async function lookupInvoiceOrderContext(currentUser: CurrentUser, orderN
     });
     return {
       data: {
-        exactMatches: [],
+        exactMatches: [],buyers:[],
         inferredCustomer: null,
         derivedOrderName: null,
       },
@@ -393,6 +395,7 @@ export async function lookupInvoiceOrderContext(currentUser: CurrentUser, orderN
   return {
       data: {
         exactMatches: exactContextMatches,
+        buyers: await buyerChoices(db,currentUser,exactMatches[0]?.id||null),
         inferredCustomer,
         derivedOrderName,
         ...(previewReceiptEntry ? {
@@ -417,6 +420,8 @@ export async function listInvoiceRecords(currentUser: CurrentUser, search: strin
         where: buildOrderVisibilityWhere(ownerIds, true),
         include: {
           customer: { select: customerBusinessSelect },
+          relocations:activeMoves,
+          attributedPayments:{where:{closedAt:null,kind:'UNMATCHED',receipt:buildReceiptVisibilityWhere(ownerIds)},select:{amount:true}},
           paymentAllocations: paymentAllocationsSelect,
           receipts: {
             where: {
@@ -459,8 +464,8 @@ export async function listInvoiceRecords(currentUser: CurrentUser, search: strin
     const sourceMetadata = metadata.get(invoice.id);
     const creditId = creditIdByInvoice.get(invoice.id);
     const creditInsurance = creditId && orderNameByCreditId.get(creditId);
-    const orders = invoice.orders.filter(order => !order.canceledAt).map(({ paymentAllocations, receipts, ...order }) => ({
-      ...order, receipts: receipts?.map(({ funding: _funding, ...receipt }) => receipt),
+    const orders = invoice.orders.filter(order => !order.canceledAt).map(({ paymentAllocations, receipts,relocations,attributedPayments,...order }) => ({
+      ...order,...(attributedPayments?.length?{returnedUnmatched:addMoney(attributedPayments.map(p=>p.amount)).toFixed(2)}:{}), relocationMarks:[...new Set((relocations||[]).map(m=>currentUser.role==='ADMIN'||m.customer.ownerId===currentUser.id?m.customer.mark:'…'))], receipts: receipts?.map(({ funding: _funding, ...receipt }) => receipt),
       customerMark: order.customer?.mark ?? order.customerMark,
       customerName: order.customer ? customerOrderName(order.customer, order.customerName) : order.customerName,
       orderBalance: computeOrderBalanceFromReceipts({ ...order, receipts, paymentAllocations }),

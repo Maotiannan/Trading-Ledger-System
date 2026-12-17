@@ -1,3 +1,5 @@
+import {activeMoves,attributedOrders} from '../relocation/portions';
+import {addMoney} from '../money';
 import {
   EmailNotificationStatus,
   EmailNotificationType,
@@ -261,7 +263,7 @@ export async function projectPaymentReceiptInTransaction(
       },
       generatedByBalanceTransfer: { select: { id: true } },
       order: { select: {
-        customerId: true, amount: true, canceledAt: true,
+        customerId: true, amount: true, canceledAt: true,relocations:activeMoves,
         receipts: { select: receiptBalanceSelect },
         paymentAllocations: paymentAllocationsSelect,
         invoice: { select: { invNo: true, shipDate: true, releaseDate: true,
@@ -287,7 +289,7 @@ export async function projectPaymentReceiptInTransaction(
   }
 
   const paymentDate = dateToIso(receipt.date || receipt.createdAt);
-  const order = receipt.order?.customerId === receipt.customerId && !receipt.order.canceledAt ? receipt.order : null;
+  const order = receipt.order&&!receipt.order.canceledAt?attributedOrders(receipt.order,computeOrderBalanceFromReceipts(receipt.order)).find(s=>s.customerId===receipt.customerId):null;
   const linkedInvoice = order?.invoice ? resolveInvoiceDateProjection(order.invoice) : null;
   const formalInvoice = linkedInvoice && !SYSTEM_POOL_INVOICE_NOS.has(linkedInvoice.invNo)
     ? linkedInvoice : null;
@@ -301,7 +303,7 @@ export async function projectPaymentReceiptInTransaction(
       ...buildCustomerSnapshot(receipt.customer),
       orderNos: splitOrderNos(receipt.orderNo),
       invoiceNo: formalInvoice?.invNo || null,
-      orderBalance: order ? computeOrderBalanceFromReceipts(order) : null,
+      orderBalance: order?.outstanding??null,
       ...(formalInvoice?.shipDate ? { shipmentDate: dateToIso(formalInvoice.shipDate) } : {}),
       ...(formalInvoice?.releaseDate ? { releaseDate: dateToIso(formalInvoice.releaseDate) } : {}),
       ...(formalInvoice && 'sourceMetadataStale' in formalInvoice ? {
@@ -371,6 +373,7 @@ async function loadInvoiceProjection(
   tx: ProjectionClient,
   invoiceId: string,
 ): Promise<InvoiceProjection | null> {
+  const recipientSelect={id:true,companyName:true,name:true,mark:true,notificationLanguage:true,notificationEmails:{select:{id:true}}} as const;
   const invoice = await tx.invoice.findUnique({
     where: { id: invoiceId },
     include: {
@@ -378,23 +381,20 @@ async function loadInvoiceProjection(
       orders: {
         select: {
           id: true,
-          orderNo: true,
-          customerId: true,
-          customer: {
-            select: {
-              id: true,
-              companyName: true,
-              name: true,
-              mark: true,
-              notificationLanguage: true,
-              notificationEmails: { select: { id: true } },
-            },
-          },
+          orderNo:true,customerId:true,amount:true,
+          customer:{select:recipientSelect},
+          relocations:{where:{revokedAt:null},select:{amount:true,customerId:true,customer:{select:recipientSelect}}},
         },
       },
     },
   });
-  return invoice && !invoice.canceledAt ? resolveInvoiceDateProjection(invoice) : null;
+  if(!invoice||invoice.canceledAt)return null;
+  return resolveInvoiceDateProjection({...invoice,orders:invoice.orders.flatMap(o=>{
+    if(!o.relocations?.length)return [o];
+    const moved=addMoney(o.relocations.map(m=>m.amount));
+    const targets=new Map(o.relocations.map(m=>[m.customerId,m.customer]));
+    return [...(moved.lt(o.amount)?[o]:[]),...Array.from(targets,([customerId,customer])=>({...o,customerId,customer}))];
+  })});
 }
 
 async function markNotificationRowsForSourceRemoval(

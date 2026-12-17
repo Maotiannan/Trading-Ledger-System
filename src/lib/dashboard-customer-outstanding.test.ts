@@ -31,6 +31,22 @@ const invoice = (
 });
 
 describe('buildDashboardOutstandingSnapshot', () => {
+  it('splits outstanding once and retains the release date, not the relocation date',()=>{
+    const row={...order('o','ORIGINAL-1','a',3000,[receipt(500,'RECEIVED')]),relocations:[
+      {customerId:'b',customer:{mark:'B',ownerId:'other'},amount:2000,createdAt:new Date('2026-12-01'),payments:[{amount:500}]}
+    ]};
+    const result=buildDashboardOutstandingSnapshot([invoice('INV','2026-10-01',[row])],Date.parse('2026-12-17'));
+    expect(result.outstandingTotals.released).toBe(2500);
+    expect(result.customerOutstanding.map(c=>[c.customerId,c.totalOutstanding,c.orders[0].daysSinceRelease])).toEqual([['b',1500,77],['a',1000,77]]);
+    expect(result.releasedInvoices[0].orders).toHaveLength(1);
+    for (const date of [null, '2026-10-01']) {
+      const restricted = buildDashboardOutstandingSnapshot([invoice('INV',date,[row])],Date.now(),{id:'sales',role:'SALES'});
+      expect(restricted.customerOutstanding.map(c=>c.customerId)).toEqual(['a']);
+      expect(restricted.outstandingTotals[date?'released':'inTransit']).toBe(2500);
+      expect(restricted.unpaidTotal).toBe(2500);
+    }
+  });
+
   it('does not merge different customer identities sharing a business label', () => {
     const customer = { orderName: 'SAME', mark: 'SAME', orderNames: [] };
     const rows = [

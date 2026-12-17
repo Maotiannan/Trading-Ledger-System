@@ -551,6 +551,7 @@ export async function fetchServerDate(): Promise<string> {
 }
 
 export type OrderContextLookupResult = {
+  buyers?:import('@/lib/relocation/collection').Buyer[];
   receiptDestination?: import('@/lib/payment-type-classifier').ReceiptEntryDestination;
   matchedCustomer: { mark: string; name: string; customerId: string } | null;
   orderSuggestion: { orderNo: string } | null;
@@ -647,6 +648,7 @@ export async function lookupOrderContextByOrderNo(
   }
 
   return {
+    ...(Array.isArray(payload.buyers)&&payload.buyers.length?{buyers:payload.buyers}:{}),
     ...(destination === 'formal' || destination === 'unassociated' || destination === 'deposit-pool'
       ? { receiptDestination: destination } : {}),
     matchedCustomer,

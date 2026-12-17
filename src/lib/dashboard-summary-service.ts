@@ -117,7 +117,7 @@ export async function getDashboardSummary(currentUser: CurrentUser): Promise<Das
   ]);
 
   const withDates = await refreshSourceInvoiceDateRows(visibleInvoices);
-  const outstandingSnapshot = buildDashboardOutstandingSnapshot(withDates);
+  const outstandingSnapshot = buildDashboardOutstandingSnapshot(withDates, Date.now(), currentUser);
 
   for (const invoice of visibleInvoices) {
     for (const order of invoice.orders) {

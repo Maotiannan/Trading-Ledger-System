@@ -1,3 +1,4 @@
+import {buyerWhere} from '../relocation/portions';
 import { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { MucontInvoiceError } from './mucont-invoice-contract';
@@ -13,7 +14,7 @@ export async function prepareNotificationInvoiceDates(input: {
     canceledAt: null, AND: [input.invoiceWhere || {}, { OR: [
       { emailNotifications: { some: eventWhere } },
       { orders: { some: { receipts: { some: { emailNotifications: { some: eventWhere } } } } } },
-      ...(input.customerIds?.length ? [{ orders: { some: { customerId: { in: input.customerIds } } } }] : []),
+      ...(input.customerIds?.length ? [{ orders: { some: buyerWhere(input.customerIds) } }] : []),
     ] }],
   } }, select: { invoiceId: true } });
   const result = await readInvoiceSourceMetadata(sources.flatMap((row) => row.invoiceId ? [row.invoiceId] : []));

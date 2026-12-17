@@ -121,6 +121,12 @@ export function useReceiptForms(loadCustomerCandidates: LoadReceiptCustomerCandi
           setDirectInvConflictCount(0);
         }
 
+        if(context.buyers?.length){
+         const b=context.buyers.length===1?context.buyers[0]:null;
+         setDirectCustomerCandidates(context.buyers);
+         setDirectForm(p=>({...p,customerMark:b?.mark||'',customerName:b?.name||'',customerId:b?.id||'',tel:b?.phone||'',payer:b?.companyName||b?.name||''}));
+         return;
+        }
         const matched = context.matchedCustomer;
         if (context.phoneSuggestion) {
           setDirectForm((prev) => ({ ...prev, tel: context.phoneSuggestion || prev.tel }));
@@ -177,6 +183,12 @@ export function useReceiptForms(loadCustomerCandidates: LoadReceiptCustomerCandi
           setOcrInvConflictCount(0);
         }
 
+        if(context.buyers?.length){
+         const b=context.buyers.length===1?context.buyers[0]:null;
+         setOcrCustomerCandidates(context.buyers);setOcrCustomerId(b?.id||'');setOcrCustomerMark(b?.mark||'');setOcrCustomerName(b?.name||'');
+         setOcrResult(p=>p?{...p,tel:b?.phone||'',payer:b?.companyName||b?.name||''}:p);
+         return;
+        }
         const matched = context.matchedCustomer;
         if (context.phoneSuggestion) {
           setOcrResult((prev) => prev ? ({ ...prev, tel: context.phoneSuggestion || prev.tel }) : prev);
@@ -248,6 +260,7 @@ export function useReceiptForms(loadCustomerCandidates: LoadReceiptCustomerCandi
     setOcrCustomerId(customerId);
     const selected = ocrCustomerCandidates.find((candidate) => candidate.id === customerId);
     setOcrCustomerName(selected?.orderName || '');
+    if(selected&&'balance' in selected){setOcrCustomerMark(selected.mark);setOcrResult(p=>p?{...p,tel:selected.phone||'',payer:selected.displayName||selected.orderName}:p)}
   };
 
   const handleDirectCustomerMarkChange = (value: string) => {
@@ -262,7 +275,7 @@ export function useReceiptForms(loadCustomerCandidates: LoadReceiptCustomerCandi
 
   const handleDirectCustomerSelect = (customerId: string) => {
     const selected = directCustomerCandidates.find((candidate) => candidate.id === customerId);
-    setDirectForm((prev) => ({ ...prev, customerId, customerName: selected?.orderName || '' }));
+    setDirectForm((prev) => ({ ...prev, customerId, customerName: selected?.orderName || '',...(selected&&'balance' in selected?{customerMark:selected.mark,tel:selected.phone||'',payer:selected.displayName||selected.orderName}:{}) }));
   };
 
   const resetDirectForm = () => {

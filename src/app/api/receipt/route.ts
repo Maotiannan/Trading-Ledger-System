@@ -214,6 +214,7 @@ const listReceipts = withAuth(async (request: NextRequest, currentUser) => {
           id: true,
           orderId: true,
           ...receiptBalanceSelect,
+          attributedPayments: { where: { kind: 'BALANCE_AFTER' }, select: { amount: true }, take: 1 },
           createdAt: true,
         },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
@@ -225,7 +226,10 @@ const listReceipts = withAuth(async (request: NextRequest, currentUser) => {
         })),
         orderAmounts,
       );
-      for (const [receiptId, value] of computed.entries()) balanceMap.set(receiptId, value);
+      for (const row of orderReceipts) {
+        const snapshot = row.attributedPayments?.[0];
+        balanceMap.set(row.id, snapshot ? Number(snapshot.amount) : computed.get(row.id) ?? null);
+      }
     }
 
     const enrichedReceipts = receipts.map((receipt) => {

@@ -111,10 +111,10 @@ describe('readCustomerHistory', () => {
       creatorName: 'User',
     }));
     expect(mockOrderFindMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { AND: [{ customerId: 'customer-1' }, { createdBy: { in: ['user-1'] } }] },
+      where: { AND: [{OR:[{customerId:{in:['customer-1']}},{relocations:{some:{customerId:{in:['customer-1']},revokedAt:null}}}]}, { createdBy: { in: ['user-1'] } }] },
     }));
     expect(mockReceiptCount).toHaveBeenCalledWith({
-      where: { AND: [{ customerId: 'customer-1' }, { createdBy: { in: ['user-1'] } }] },
+      where: { AND: [{OR:[{customerId:'customer-1'},{attributedPayments:{some:{orderId:{in:expect.any(Array)},customerId:'customer-1',closedAt:null}}}]}, { createdBy: { in: ['user-1'] } }] },
     });
   });
 

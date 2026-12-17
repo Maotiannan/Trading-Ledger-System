@@ -1,3 +1,6 @@
+import { findOrderIdByNoOrAlias } from '@/lib/order-alias-db';
+import { orderMatchingWhere } from '@/lib/ledger-matching-scope';
+import {bindBuyer} from './relocation/collection';
 import { canEditPaymentDetailStatus } from '@/lib/ledger-action-policy';
 import { DetailSourceMode, DetailStatus, ReceiptStatus, UploadedAssetAttachmentType } from '@prisma/client';
 import { db } from '@/lib/db';
@@ -71,7 +74,7 @@ async function getAccessibleReceipt(
 ) {
   const receipt = await client.receipt.findUnique({
     where: { id: receiptId },
-    select: { id: true, usd: true, createdBy: true, managedById: true, customerId: true, orderId: true, imageUrl: true, imageName: true, status: true, ...detailReceiptTransferSelect },
+    select: { customerMark:true,id: true, usd: true, createdBy: true, managedById: true, customerId: true, orderId: true, imageUrl: true, imageName: true, status: true, ...detailReceiptTransferSelect },
   });
   if (!receipt) {
     throw createApiError({
@@ -118,6 +121,7 @@ async function processDetailItems(params: {
     orderNo: string | null;
     amount: number;
     receiptId: string | null;
+    suggested?: boolean;
   }>;
   currentUser: CurrentUser;
   imagePath: string | null;
@@ -141,6 +145,23 @@ async function processDetailItems(params: {
     const verify = async (id: string) => {
       await lockReceiptBalances(params.tx, [id]);
       const receipt = await getAccessibleReceipt(id, ownerIds, params.tx, params.editingDetailId);
+      if (receipt.orderId && await params.tx.orderRelocation?.count({where:{orderId:receipt.orderId}})) {
+        const fail = () => badRequest('请核对转移订单与收据后手选 / Verify buyer and select the exact receipt');
+        if (!item.orderNo || !receipt.customerId || receipt.customerMark !== item.mark ||
+            !addMoney([receipt.usd]).eq(item.amount) ||
+            await findOrderIdByNoOrAlias(item.orderNo, orderMatchingWhere(ownerIds), params.tx) !== receipt.orderId)
+          throw fail();
+        if (!item.receiptId || item.suggested) {
+          if (item.suggested && await findMatchingReceipt(item.orderNo, item.amount, ownerIds,
+            { ...params.receiptMatchOptions, rejectAmbiguousRelocation:true }, params.tx) !== id) throw fail();
+          const order = await params.tx.order.findUniqueOrThrow({where:{id:receipt.orderId},
+            select:{customerId:true,relocations:{select:{customerId:true}}}});
+          const matches = await params.tx.customer.findMany({where:{
+            id:{in:[order.customerId || '', ...order.relocations.map(r=>r.customerId)]},mark:item.mark || '',
+          },select:{id:true}});
+          if (matches.length !== 1 || matches[0].id !== receipt.customerId) throw fail();
+        }
+      }
       const completed = (receipt.outgoingBalanceTransfers || []).filter(edge => edge.state === 'COMPLETED');
       if (completed.length || receipt.generatedByBalanceTransfer?.sourceReceiptId) {
         requiredEffectiveAmount = effectiveReceiptAmount({ ...receipt, outgoingBalanceTransfers: completed }).toNumber();
@@ -170,7 +191,7 @@ async function processDetailItems(params: {
     }
 
     if (!receiptId && item.orderNo) {
-      const autoMatchedReceiptId = await findMatchingReceipt(item.orderNo, item.amount, ownerIds, params.receiptMatchOptions, params.tx);
+      const autoMatchedReceiptId = await findMatchingReceipt(item.orderNo, item.amount, ownerIds, {...params.receiptMatchOptions, rejectAmbiguousRelocation:true}, params.tx);
       if (autoMatchedReceiptId) {
         if (usedReceiptIds.has(autoMatchedReceiptId)) {
           throw badRequest('同一张收据不能重复加入付款明细，请删除重复手动行', { receiptId: autoMatchedReceiptId });
@@ -184,9 +205,10 @@ async function processDetailItems(params: {
     if (!receiptId && item.orderNo) {
       const orderId = await findOrCreateOrder(item.orderNo, params.currentUser.id, ownerIds, params.tx);
       await lockMatchingOrder(params.tx, ownerIds, orderId);
-      const sourceCustomer = await sourceReceiptCustomer(params.tx, orderId);
+      const buyer=await bindBuyer(params.tx,params.currentUser,orderId,null,item.mark);
+      const sourceCustomer = buyer || await sourceReceiptCustomer(params.tx, orderId);
       const customerInfo = sourceCustomer || await resolveDetailItemCustomer(item.mark, ownerIds, params.tx);
-      await lockMatchingCustomer(params.tx, ownerIds, customerInfo.customerId);
+      if(!buyer)await lockMatchingCustomer(params.tx, ownerIds, customerInfo.customerId);
       const newReceipt = await params.tx.receipt.create({
         data: {
           orderNo: item.orderNo,
@@ -243,12 +265,13 @@ async function processDetailItems(params: {
   };
 }
 
-function normalizeItems(payload: DetailPayload) {
+function normalizeItems(payload: DetailPayload, ocr = false) {
   return payload.items.map((item) => ({
     mark: item.mark,
     orderNo: item.orderNo,
     amount: item.amount,
     receiptId: item.receiptId || item.matchedReceiptId || null,
+    suggested: ocr || !!item.matchedReceiptId,
   }));
 }
 
@@ -313,7 +336,12 @@ async function applyDetailUpdate(params: {
   }
 
   const processedItems = await processDetailItems({
-    items: normalizeItems(payload),
+    // The editor also posts order-preview suggestions as receiptId. Only a
+    // persisted link on the locked detail is an existing explicit choice.
+    items: normalizeItems(payload).map(item => ({
+      ...item,
+      suggested: !existingDetail.items.some(old => old.receiptId && old.receiptId === item.receiptId),
+    })),
     currentUser,
     imagePath: imagePath || existingDetail.imageUrl || null,
     imageName: imageName || existingDetail.imageName || null,
@@ -395,7 +423,7 @@ export async function createDetailRecord(params: {
 
   const result = await runInTransaction(async (tx) => {
     const processedItems = await processDetailItems({
-      items: normalizeItems(payload),
+      items: normalizeItems(payload, mode === 'confirm'),
       currentUser,
       imagePath: imagePath || null,
       imageName: imageName || null,

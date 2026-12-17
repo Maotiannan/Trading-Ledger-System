@@ -185,7 +185,7 @@ export function ReceiptManager() {
 
   const canUseReceiptGenerator = Boolean(user && user.role !== 'USER');
   const {
-    previousOpening, newOpening,
+    previousOpening, newOpening,buyerId,setBuyerId,
     showGeneratorLaunch,
     setShowGeneratorLaunch,
     generatorOrderNo,
@@ -564,7 +564,7 @@ export function ReceiptManager() {
       />
 
       <ReceiptGeneratorLaunchDialog
-        previousOpening={previousOpening}
+        previousOpening={previousOpening} buyerId={buyerId} onBuyer={setBuyerId}
         onNewOpening={newOpening}
         open={showGeneratorLaunch}
         orderNo={generatorOrderNo}

@@ -1,3 +1,4 @@
+import {bindBuyer} from './relocation/collection';
 import { Prisma } from '@prisma/client';
 import { stat, rm } from 'fs/promises';
 import { formatAppDate } from '@/lib/app-time';
@@ -85,6 +86,13 @@ export async function restoreRecoveryEntry(user: CurrentUser, id: string, now = 
       if (!receipt || !session) throw new Error('Invalid recovery snapshot');
       if (receipt.orderId && !await tx.order.findUnique({ where: { id: receipt.orderId } })) {
         throw createApiError({ code: 'CONFLICT', status: 409, message: '原订单已不存在，无法恢复原关联' });
+      }
+      const previous=(session.layoutSnapshot as {relocatedBuyerId?:string}|null)?.relocatedBuyerId;
+      if(receipt.orderId){
+        const buyer=await bindBuyer(tx,user,receipt.orderId,receipt.customerId);
+        if((previous||buyer)&&(!buyer||buyer.customerId!==previous||buyer.customerId!==receipt.customerId)){
+          throw createApiError({code:'CONFLICT',status:409,message:'原付款客户归属已变化 / Original buyer assignment changed'});
+        }
       }
       await tx.receipt.create({ data: receipt });
       if (typeof snapshot.balanceTransferId === 'string') {

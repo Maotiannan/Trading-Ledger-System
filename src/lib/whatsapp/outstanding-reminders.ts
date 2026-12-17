@@ -1,3 +1,4 @@
+import {buyerWhere} from '../relocation/portions';
 import { isDeepStrictEqual } from 'node:util';
 import { Prisma, type WhatsAppDelivery } from '@prisma/client';
 import { db } from '@/lib/db';
@@ -23,7 +24,7 @@ async function resolveReminder(tx: DbTransactionClient, customerId: string, test
   const customer = await tx.customer.findUnique({ where: { id: customerId } });
   if (!customer) return null;
   const invoiceRows = await tx.invoice.findMany({ where: reminderInvoiceWhere([customerId]), select: {
-    ...dashboardOutstandingInvoiceSelect({ customerId, canceledAt: null }), mucontSource: { select: { metadata: true, metadataAvailability: true, metadataReadAt: true } },
+    ...dashboardOutstandingInvoiceSelect({ ...buyerWhere([customerId]), canceledAt: null }), mucontSource: { select: { metadata: true, metadataAvailability: true, metadataReadAt: true } },
   } });
   const invoices = invoiceRows.map(resolveInvoiceDateProjection);
   const outstanding = buildDashboardOutstandingSnapshot(invoices, now.getTime()).customerOutstanding.find(item => item.customerId === customerId);
@@ -47,7 +48,7 @@ async function resolveReminder(tx: DbTransactionClient, customerId: string, test
     ? { anchorId: old.anchorId, stage: old.stage, sentAt: previous.claimedAt || previous.createdAt } : null;
   const decision = evaluateOutstandingReminder({ orders: outstanding.orders, history, now, checkSchedule: !excludeId });
   if (!decision) return null;
-  const receipts = await tx.receipt.findMany({ where: { order: { customerId } }, select: { id: true, detailItems: { select: { detailId: true } } } });
+  const receipts = await tx.receipt.findMany({ where: { order: buyerWhere([customerId]) }, select: { id: true, detailItems: { select: { detailId: true } } } });
   const paused = Boolean(await tx.deletionRequest.findFirst({ where: { status: 'PENDING', OR: [
     { targetType: 'RECEIPT', targetId: { in: receipts.map(row => row.id) } },
     { targetType: 'DETAIL', targetId: { in: receipts.flatMap(row => row.detailItems.map(item => item.detailId)) } },

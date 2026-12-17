@@ -1,3 +1,4 @@
+import { createApiError } from '@/lib/api-error';
 import { db } from '@/lib/db';
 import { ReceiptStatus } from '@prisma/client';
 import { serializeOrderTokens } from '@/lib/tokenizer';
@@ -13,6 +14,7 @@ import { receiptTransferAmountSelect } from '@/lib/prepayments/balance-select';
 type MatchingWriteClient = Pick<DbTransactionClient, 'invoice' | 'order' | 'receipt' | 'systemSetting'>;
 
 export type FindMatchingReceiptOptions = {
+  rejectAmbiguousRelocation?: boolean;
   statuses?: ReceiptStatus[];
   requireAmountTolerance?: boolean;
 };
@@ -244,6 +246,14 @@ export async function findMatchingReceipt(
     return candidateNormalized === normalizedInput;
   });
   if (matchedCandidates.length === 0) return null;
+
+  if (targetOrderId && (matchedCandidates.length > 1 || !matchedCandidates[0].orderId) &&
+      await client.orderRelocation?.count({where:{orderId:targetOrderId}})) {
+    if (options.rejectAmbiguousRelocation) throw createApiError({
+      code: 'BAD_REQUEST', status: 400, message: '转移订单收据不唯一，请手选 / Select the exact receipt for this relocated order',
+    });
+    return null;
+  }
 
   // 同客组内优先金额最接近，若并列取最早创建
   matchedCandidates.sort((a, b) => {

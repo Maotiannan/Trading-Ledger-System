@@ -43,6 +43,12 @@ A previously listed, entirely expired date branch may disappear only if the back
 3. Apply any proposed migration **to the restored copy first**. Check before/after counts and key business invariants, then do a dump/restore round trip when schema or storage changes. Record the dataset class, checks, results and omissions without credentials or customer records in Git. Synthetic CI drills (`npm run test:reliability:isolated`) do not prove a particular production snapshot recoverable.
 4. Before adding a table, file family, external store, retention policy or scheduler path, check these two backup boundaries and update this runbook and restore checklist. Data outside them requires its own backup and verified recovery path. Keep production recovery/switchover a separate authorized operation.
 
+### Order relocation
+
+The additive order relocation migration creates only OrderRelocation, OrderPaymentAttribution and OrderRelocationRequest (full database snapshot). No file location, external service or scheduler changes. Fence financial writes before the release snapshot and rehearsal. Restore the database and uploads in isolation, check migration history, foreign keys, original ownership and receipt totals, then apply the migration there first. Verify the three new tables start empty on upgrade. The reliability roundtrip compares all three tables by ordered digest, including revocations, payment splits and pending or decided reviews. Reconcile per-order shares, unmatched funds, source credits, pending signatures, decisions and audit records; do not send notifications or replay decisions.
+
+Keep the tables. An older writer cannot account for split ownership: only consider a previous app with writes fenced, all three tables empty and no unresolved operations. Otherwise keep writes closed and repair forward. Never restore one database over newer postings.
+
 ## Optional encrypted offsite copy (separate activation)
 
 **Not enabled by a code release.** The existing 02:30 job still publishes/retains 30 days locally. The optional handoff accepts its verified publication marker after local status has been finalized, including when cleanup failed. It does not repeat the SQL dump. The cloud process does not inherit database credentials. Its default reader uses a networkless container, the publisher's NAS bind source read-only and only the named manifest/checksum and two payloads. Missing publications are errors, not empty backups. Unset the handoff to disable cloud sending; do not disable local backups.

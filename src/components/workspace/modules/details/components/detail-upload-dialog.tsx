@@ -123,7 +123,7 @@ export function DetailUploadDialog({
                           value={item.mark || ''}
                           onChange={(e) => {
                             const newItems = [...ocrResult.items];
-                            newItems[index] = { ...item, mark: e.target.value };
+                            newItems[index] = { ...item, matchedReceiptId: null, mark: e.target.value };
                             onOcrResultChange({ ...ocrResult, items: newItems });
                           }}
                         />
@@ -132,7 +132,7 @@ export function DetailUploadDialog({
                           value={item.orderNo || ''}
                           onChange={(e) => {
                             const newItems = [...ocrResult.items];
-                            newItems[index] = { ...item, orderNo: e.target.value };
+                            newItems[index] = { ...item, matchedReceiptId: null, orderNo: e.target.value };
                             onOcrResultChange({ ...ocrResult, items: newItems });
                           }}
                         />
@@ -142,7 +142,7 @@ export function DetailUploadDialog({
                           onValueChange={(value) => {
                             const trimmed = value.trim();
                             const newItems = [...ocrResult.items];
-                            newItems[index] = { ...item, amount: trimmed ? Number(trimmed) : 0 };
+                            newItems[index] = { ...item, matchedReceiptId: null, amount: trimmed ? Number(trimmed) : 0 };
                             onOcrResultChange({ ...ocrResult, items: newItems });
                           }}
                         />

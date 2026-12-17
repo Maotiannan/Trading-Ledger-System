@@ -5,6 +5,7 @@ export const receiptTransferAmountSelect = {
   generatedByBalanceTransfer: { select: { state: true } },
 } as const;
 export const receiptBalanceSelect = {
+  attributedPayments: { where: { closedAt: null, kind: { in: ['UNMATCHED','EXCESS'] as string[] } }, select: { amount: true } },
   usd: true, status: true, funding: { select: { id: true } }, ...receiptTransferAmountSelect,
 } as const;
 export const paymentAllocationsSelect = {

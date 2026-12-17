@@ -24,6 +24,7 @@ import {
 } from '@/lib/receipt-generator-layout';
 
 type OrderContext = {
+  buyers?:import('@/lib/relocation/collection').Buyer[];
   invNo: string | null;
   customer: {
     id: string;
@@ -40,6 +41,7 @@ type OrderContext = {
 };
 
 export type ReceiptGeneratorLaunchDialogProps = {
+  buyerId?:string; onBuyer?:(value:string)=>void;
   previousOpening?: {orderNo: string; usdAmount: number} | null;
   onNewOpening?: () => void;
   open: boolean;
@@ -81,7 +83,7 @@ export function ReceiptGeneratorLaunchDialog({
   loadingContext,
   creatingSession,
   error,
-  context,
+  context:rawContext,buyerId,onBuyer,
   tx,
   onOpenChange,
   onOrderNoChange,
@@ -92,6 +94,10 @@ export function ReceiptGeneratorLaunchDialog({
   onReceivedByChange,
   onSubmit,
 }: ReceiptGeneratorLaunchDialogProps) {
+  const buyers=rawContext?.buyers||[];
+  const chosen=buyers.length===1?buyers[0]:buyers.find(c=>c.id===buyerId);
+  const context=rawContext&&buyers.length?{...rawContext,customer:chosen,balanceBefore:chosen?Number(chosen.balance):null,
+    preview:chosen?{balanceAfter:Number(chosen.balance)-Number(usdAmount)}:null}:rawContext;
   const customerLabel = context?.customer
     ? formatCustomerPayerLabel({
         companyName: context.customer.companyName,
@@ -214,6 +220,11 @@ export function ReceiptGeneratorLaunchDialog({
             </select>
           </div>
 
+          {buyers.length>1&&<label className="block">{tx('付款客户','Paying customer')}
+          <select className="min-h-11 w-full rounded border px-2" value={chosen?.id||''} onChange={e=>onBuyer?.(e.target.value)}>
+           <option value="">{tx('请选择','Select buyer')}</option>
+           {buyers.map(c=><option key={c.id} value={c.id}>{c.mark} · ${c.balance}</option>)}
+          </select></label>}
           <div className="rounded-lg border p-4 text-sm space-y-2">
             <div className="flex items-center justify-between">
               <span className="font-medium">{tx('订单上下文', 'Order Context')}</span>

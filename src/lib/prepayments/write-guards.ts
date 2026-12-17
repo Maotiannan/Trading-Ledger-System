@@ -1,3 +1,5 @@
+import { verifiedBuyer } from '../relocation/collection';
+import {activeMoves,distribute} from '../relocation/portions';
 import { Prisma } from '@prisma/client';
 import type { DbTransactionClient } from '@/lib/transaction';
 import { createApiError } from '@/lib/api-error';
@@ -88,9 +90,43 @@ export async function guardPrepaymentWrites(tx: Tx, model: 'order' | 'receipt', 
 export async function allocateNewReceipt(tx: Tx, receiptId: string) {
   if (!tx.receiptFunding || isAllocationWriteAuthorized(tx)) return;
   const receipt = await tx.receipt.findUnique({ where: { id: receiptId }, include: { funding: true,
-    order: { include: { invoice: true, mucontGroup: true } }, generatedByBalanceTransfer: true } });
-  if (!receipt?.order?.paymentAllocationMode || receipt.generatedByBalanceTransfer) return;
-  const order = receipt.order;
+    order: { include: { invoice: true, mucontGroup: true,relocations:activeMoves } }, generatedByBalanceTransfer: true } });
+  if (!receipt?.order || receipt.generatedByBalanceTransfer) return;
+  const buyer=verifiedBuyer(tx,receipt.orderId);
+  const order=buyer?{...receipt.order,customerId:buyer.customerId}:receipt.order;
+  const split=buyer&&buyer.customerId!==receipt.order.customerId?distribute(order.relocations,buyer.customerId,receipt.usd):null;
+  const limit=buyer?new Prisma.Decimal(buyer.balance):null;
+  async function attribute(allocationId:string|null,amount:Prisma.Decimal,relocationId?:string){
+    await tx.orderPaymentAttribution.create({data:{orderId:order.id,customerId:order.customerId!,receiptId,allocationId,
+      relocationId,kind:relocationId?'PAYMENT':'EXCESS',amount}});
+  }
+  // A closed snapshot is never a payment or an allocation. Keep the signed
+  // buyer balance even if the payment is later returned or reassigned.
+  if (buyer && receipt.status !== 'SIGNING_PENDING' && receipt.usd.gt(0) &&
+      !await tx.orderPaymentAttribution.findFirst({where:{receiptId,kind:'BALANCE_AFTER'},select:{id:true}})) {
+    await tx.orderPaymentAttribution.create({data:{
+      orderId:order.id,receiptId,customerId:buyer.customerId,kind:'BALANCE_AFTER',
+      amount:limit!.minus(receipt.usd),closedAt:new Date(),
+    }});
+  }
+  if(!order.paymentAllocationMode){
+    if(buyer&&receipt.status!=='SIGNING_PENDING'&&receipt.usd.gt(0)&&
+      !await tx.orderPaymentAttribution.count({where:{receiptId,closedAt:null}})){
+      for(const p of split?.rows||[])await attribute(null,p.amount,p.relocationId);
+      const excess=receipt.usd.minus(limit!);
+      if(excess.gt(0))await attribute(null,excess);
+    }
+    return;
+  }
+  async function allocate(fundingId:string,creditId:string,used:Prisma.Decimal){
+    if(!used.gt(0))return;
+    for(const p of split?.rows||[{amount:used,relocationId:undefined}]){
+      const row=await tx.prepaymentAllocation.create({data:{fundingId,creditId,orderId:order.id,
+        invoiceBatchId:order.mucontGroup?.invoiceBatchId,billingGroupId:order.mucontGroup?.billingGroupId,
+        amount:p.amount,state:'APPLIED',appliedAt:receipt!.createdAt}});
+      if(p.relocationId)await attribute(row.id,p.amount,p.relocationId);
+    }
+  }
   if (!order.customerId || (receipt.customerId && receipt.customerId !== order.customerId)) blocked('Receipt customer must agree with the allocated order.');
   // Recovery recreates the same receipt ID; reconnect its original root, including
   // pending signatures, rather than silently creating income a second time.
@@ -105,10 +141,8 @@ export async function allocateNewReceipt(tx: Tx, receiptId: string) {
     await tx.receiptFunding.update({ where: { id: existing.id }, data: { receiptId: receipt.id, active, receivedAmount: amount } });
     await tx.prepaymentCredit.update({ where: { id: existing.credits[0].id }, data: { amount } });
     const used = !active || poolNames.includes(order.invoice.invNo) ? new Prisma.Decimal(0)
-      : Prisma.Decimal.min(amount, Prisma.Decimal.max(0, await calculateLiveOrderBalance(order.id, tx)));
-    if (used.gt(0)) await tx.prepaymentAllocation.create({ data: { fundingId: existing.id, creditId: existing.credits[0].id,
-      orderId: order.id, invoiceBatchId: order.mucontGroup?.invoiceBatchId, billingGroupId: order.mucontGroup?.billingGroupId,
-      amount: used, state: 'APPLIED', appliedAt: new Date() } });
+      : Prisma.Decimal.min(amount, Prisma.Decimal.max(0, limit ?? await calculateLiveOrderBalance(order.id, tx)));
+    await allocate(existing.id,existing.credits[0].id,used);
     await updateOrderBalance(order.id, tx, { actorId: receipt.createdBy, source: 'PREPAYMENT_RECEIPT_RESTORED' });
     await recordAuditEventInTransaction(tx, { action: 'PREPAYMENT_RECEIPT_RESTORED', actorId: receipt.createdBy,
       targetType: 'RECEIPT', targetId: receipt.id, metadata: { fundingId: existing.id, active, received: amount.toFixed(2), used: used.toFixed(2) } });
@@ -130,9 +164,8 @@ export async function allocateNewReceipt(tx: Tx, receiptId: string) {
   const credit = await tx.prepaymentCredit.create({ data: { fundingId: funding.id, sourceId: source?.id, customerId: order.customerId!, amount: receipt.usd,
     invoiceBatchId: order.mucontGroup?.invoiceBatchId, billingGroupId: order.mucontGroup?.billingGroupId } });
   const used = poolNames.includes(order.invoice.invNo) ? new Prisma.Decimal(0)
-    : Prisma.Decimal.min(receipt.usd, Prisma.Decimal.max(0, await calculateLiveOrderBalance(order.id, tx)));
-  if (used.gt(0)) await tx.prepaymentAllocation.create({ data: { fundingId: funding.id, creditId: credit.id, orderId: order.id,
-    invoiceBatchId: order.mucontGroup?.invoiceBatchId, billingGroupId: order.mucontGroup?.billingGroupId, amount: used, state: 'APPLIED', appliedAt: receipt.createdAt } });
+    : Prisma.Decimal.min(receipt.usd, Prisma.Decimal.max(0, limit ?? await calculateLiveOrderBalance(order.id, tx)));
+  await allocate(funding.id,credit.id,used);
   await updateOrderBalance(order.id, tx, { actorId: receipt.createdBy, source: 'PREPAYMENT_RECEIPT_RECEIVED' });
   await recordAuditEventInTransaction(tx, { action: 'PREPAYMENT_RECEIPT_ALLOCATED', actorId: receipt.createdBy, targetType: 'RECEIPT', targetId: receipt.id,
     metadata: { fundingId: funding.id, orderId: order.id, received: receipt.usd.toFixed(2), used: used.toFixed(2), unused: receipt.usd.minus(used).toFixed(2) } });

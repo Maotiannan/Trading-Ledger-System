@@ -1,3 +1,4 @@
+import {bindBuyer} from './relocation/collection';
 import { DetailStatus, Prisma, ReceiptStatus, UploadedAssetAttachmentType, UserRole } from '@prisma/client';
 import { db } from '@/lib/db';
 import { canAccessOwnedResourceAsync } from '@/lib/ownership';
@@ -154,14 +155,16 @@ export async function createReceiptRecord(params: {
       const matchedOrder = await findMatchingOrder(normalizedOrderNo, ownerIds, tx);
       if (matchedOrder) await lockMatchingOrder(tx, ownerIds, matchedOrder.orderId);
       const effectiveOrderNo = matchedOrder?.orderNo || normalizedOrderNo;
-      const customerResolution = await resolveCustomer({
+      const buyer = await bindBuyer(tx,currentUser,matchedOrder?.orderId||null,customerId,customerMark.trim());
+      if(buyer&&buyer.customerMark!==customerMark.trim())throw badRequest('所选客户与唛头不一致 / Buyer and MARK do not match');
+      const customerResolution = buyer || await resolveCustomer({
         customerMark,
         customerName: customerName || null,
         customerId: customerId || null,
         customerOrderNo: effectiveOrderNo,
         ownerIds,
       }, tx);
-      await lockMatchingCustomer(tx, ownerIds, customerResolution.customerId);
+      if(!buyer) await lockMatchingCustomer(tx, ownerIds, customerResolution.customerId);
       const effectiveInvNo = matchedOrder ? (payload.invNo || null) : null;
       const effectivePayer = formatCustomerPayerLabel({
         name: customerResolution.customerPayerName,
@@ -188,7 +191,7 @@ export async function createReceiptRecord(params: {
       const promoted = payload.isDeposit && matchedOrder && orderId
         ? await promoteUnassociatedDepositOrder(tx, orderId, currentUser.id)
         : false;
-      const sourceCustomer = await sourceReceiptCustomer(tx, orderId, customerId);
+      const sourceCustomer = buyer || await sourceReceiptCustomer(tx, orderId, customerId);
       const boundCustomer = sourceCustomer || customerResolution;
       const boundPayer = sourceCustomer ? formatCustomerPayerLabel({ name: sourceCustomer.customerPayerName, mark: sourceCustomer.customerMark }) : effectivePayer;
 
@@ -219,7 +222,7 @@ export async function createReceiptRecord(params: {
         },
       });
 
-      if (orderId && !sourceCustomer) {
+      if (orderId && !sourceCustomer && !await tx.orderPaymentAttribution?.count({where:{orderId,closedAt:null}})) {
         await tx.order.update({
           where: { id: orderId },
           data: {

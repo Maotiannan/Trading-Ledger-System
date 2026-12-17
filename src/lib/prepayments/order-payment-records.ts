@@ -1,3 +1,5 @@
+import {customerAccessWhere} from '../customer-scope';
+import type {CurrentUser} from '../request-auth';
 import { db } from '@/lib/db';
 import { buildReceiptVisibilityWhere } from '@/lib/resource-visibility';
 import { addMoney, moneyToNumber, type MoneyInput } from '@/lib/money';
@@ -8,7 +10,7 @@ type ReceiptRow = {
   id: string; receiptNo: string | null; orderId: string | null; usd: MoneyInput; status: string;
   date: Date | null; createdAt: Date; payer: string | null; invNo: string | null; orderNo: string | null;
   imageUrl: string | null; imageName: string | null; funding: { id: string } | null;
-} & Pick<ReceiptHistoryPaymentInput, 'outgoingBalanceTransfers' | 'generatedByBalanceTransfer'>;
+} & Pick<ReceiptHistoryPaymentInput,'attributedPayments'| 'outgoingBalanceTransfers' | 'generatedByBalanceTransfer'>;
 type AllocationRow = {
   orderId: string | null; state: string; amount: MoneyInput; appliedAt: Date | null;
   funding: { id: string; active: boolean; originalReceiptId: string; receipt: { status: string } | null };
@@ -32,7 +34,7 @@ export function projectOrderPaymentRecords(orderId: string, receipts: ReceiptRow
     const allocated = applied.get(row.id);
     applied.delete(row.id);
     const payment = projectReceiptHistoryPayment(row, ownerIds, orderId, allocated?.amount);
-    const { funding: _funding, orderId: _boundOrder, usd: _usd, outgoingBalanceTransfers: _outgoing,
+    const {attributedPayments:_private, funding: _funding, orderId: _boundOrder, usd: _usd, outgoingBalanceTransfers: _outgoing,
       generatedByBalanceTransfer: transfer, ...receipt } = row;
     const visibleImage = canReadReceiptHistoryImage(transfer, ownerIds);
     return {
@@ -50,7 +52,7 @@ export function projectOrderPaymentRecords(orderId: string, receipts: ReceiptRow
     || a.id.localeCompare(b.id));
 }
 
-export async function loadOrderPaymentRecords(orderId: string, ownerIds: string[]) {
+export async function loadOrderPaymentRecords(orderId: string, ownerIds: string[], user: CurrentUser) {
   const allocations = await db.prepaymentAllocation.findMany({ where: {
     orderId, state: 'APPLIED', funding: { active: true, receipt: { status: { not: 'SIGNING_PENDING' } } },
   }, select: { orderId: true, state: true, amount: true, appliedAt: true,
@@ -59,5 +61,10 @@ export async function loadOrderPaymentRecords(orderId: string, ownerIds: string[
     { OR: [{ orderId }, { id: { in: [...new Set(allocations.map(row => row.funding.originalReceiptId))] } }] }],
   }, select: { id: true, receiptNo: true, orderId: true, usd: true, status: true, date: true, createdAt: true,
     payer: true, invNo: true, orderNo: true, imageUrl: true, imageName: true, funding: { select: { id: true } }, ...receiptHistoryTransferSelect } });
-  return projectOrderPaymentRecords(orderId, receipts, allocations, ownerIds);
+  const moves=await db.orderRelocation?.findMany({where:{orderId,revokedAt:null,customer:customerAccessWhere(user)},
+    select:{customer:{select:{mark:true}},payments:{where:{closedAt:null},select:{receiptId:true,amount:true}}}});
+  return projectOrderPaymentRecords(orderId, receipts, allocations, ownerIds).map(row=>{
+    const assigned=(moves||[]).flatMap(m=>m.payments.filter(p=>p.receiptId===row.id).map(p=>({mark:m.customer.mark,amount:p.amount.toFixed(2)})));
+    return assigned.length?{...row,assigned}:row;
+  });
 }

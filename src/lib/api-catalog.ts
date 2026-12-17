@@ -57,6 +57,16 @@ export const apiCatalog: ApiModule[] = [
     ],
   },
   {
+    endpoint: '/api/order-relocation',
+    description: 'Order relocation within visible orders and customers',
+    actions: [
+      {action:'book',method:'GET',description:'Current balances, receipt contributions and relocation history'},
+      {action:'targets',method:'GET',description:'Search eligible customers'},
+      {action:'inbox',method:'GET',description:'Pending relocation decisions in scope'},
+      ...['preview','submit','approve','reject'].map(action=>({action,method:'POST' as const,description:'Review or decide a revision-bound relocation'}))
+    ],
+  },
+  {
     endpoint: '/api/invoice',
     description: 'Invoice and order management',
     actions: [

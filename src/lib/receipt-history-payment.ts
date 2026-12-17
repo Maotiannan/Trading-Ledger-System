@@ -6,6 +6,7 @@ import type { ReceiptHistorySource } from '@/lib/receipt-history-labels';
 
 export const receiptHistoryTransferSelect = {
   ...receiptTransferAmountSelect,
+  attributedPayments:{where:{closedAt:null,kind:{in:['UNMATCHED','EXCESS']}},select:{amount:true,kind:true}},
   generatedByBalanceTransfer: { select: {
     state: true,
     sourceReceipt: { select: { receiptNo: true, createdBy: true, managedById: true } },
@@ -76,7 +77,7 @@ export function projectReceiptHistoryPayment(
   const allocatedToBoundOrder = moneyToNumber(addMoney(allocations.map(item => item.amount)));
   const appliedToOrderAmount = notPosted || displayStatus === 'TRANSFERRED' ? 0
     : appliedAllocation ?? (row.funding ? allocatedToBoundOrder
-      : orderId && row.orderId === orderId ? effectiveReceiptAmount(row).toNumber() : 0);
+      : orderId && row.orderId === orderId ? effectiveReceiptAmount(row).minus(addMoney((row.attributedPayments||[]).filter(p=>!('kind' in p)||p.kind==='UNMATCHED'||p.kind==='EXCESS').map(p=>p.amount))).toNumber() : 0);
 
   return {
     displayStatus, paymentSource, transferSourceReceiptNo,

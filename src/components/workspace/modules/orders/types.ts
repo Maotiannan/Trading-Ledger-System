@@ -8,6 +8,7 @@ export type OrderTrackerRow = {
   systemNote: string | null;
   customerId: string | null;
   customerMark: string | null;
+  relocationMarks?:string[];
   customerName: string | null;
   customerPhone: string | null;
   customerCity: string | null;

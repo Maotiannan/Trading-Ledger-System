@@ -1,3 +1,4 @@
+import { buyerChoices } from './relocation/collection';
 import { ReceiptGeneratorSessionStatus, ReceiptStatus, UserRole } from '@prisma/client';
 import { mapSessionForClient } from './receipt-generator-ticket';
 import { db } from '@/lib/db';
@@ -138,6 +139,7 @@ export async function lookupReceiptGeneratorOrderContext(currentUser: CurrentUse
 
   return {
     data: {
+      buyers: context.data?.buyers,
       orderNo: matchedOrderNo,
       invNo: invoiceSuggestion?.invNo || null,
       invoiceSuggestion,
@@ -191,6 +193,8 @@ export async function getReceiptGeneratorSession(currentUser: CurrentUser, sessi
   return {
     data: {
       ...mapSessionForClient(session,currentUser.id),
+      buyers: session.status==='PENDING'?await buyerChoices(db,currentUser,session.receipt.orderId):[],
+      buyerId: session.receipt.customerId,
       receiptStatus: session.receipt.status,
       canFinalize: session.status === ReceiptGeneratorSessionStatus.PENDING,
     },

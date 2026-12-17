@@ -1,3 +1,4 @@
+import {customerAccessWhere} from './customer-scope';
 import {
   ExternalCustomerMatchStatus,
   IntegrationConflictStatus,
@@ -174,14 +175,16 @@ function serializeTracker(
   const financeInvoice = financeOrder?.invoice && typeof financeOrder.invoice === 'object'
     ? financeOrder.invoice as Record<string, unknown>
     : null;
+  const moved=financeOrder?.relocations as {customer:{mark:string}}[]|undefined;
   const canResolveSourceCustomer = currentUser.role === UserRole.ADMIN
     && (source?.customerMatchStatus === ExternalCustomerMatchStatus.UNMATCHED
       || source?.customerMatchStatus === ExternalCustomerMatchStatus.CONFLICT);
   return {
     ...publicRow,
+    ...(moved?.length?{relocationMarks:[...new Set(moved.map(m=>m.customer.mark))]}:{}),
     customerMark: customer ? customer.mark : row.customerMark,
     amount: asNumber(row.amount),
-    orderBalance: asNumber(financeOrder?.billingKey ? financeOrder.orderBalance : row.orderBalance),
+    orderBalance: asNumber(financeOrder?.billingKey||moved?.length ? financeOrder!.orderBalance : row.orderBalance),
     confirmedAt: row.confirmedAt instanceof Date ? row.confirmedAt : null,
     financeOrderNo: typeof financeOrder?.orderNo === 'string' ? financeOrder.orderNo : null,
     financeInvNo: typeof financeInvoice?.invNo === 'string' ? financeInvoice.invNo : null,
@@ -373,6 +376,7 @@ export async function listOrderTrackers(
             OR: [
               { orderNo: { contains: search } },
               { customer: { mark: { contains: search } } },
+              {financeOrder:{...buildOrderVisibilityWhere(ownerIds),relocations:{some:{revokedAt:null,customer:{...customerAccessWhere(currentUser),OR:[{mark:{contains:search}},{name:{contains:search}}]}}}}},
               { customer: null, customerMark: { contains: search } },
               { customerName: { contains: search } },
               { customerPhone: { contains: search } },
@@ -390,7 +394,7 @@ export async function listOrderTrackers(
       creator: { select: { id: true, email: true, name: true, role: true } },
       updater: { select: { id: true, email: true, name: true, role: true } },
       customer: { select: { id: true, ownerId: true, mark: true, orderName: true, name: true, phone: true, city: true } },
-      financeOrder: { select: { id: true, orderNo: true, billingKey:true, orderBalance:true, invoice: { select: { id: true, invNo: true } } } },
+      financeOrder: { select: { id: true, orderNo: true, billingKey:true,orderBalance:true,relocations:{where:{revokedAt:null,customer:customerAccessWhere(currentUser),order:buildOrderVisibilityWhere(ownerIds)},select:{customer:{select:{mark:true}}}}, invoice: { select: { id: true, invNo: true } } } },
       externalSourceLinks: {
         where: { provider: MU_CONTRACT_PROVIDER },
         select: {

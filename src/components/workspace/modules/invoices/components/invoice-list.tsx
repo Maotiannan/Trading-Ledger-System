@@ -1,5 +1,6 @@
 'use client';
 
+import { RelocationAction } from './relocation-action';
 import styles from '../../shared/compact-list.module.css';
 
 import { SYSTEM_POOL_INVOICE_NOS } from '@/lib/payment-type-classifier';
@@ -149,6 +150,13 @@ export function InvoiceList({
 
   return (
     <div className="space-y-1 @min-[1120px]/workspace:space-y-4">
+      {invoices.some(i=>i.orders.some(o=>o.returnedUnmatched))&&<details className="rounded-lg border p-3">
+        <summary className="cursor-pointer font-medium">{tx('未匹配池 · 转移撤销退回','Unmatched · Returned from Relocation')}</summary>
+        {invoices.flatMap(i=>i.orders.filter(o=>o.returnedUnmatched).map(o=><div key={o.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+         <span>{i.invNo} · {o.orderNo} · ${o.returnedUnmatched}</span>
+         <RelocationAction tx={tx} orderId={o.id} onChanged={onSourceChanged}/>
+        </div>))}
+      </details>}
       {invoices.map((invoice) => (
         <Card key={invoice.id} data-record={invoice.id} className="min-w-0 gap-1 py-1 [overflow-wrap:anywhere] @min-[1120px]/workspace:py-5">
           <CardHeader className={canDelete ? "relative block pl-3 pr-12 @min-[1120px]/workspace:pl-6" : "block px-3 @min-[1120px]/workspace:px-6"}>
@@ -296,7 +304,7 @@ export function InvoiceList({
                     <TableHead>MARK</TableHead>
                     <TableHead>{tx('金额 (AMOUNT)', 'Amount (AMOUNT)')}</TableHead>
                     <TableHead>{tx('未收金额', 'Outstanding')}</TableHead>
-                    {isManager && <TableHead className="text-right">{tx('操作', 'Actions')}</TableHead>}
+                    <TableHead className="text-right">{tx('操作', 'Actions')}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -314,14 +322,15 @@ export function InvoiceList({
                           <div className="text-xs text-red-700">{tx('请修复客户信息', 'Please fix customer information')}</div>
                         )}
                       </TableCell>
-                      <TableCell data-label="MARK">{order.customerMark || '-'}</TableCell>
+                      <TableCell data-label="MARK">{order.customerMark || '-'}{!!order.relocationMarks?.length&&<span className="ml-1 text-teal-800">→ {order.relocationMarks.join(' / ')}</span>}</TableCell>
                       <TableCell data-label={tx('金额', 'Amount')}>{formatUsdAmount(order.amount)}</TableCell>
                       <TableCell data-label={tx('未收', 'Due')} className={order.orderBalance > 0 ? 'text-red-700' : 'text-green-700'}>
                         {formatUsdAmount(Math.abs(order.orderBalance))}
                         {order.orderBalance < 0 && <span className="ml-1 text-xs">{tx('(多付)', '(Overpaid)')}</span>}
                       </TableCell>
-                      {isManager && (
-                        <TableCell className={styles.actions + " text-right"}>
+                      <TableCell className={styles.actions + " text-right"}>
+                          {!SYSTEM_POOL_INVOICE_NOS.has(invoice.invNo)&&!!order.customerId&&!order.needsCustomerFix&&<RelocationAction tx={tx} orderId={order.id} onChanged={onSourceChanged}/>}
+                          {isManager&&<>
                           {order.orderBalance < 0 && (
                             <Button
                               size="sm"
@@ -336,14 +345,13 @@ export function InvoiceList({
                           {(!invoice.source || invoice.source.revision) && <Button aria-label={tx('编辑', 'Edit')} title={tx('编辑', 'Edit')} className="size-10 p-0" size="sm" variant="ghost" onClick={() => onOpenEditOrder(invoice.id, invoice.invNo, order, Boolean(invoice.source))}>
                             <Pencil className="size-[18px]" />
                           </Button>}
-                          {deleteButton(invoice, order)}
+                          {deleteButton(invoice, order)}</>}
                         </TableCell>
-                      )}
                     </TableRow>
                   ))}
                   {invoice.orders.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={isManager ? 5 : 4} className="text-center py-4 text-gray-500">
+                      <TableCell colSpan={5} className="text-center py-4 text-gray-500">
                         {tx('暂无订单', 'No orders')}
                       </TableCell>
                     </TableRow>

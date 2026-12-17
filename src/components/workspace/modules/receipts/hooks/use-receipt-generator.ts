@@ -22,9 +22,10 @@ import {
   setReceiptNoSuggestionAccount,
   subscribeToReceiptNoSuggestion,
 } from '../receipt-no-suggestion-cache';
-type Opening = { operatorId: string; operationId: string; action: 'create-session'; orderNo: string; usdAmount: number;
+type Opening = { buyerId?:string; operatorId: string; operationId: string; action: 'create-session'; orderNo: string; usdAmount: number;
   paymentMode: ReceiptGeneratorPaymentMode; fraisStatus: ReceiptGeneratorFraisStatus; paymentType: ReceiptGeneratorPaymentType; receivedBy: ReceiptGeneratorReceivedBy };
 type ReceiptGeneratorContext = {
+ buyers?:import('@/lib/relocation/collection').Buyer[];
   orderNo: string;
   invNo: string | null;
   customer: {
@@ -85,6 +86,7 @@ export function useReceiptGenerator(params: {
   const [generatorFraisStatus, setGeneratorFraisStatus] = useState<ReceiptGeneratorFraisStatus>(RECEIPT_GENERATOR_FRAIS_STATUSES[0]);
   const [generatorPaymentType, setGeneratorPaymentType] = useState<ReceiptGeneratorPaymentType>('Standard');
   const [generatorReceivedBy, setGeneratorReceivedBy] = useState<ReceiptGeneratorReceivedBy>(RECEIPT_GENERATOR_RECEIVED_BY);
+  const [buyerId,setBuyerId]=useState('');
   const [generatorContext, setGeneratorContext] = useState<ReceiptGeneratorContext>(null);
   const [generatorContextLoading, setGeneratorContextLoading] = useState(false);
   const [generatorCreating, setGeneratorCreating] = useState(false);
@@ -200,7 +202,7 @@ export function useReceiptGenerator(params: {
 
   const resetGeneratorState = useCallback(() => {
     setShowGeneratorLaunch(false);
-    setGeneratorOrderNo('');
+    setBuyerId('');setGeneratorOrderNo('');
     setGeneratorUsdAmount('');
     setGeneratorPaymentMode(RECEIPT_GENERATOR_PAYMENT_MODES[0]);
     setGeneratorFraisStatus(RECEIPT_GENERATOR_FRAIS_STATUSES[0]);
@@ -215,7 +217,7 @@ export function useReceiptGenerator(params: {
 
   const updateGeneratorOrderNo = useCallback((value: string) => {
     generatorPaymentTypeTouched.current = false;
-    setGeneratorOrderNo(value);
+    setBuyerId('');setGeneratorContext(null);setGeneratorOrderNo(value);
   }, []);
 
   const updateGeneratorUsdAmount = useCallback((value: string) => {
@@ -238,6 +240,11 @@ export function useReceiptGenerator(params: {
       setGeneratorError(tx('收款金额不能为空', 'USD amount is required.'));
       return;
     }
+    const buyers=generatorContext?.buyers||[];
+    const selected=buyers.length===1?buyers[0]:buyers.find(b=>b.id===buyerId);
+    if(!previousOpening&&buyers.length&&!selected){
+      setGeneratorError(tx('请选择付款客户','Choose the paying customer'));return;
+    }
     openingBusy.current = true;
     setGeneratorCreating(true);
     setGeneratorError(null);
@@ -247,7 +254,7 @@ export function useReceiptGenerator(params: {
       const prepare = async () => {
         const saved = await vault.get<Opening>('opening');
         if (saved) return saved;
-        const opening: Opening = { operatorId:vault.owner, operationId: crypto.randomUUID(), action: 'create-session',
+        const opening: Opening = { operatorId:vault.owner, operationId: crypto.randomUUID(), action: 'create-session',...(selected?{buyerId:selected.id}:{}),
           orderNo: generatorContext?.orderNo?.trim() || generatorOrderNo.trim(), usdAmount: Number(generatorUsdAmount),
           paymentMode: generatorPaymentMode, fraisStatus: generatorFraisStatus, paymentType: generatorPaymentType, receivedBy: generatorReceivedBy };
         await vault.put('opening', opening);
@@ -280,7 +287,7 @@ export function useReceiptGenerator(params: {
       openingBusy.current = false;
       setGeneratorCreating(false);
     }
-  }, [previousOpening, generatorContext, generatorFraisStatus, generatorOrderNo, generatorPaymentMode, generatorPaymentType, generatorReceivedBy, generatorUsdAmount, loadReceipts, onReceiptCreated, openSigningTargetImpl, resetGeneratorState, setError, suggestionAccount, tx]);
+  }, [buyerId,previousOpening, generatorContext, generatorFraisStatus, generatorOrderNo, generatorPaymentMode, generatorPaymentType, generatorReceivedBy, generatorUsdAmount, loadReceipts, onReceiptCreated, openSigningTargetImpl, resetGeneratorState, setError, suggestionAccount, tx]);
 
   const resumeGeneratorSession = useCallback(async (receiptId: string) => {
     try {
@@ -303,7 +310,7 @@ export function useReceiptGenerator(params: {
   }, [openSigningTargetImpl, setError, tx]);
 
   return {
-    previousOpening, newOpening,
+    previousOpening, newOpening,buyerId,setBuyerId,
     showGeneratorLaunch,
     setShowGeneratorLaunch,
     generatorOrderNo,

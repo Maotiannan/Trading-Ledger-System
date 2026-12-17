@@ -41,6 +41,9 @@ export interface User {
 }
 
 export interface Order {
+  returnedUnmatched?:string;
+  relocationMarks?:string[];
+  customerId?:string|null;
   id: string;
   orderNo: string;
   amount: number;

@@ -1,3 +1,4 @@
+import {protectedOrders,protectedConflict} from './relocation/collection';
 import { Prisma } from '@prisma/client';
 import { recordAuditEventInTransaction } from '@/lib/audit';
 import { createApiError } from '@/lib/api-error';
@@ -46,6 +47,7 @@ async function checkScope(tx: Tx | typeof db, actor: CurrentUser) {
 async function requireOrder(tx: Tx | typeof db, ids: string[], id: string) {
   const order = await tx.order.findFirst({ where: { id, ...buildOrderVisibilityWhere(ids), canceledAt: null }, include: orderInclude });
   if (!order) throw issue(403, '订单不存在或不在当前管理范围');
+  if(await protectedOrders(tx,[id]))protectedConflict();
   if (order.paymentAllocationMode) throw issue(409, '该订单使用预付款分配，请使用定金池的预付款转移入口');
   return order;
 }

@@ -2,6 +2,7 @@ import type { ReceiptGeneratorLayoutData } from '@/lib/receipt-generator-layout'
 import type { SigningVault } from './signing-vault';
 
 export type SigningTicket = {
+ buyers?:import('@/lib/relocation/collection').Buyer[];buyerId?:string;
   id: string; receiptId: string; receiptNo: string; operatorId: string; status: string; canFinalize: boolean;
   layout: ReceiptGeneratorLayoutData; ticketDigest: string; signedDigest?: string; finalImageUrl?: string | null;
 };

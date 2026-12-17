@@ -1,3 +1,4 @@
+import {guardRelocation} from './relocation/collection';
 import { Prisma } from '@prisma/client';
 import { createApiError } from '@/lib/api-error';
 import type { DbTransactionClient } from '@/lib/transaction';
@@ -50,6 +51,7 @@ export function guardFinancialWrites(tx: DbTransactionClient): DbTransactionClie
             const data = (Array.isArray(args.data) ? args.data : [args.data, args.create, args.update].filter(Boolean)) as Array<Record<string, unknown>>;
             const selection = where || (method === 'deleteMany' || method === 'updateMany' ? {} : undefined);
             let receiptIds: string[] = [];
+            let pendingSignature=false;
             if (name === 'customer') {
               if (method.startsWith('delete')) {
                 const rows = await tx.customer.findMany({ where: args.where as Prisma.CustomerWhereInput | undefined, select: { id: true } });
@@ -58,10 +60,12 @@ export function guardFinancialWrites(tx: DbTransactionClient): DbTransactionClie
             } else if (name === 'order') {
               const rows = selection ? await tx.order.findMany({ where: selection, select: { id: true } }) : [];
               await lockOrderBalances(tx, rows.map((row) => row.id));
+              await guardRelocation(guarded, 'order', method, rows.map(r=>r.id),data);
               await guardSourceCustomerWrites(tx, 'order', method, args, rows.map((row) => row.id));
               await guardPrepaymentWrites(guarded, 'order', method, args, rows.map((row) => row.id));
             } else {
-              const rows = selection ? await tx.receipt.findMany({ where: selection, select: { id: true } }) : [];
+              const rows = selection ? await tx.receipt.findMany({ where: selection, select: { id: true, status:true } }) : [];
+              pendingSignature=rows.some(row=>row.status==='SIGNING_PENDING');
               receiptIds = rows.map(row => row.id);
               const nextIds = data.flatMap((row) => {
                 const relation = row.order as { connect?: Prisma.OrderWhereUniqueInput } | undefined;
@@ -76,11 +80,12 @@ export function guardFinancialWrites(tx: DbTransactionClient): DbTransactionClie
                   await tx.order.count({ where: { id: { in: nextIds }, canceledAt: { not: null } } }))
                 throw createApiError({ code: 'CONFLICT', status: 409, message: 'Cannot merge into a canceled order.' });
               await guardTransferReceiptWrites(tx, receiptIds, method.startsWith('delete'), data);
-              await guardSourceCustomerWrites(tx, 'receipt', method, args, rows.map((row) => row.id));
+              await guardRelocation(guarded,'receipt',method,receiptIds,data,nextIds);
+              await guardSourceCustomerWrites(guarded, 'receipt', method, args, rows.map((row) => row.id));
               await guardPrepaymentWrites(guarded, 'receipt', method, args, rows.map((row) => row.id));
             }
             const result = await operation.call(model, args);
-            if (name === 'receipt' && !method.startsWith('delete')) {
+            if (name === 'receipt' && (method==='create'||method==='upsert'||pendingSignature||data.some(row=>'usd' in row||'orderId' in row||'order' in row))&&!method.startsWith('delete')) {
               if (result?.id) await allocateNewReceipt(guarded, result.id);
               else for (const id of receiptIds) await allocateNewReceipt(guarded, id);
             }

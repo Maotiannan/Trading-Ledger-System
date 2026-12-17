@@ -257,6 +257,24 @@ export function SigningView({ sessionId, tx }: SigningViewProps) {
     return () => { active = false; window.clearInterval(id); window.removeEventListener('focus', check); window.removeEventListener('pageshow', check); };
   }, [sessionId, tx, revision, changedText, pendingText, uncertainText, recoveryText]);
 
+  async function switchBuyer(id:string){
+    const v=vault.current;
+    if(!v||!session||submitting||uncertain)return;
+    if(!navigator.onLine){setError(tx('离线时不能更换付款客户','Connect before changing buyer'));return}
+    if((payerSignature||receiverSignature)&&!confirm(tx('更换付款客户将清空两方签名，继续？','Clear both signatures and change buyer?')))return;
+    busy.current=true;
+    setSubmitting(true);
+    try{
+     await writes.current;v.assertOwner();
+     const {data}=await apiCall('receipt-generator',{method:'POST',body:JSON.stringify({action:'change-buyer',sessionId,buyerId:id,ticketDigest:session.ticketDigest})});
+     v.assertOwner();
+     if(data?.buyerId!==id||data?.operatorId!==v.owner||data?.id!==sessionId||data?.receiptId!==session.receiptId)throw Error('Ticket changed');
+     const next=reconcileTicket(data,null);
+     setReceiverSignature(null);setPayerSignature(null);setMobileSignatureCache({receiver:null,payer:null});
+     draft.current=next;setSession(data);setError(null);await v.put(draftKey(data),next);
+    }catch(e){setError(getErrorMessage(e,tx('请重新打开收据','Reopen this receipt')))}
+    finally{busy.current=false;setSubmitting(false)}
+  }
   const persistSignature = (side: Side, value: string | null) => {
     const v = vault.current; const d = draft.current;
     if (!v || !d || !d.ticket.canFinalize || busy.current) return;
@@ -445,6 +463,12 @@ export function SigningView({ sessionId, tx }: SigningViewProps) {
           />
 
           <div className={`space-y-4 self-start ${mobileMode ? 'order-1' : 'order-2 w-full max-w-[430px]'}`}>
+            {!!session.buyers?.length&&session.canFinalize&&<label className="block rounded-lg bg-white p-2 text-sm">{tx('付款方签名 · 客户','Payer signature · Buyer')}
+              <select className="min-h-11 w-full rounded border" disabled={submitting||uncertain} value={session.buyerId} onChange={e=>void switchBuyer(e.target.value)}>
+               {session.buyers.map(c=><option key={c.id} value={c.id}>{c.mark} · ${c.balance}</option>)}
+              </select>
+              <Button variant="outline" disabled={submitting||uncertain} onClick={()=>void switchBuyer(session.buyerId||'')}>{tx('更新付款信息并重签','Refresh buyer and re-sign')}</Button>
+            </label>}
             {mobileMode ? (
               <>
                 <MobileSignatureCard

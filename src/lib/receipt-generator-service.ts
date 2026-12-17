@@ -1,3 +1,4 @@
+import {bindBuyer,buyerChoices,pickBuyer} from './relocation/collection';
 import {
   Prisma,
   ReceiptGeneratorSessionStatus,
@@ -127,14 +128,16 @@ function fileToBuffer(file: File) {
 }
 
 async function buildCreationContext(currentUser: CurrentUser, rawOrderNo: string, usdAmount: number, options: {
-  allowDepositPoolOrder?: boolean;
+  allowDepositPoolOrder?: boolean; buyerId?:string;
 } = {}) {
   const context = await lookupInvoiceOrderContext(currentUser, rawOrderNo);
   const exactMatches = Array.isArray(context.data?.exactMatches) ? context.data.exactMatches : [];
   const latestMatch = exactMatches[0] || null;
   const resolvedCustomerOrder = exactMatches.find((row) => row.customerId && !row.needsCustomerFix) || null;
   const inferredCustomer = context.data?.inferredCustomer || null;
-  const customer = resolvedCustomerOrder
+  const choice=pickBuyer(context.data?.buyers||[],options.buyerId);
+  if((options.buyerId&&!choice)||(choice&&exactMatches.length!==1))throw badRequest('请核对订单号与付款客户 / Verify the order number and buyer');
+  const customer = choice || (resolvedCustomerOrder
     ? {
         id: resolvedCustomerOrder.customerId,
         mark: resolvedCustomerOrder.customerMark,
@@ -154,7 +157,7 @@ async function buildCreationContext(currentUser: CurrentUser, rawOrderNo: string
           phone: inferredCustomer.phone,
           city: inferredCustomer.city,
         }
-      : null;
+      : null);
 
   if (!latestMatch && !options.allowDepositPoolOrder) {
     throw badRequest('未找到对应订单，无法生成签名收据', { orderNo: rawOrderNo });
@@ -166,7 +169,7 @@ async function buildCreationContext(currentUser: CurrentUser, rawOrderNo: string
     });
   }
 
-  const balanceBefore = latestMatch ? Number(latestMatch.orderBalance || 0) : null;
+  const balanceBefore = choice?Number(choice.balance):latestMatch ? Number(latestMatch.orderBalance || 0) : null;
   const matchedOrderNo = latestMatch?.orderNo || rawOrderNo;
   const matchedInvNo = latestMatch?.invoice?.invNo || null;
   const layout = buildReceiptGeneratorLayout({
@@ -183,6 +186,7 @@ async function buildCreationContext(currentUser: CurrentUser, rawOrderNo: string
   });
 
   return {
+    relocated:!!choice,
     orderId: latestMatch?.id || null,
     orderNo: matchedOrderNo,
     invNo: matchedInvNo,
@@ -200,6 +204,7 @@ async function buildCreationContext(currentUser: CurrentUser, rawOrderNo: string
 
 export async function createReceiptGeneratorSession(currentUser: CurrentUser, input: {
   operationId: string;
+  buyerId?:string;
   orderNo: string;
   usdAmount: number;
   paymentMode?: string | null;
@@ -220,7 +225,7 @@ export async function createReceiptGeneratorSession(currentUser: CurrentUser, in
   const isDeposit = paymentType === 'Deposit';
   if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(input.operationId || '')) throw badRequest('Missing opening ID; reload and retry.');
   const receiptKey = createHash('sha256').update(JSON.stringify([currentUser.id, input.operationId])).digest('hex');
-  const requestHash = createHash('sha256').update(JSON.stringify([orderNo, usdAmount, paymentMode, fraisStatus, paymentType, receivedBy])).digest('hex');
+  const requestHash = createHash('sha256').update(JSON.stringify([orderNo, usdAmount, paymentMode, fraisStatus, paymentType, receivedBy,...(input.buyerId?[input.buyerId]:[])])).digest('hex');
   // The creation audit outlives archival/deletion. A retry must never resurrect an old opening.
   async function replay(client: Pick<Prisma.TransactionClient, 'auditLog' | 'receiptGeneratorSession' | 'user'>) {
     const entry = await client.auditLog.findFirst({ where: { targetType: auditTargetTypes.RECEIPT, targetId: receiptKey, actorId: currentUser.id, action: auditActions.RECEIPT_CREATE }, select: { metadata: true } });
@@ -239,7 +244,7 @@ export async function createReceiptGeneratorSession(currentUser: CurrentUser, in
   });
   if (previous) return format(previous);
   const creationContext = await buildCreationContext(currentUser, orderNo, usdAmount, {
-    allowDepositPoolOrder: isDeposit,
+    allowDepositPoolOrder: isDeposit,buyerId:input.buyerId,
   });
   const effectiveOrderNo = creationContext.orderNo;
 
@@ -264,6 +269,8 @@ export async function createReceiptGeneratorSession(currentUser: CurrentUser, in
       if (isDeposit && creationContext.orderId) {
         await promoteUnassociatedDepositOrder(tx, creationContext.orderId, currentUser.id);
       }
+      const buyer=await bindBuyer(tx,currentUser,orderId,creationContext.customerId);
+      if(!!buyer!==creationContext.relocated || (buyer&&Number(buyer.balance)!==creationContext.balanceBefore))throw conflict('TICKET_CHANGED','客户余额变化，请刷新 / Buyer balance changed');
       const finalizedLayout = buildReceiptGeneratorLayout({
         receiptNo,
         orderNo: effectiveOrderNo,
@@ -324,7 +331,7 @@ export async function createReceiptGeneratorSession(currentUser: CurrentUser, in
           balanceAfter: finalizedLayout.balanceAfter,
           amountInWords: finalizedLayout.amountInWords,
           motif: finalizedLayout.motif,
-          layoutSnapshot: finalizedLayout,
+          layoutSnapshot: buyer ? {...finalizedLayout,relocatedBuyerId:buyer.customerId} : finalizedLayout,
           status: ReceiptGeneratorSessionStatus.PENDING,
           createdBy: currentUser.id,
         },
@@ -352,6 +359,40 @@ export async function createReceiptGeneratorSession(currentUser: CurrentUser, in
   }
 
   return format(result);
+}
+
+export async function changeSigningBuyer(user:CurrentUser,sessionId:string,buyerId:string,digest:string){
+ requireGeneratorRole(user);
+ return runInTransaction(async tx=>{
+  const s=await tx.receiptGeneratorSession.findUnique({where:{id:sessionId},include:{receipt:true}});
+  if(!s?.receipt||s.status!=='PENDING'||s.receipt.status!=='SIGNING_PENDING'||!s.receipt.orderId||
+    !await canAccessOwnedResourceAsync(s.receipt.managedById||s.receipt.createdBy,user,tx))throw forbidden('无权更换付款客户');
+  const r=s.receipt;
+  await lockReceiptBalances(tx,[r.id]);
+  const ticket=mapSessionForClient(s,user.id);
+  if(ticket.ticketDigest!==digest||await tx.deletionRequest.count({where:{status:'PENDING',targetType:'RECEIPT',targetId:r.id}}))throw conflict('TICKET_CHANGED','请重新打开收据 / Reopen this receipt');
+  const buyers=await buyerChoices(tx,user,r.orderId);
+  const c=pickBuyer(buyers,buyerId);
+  if(!c)throw badRequest('该单未转移 / Not relocated');
+  const bound = await bindBuyer(tx,user,r.orderId,c.id);
+  if (!bound || bound.customerMark !== c.mark || bound.customerName !== c.name ||
+    bound.customerPhone !== c.phone || bound.customerCompanyName !== c.companyName) {
+    throw conflict('TICKET_CHANGED', '客户资料变化，请刷新 / Buyer changed. Refresh this receipt.');
+  }
+  const priorRevision = (s.layoutSnapshot as {buyerRevision?: string} | null)?.buyerRevision;
+  const buyerRevision = c.id === r.customerId ? priorRevision : randomUUID();
+  const fields={customerId:c.id,customerName:c.name,customerMark:c.mark};
+  const layout=mapSessionForClient({...s,...fields,balanceBefore:new Prisma.Decimal(c.balance),
+    layoutSnapshot:{...ticket.layout,clientName:'',customerCompanyName:c.companyName},
+    receipt:{...r,...fields,payer:null,tel:c.phone || null}},user.id).layout;
+  await tx.receipt.update({where:{id:r.id,status:'SIGNING_PENDING',updatedAt:r.updatedAt},data:{...fields,tel:c.phone || null,
+    customerPhone:c.phone,customerCity:c.city,payer:layout.clientName}});
+  const updated=await tx.receiptGeneratorSession.update({where:{id:s.id,status:'PENDING',updatedAt:s.updatedAt},
+    data:{...fields,clientTel:c.phone || null,balanceBefore:c.balance,balanceAfter:layout.balanceAfter,layoutSnapshot:{...layout,relocatedBuyerId:c.id,...(buyerRevision ? {buyerRevision} : {})}},include:{receipt:true}});
+  await recordAuditEventInTransaction(tx,{action:auditActions.RECEIPT_UPDATE,targetType:auditTargetTypes.RECEIPT,targetId:r.id,
+    actorId:user.id,metadata:{mode:'change-signing-buyer',before:r.customerId,after:c.id}});
+  return {data:{...mapSessionForClient(updated,user.id),buyers,buyerId:c.id,receiptStatus:r.status,canFinalize:true}};
+ });
 }
 
 function conflict(reason: string, message: string) {
@@ -454,6 +495,11 @@ export async function finalizeReceiptGeneratorSession(currentUser: CurrentUser, 
       await tx.$queryRaw(Prisma.sql`SELECT id FROM ReceiptGeneratorSession WHERE id = ${sessionId} FOR UPDATE`);
       const current = await inspect(tx);
       if (current.finalized) { reused = true; return current.session; }
+      const buyer=await bindBuyer(tx,currentUser,current.receipt.orderId,current.receipt.customerId);
+      const snapshot=current.session.layoutSnapshot as {relocatedBuyerId?:string;customerCompanyName?:string}|null;
+      if((snapshot?.relocatedBuyerId&&!buyer)||buyer&&(!current.session.balanceBefore?.eq(buyer.balance)||buyer.customerMark!==current.receipt.customerMark||buyer.customerName!==current.receipt.customerName||
+        (buyer.customerPhone||null)!==(current.receipt.tel||null)||(buyer.customerCompanyName||null)!==(snapshot?.customerCompanyName||null)))
+        throw conflict('TICKET_CHANGED','付款客户或余额变化，请重新选择并双签 / Buyer or balance changed. Reselect and sign again.');
       const claim = await tx.receiptGeneratorSession.updateMany({ where: {
         id: sessionId, status: 'PENDING', updatedAt: current.session.updatedAt,
         receipt: { is: { id: receipt.id, status: 'SIGNING_PENDING', updatedAt: current.receipt.updatedAt } },

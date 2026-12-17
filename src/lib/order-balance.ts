@@ -3,6 +3,7 @@ import { addMoney, moneyToNumber, subtractMoney, type MoneyInput } from '@/lib/m
 
 export type OrderBalanceReceiptInput = {
   usd: MoneyInput;
+  attributedPayments?: { amount: MoneyInput }[];
   status?: ReceiptStatus | string | null;
   funding?: { id: string } | null;
   outgoingBalanceTransfers?: { amount: MoneyInput }[];
@@ -46,7 +47,7 @@ export function normalizeOrderBalanceNumber(value: MoneyInput): number {
 export function computeOrderBalanceFromReceipts(input: ComputeOrderBalanceInput): number {
   const receiptTotal = addMoney((input.receipts || [])
     .filter((receipt) => !receipt.funding)
-    .map(effectiveReceiptAmount));
+    .map(r => effectiveReceiptAmount(r).minus(addMoney((r.attributedPayments || []).map(p=>p.amount)))));
 
   const allocated = addMoney((input.paymentAllocations || []).filter(row => row.funding.active
     && row.funding.receipt && isReceiptIncludedInOrderBalance(row.funding.receipt.status)).map(row => row.amount));

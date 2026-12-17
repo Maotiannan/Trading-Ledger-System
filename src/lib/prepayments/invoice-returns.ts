@@ -1,3 +1,4 @@
+import {protectedOrders} from '../relocation/collection';
 import { Prisma, type Order } from '@prisma/client';
 import { createApiError } from '@/lib/api-error';
 import { invoicePayloadHash } from '@/lib/integrations/mucont-invoice-contract';
@@ -20,6 +21,7 @@ export async function planInvoiceReturns(tx: Tx, orders: Order[], owners: string
   const active = orders.filter(o => !o.canceledAt);
   const byId = new Map(active.map(order => [order.id, order]));
   const ids = { in: [...byId.keys()] };
+  if(await protectedOrders(tx,ids.in)||await tx.orderRelocationRequest?.count({where:{orderId:ids,status:'PENDING'}}))return null;
   if (await tx.balanceTransfer.count({ where: { OR: [{ fromOrderId: ids }, { toOrderId: ids }] } })) return null;
   const history = await tx.prepaymentAllocation.findMany({
     where: { OR: [{ orderId: ids }, ...(batch ? [{ invoiceBatchId: batch, state: { not: 'RELEASED' } }] : [])] },

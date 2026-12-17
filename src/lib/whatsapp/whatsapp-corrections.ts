@@ -1,3 +1,4 @@
+import {activeMoves,attributedOrders,buyerWhere} from '../relocation/portions';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { Prisma, type WhatsAppDelivery } from '@prisma/client';
@@ -40,11 +41,12 @@ export async function refreshCorrectionInTransaction(tx: DbTransactionClient, de
   const snapshot = delivery.businessSnapshot as Record<string, unknown>;
   const orderId = typeof snapshot.orderId === 'string' ? snapshot.orderId : '';
   const customerId = typeof snapshot.customerId === 'string' ? snapshot.customerId : '';
-  const order = await tx.order.findFirst({ where: { id: orderId, customerId }, include: { receipts: { select: receiptBalanceSelect },
+  const order = await tx.order.findFirst({ where: { id: orderId,...buyerWhere([customerId]) }, include: { relocations:activeMoves, receipts: { select: receiptBalanceSelect },
     paymentAllocations: paymentAllocationsSelect, invoice: true, customer: true } });
   const contact = await tx.customerWhatsAppContact.findFirst({ where: { customerId, optedInAt: { not: null }, optedOutAt: null }, orderBy: { updatedAt: 'desc' } });
   const where = { id: delivery.id, status: delivery.status, updatedAt: delivery.updatedAt, claimToken: null };
-  if (!order?.customer || !contact) {
+  const share=order?.relocations?.length?attributedOrders(order,computeOrderBalanceFromReceipts(order)).find(s=>s.customerId===customerId):null;
+  if (!order?.customer || !contact || (order.relocations?.length&&!share)) {
     await tx.whatsAppDelivery.updateMany({ where, data: { status: 'CANCELLED', failureCode: 'SOURCE_OR_CONSENT_REMOVED' } });
     return null;
   }
@@ -63,14 +65,14 @@ export async function refreshCorrectionInTransaction(tx: DbTransactionClient, de
     await tx.whatsAppDelivery.updateMany({ where, data: { status: 'CANCELLED', failureCode: 'CORRECTION_NO_LONGER_NEEDED' } });
     return null;
   }
-  const customer = order.customer;
+  const customer=!share||order.customerId===customerId?order.customer:await tx.customer.findUniqueOrThrow({where:{id:customerId}});
   const intendedTo = normalizeWhatsAppCustomerPhone(customer.phone);
   if (!intendedTo) {
     await tx.whatsAppDelivery.updateMany({ where, data: { status: 'PAUSED', failureCode: 'INVALID_CUSTOMER_PHONE', approvedBy: null, approvedAt: null } });
     return null;
   }
   const currentSnapshot = { customerId, orderId, customerName: formatCustomerPayerLabel(customer), language: customer.notificationLanguage,
-    orderNos: [order.orderNo], invoiceNo: order.invoice.invNo, orderBalance: computeOrderBalanceFromReceipts(order),
+    orderNos: [order.orderNo], invoiceNo: order.invoice.invNo, orderBalance:share?.outstanding??computeOrderBalanceFromReceipts(order),
     receiptNo: [...new Set(changes.map(change => String((change.row.businessSnapshot as Record<string, unknown>).receiptNo || '-')))].join(', '),
     correctionReason: changes.some(change => change.removed) ? 'RECEIPT_REMOVED' : 'RECORD_CHANGED',
     correctedSources: changes.map(change => ({ id: change.row.id, signature: change.signature })),

@@ -99,7 +99,8 @@ export function OrderHistoryDialog({
                       </button>
                     ) : row.sourceRestricted ? tx('转入款项', 'Transferred payment') : (row.receiptNo as string) || '-'}
                   </TableCell>
-                  <TableCell>{(row.payer as string) || '-'}</TableCell>
+                  <TableCell>{(row.payer as string) || '-'}
+                    {Array.isArray(row.assigned)&&row.assigned.map((part,i)=><div key={i} className="text-sm font-medium text-teal-800">{tx('归属','Assigned to')} {part.mark} · ${part.amount}</div>)}</TableCell>
                   <TableCell>{formatReceiptHistoryAmount(Object.hasOwn(row, 'originalReceiptAmount') ? row.originalReceiptAmount : row.usd)}</TableCell>
                   <TableCell>{formatReceiptHistoryAmount(row.appliedToOrderAmount ?? row.usd)}</TableCell>
                   <TableCell>

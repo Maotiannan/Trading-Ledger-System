@@ -1,3 +1,5 @@
+import {activeMoves,attributedOrders,buyerWhere} from '../relocation/portions';
+import {computeOrderBalanceFromReceipts} from '../order-balance';
 import type { DbTransactionClient } from '@/lib/transaction';
 import type { EmailNotification } from '@prisma/client';
 import { formatCustomerPayerLabel } from '@/lib/customer-display';
@@ -15,7 +17,7 @@ export async function resolveWhatsAppSource(tx: DbTransactionClient, source: Ema
       customer: { select: customerSelect },
       generatedByBalanceTransfer: { select: { id: true } },
       detailItems: { select: { detailId: true } },
-      order: { include: { receipts: { select: { id: true, createdAt: true, ...receiptBalanceSelect, detailItems: { select: { detailId: true } } } },
+      order: { include: { relocations:activeMoves,receipts: { select: { id: true, createdAt: true, ...receiptBalanceSelect, detailItems: { select: { detailId: true } } } },
         paymentAllocations: paymentAllocationsSelect,
         invoice: { include: { mucontSource: true } } } },
     } });
@@ -30,14 +32,17 @@ export async function resolveWhatsAppSource(tx: DbTransactionClient, source: Ema
       { targetType: 'DETAIL', targetId: { in: [...new Set([...receipt.detailItems, ...dependencies.flatMap(row => row.detailItems)].map(item => item.detailId))] } },
     ] }, select: { id: true } }));
     const customer = receipt.customer;
-    const order = receipt.order?.customerId === customer.id ? receipt.order : null;
-    const invoice = order?.invoice && !SYSTEM_POOL_INVOICE_NOS.has(order.invoice.invNo) ? resolveInvoiceDateProjection(order.invoice) : null;
+    const order=receipt.order;
+    const share=order?.relocations?.length?attributedOrders(order,computeOrderBalanceFromReceipts(order)).find(s=>s.customerId===customer.id):null;
+    if(order?.relocations?.length&&!share)return null;
+    const linked=share||order?.customerId===customer.id?order:null;
+    const invoice = linked?.invoice && !SYSTEM_POOL_INVOICE_NOS.has(linked.invoice.invNo) ? resolveInvoiceDateProjection(linked.invoice) : null;
     return { customer, paused, snapshot: {
       customerId: customer.id, customerName: formatCustomerPayerLabel(customer), mark: customer.mark,
-      language: customer.notificationLanguage, orderId: order?.id || null,
+      language: customer.notificationLanguage, orderId: linked?.id || null,
       orderNos: split(receipt.orderNo), invoiceNo: invoice?.invNo || null,
       receiptNo: receipt.receiptNo || receipt.id, amount: Number(receipt.usd),
-      orderBalance: order ? computeReceiptBalanceAfter(order, receipt) : null,
+      orderBalance: share?.outstanding??(linked ? computeReceiptBalanceAfter(linked, receipt) : null),
       paymentDate: (receipt.date || receipt.createdAt).toISOString(),
       ...(invoice?.shipDate ? { shipmentDate: invoice.shipDate.toISOString() } : {}),
       ...(invoice?.releaseDate ? { releaseDate: invoice.releaseDate.toISOString() } : {}),
@@ -46,16 +51,17 @@ export async function resolveWhatsAppSource(tx: DbTransactionClient, source: Ema
   if (!source.invoiceId || !source.customerId) return null;
   const invoiceRow = await tx.invoice.findUnique({ where: { id: source.invoiceId }, include: {
     mucontSource: true,
-    orders: { where: { customerId: source.customerId }, include: { customer: { select: customerSelect } } },
+    orders: { where: {canceledAt:null,...buyerWhere([source.customerId])}, include: {customer:{select:customerSelect},relocations:activeMoves} },
   } });
   const invoice = invoiceRow && !invoiceRow.canceledAt ? resolveInvoiceDateProjection(invoiceRow) : null;
-  const customer = invoice?.orders[0]?.customer;
+  const orders=invoice?.orders.filter(o=>!o.relocations?.length||attributedOrders(o,0).some(s=>s.customerId===source.customerId))||[];
+  const customer=orders.length?await tx.customer.findUnique({where:{id:source.customerId},select:customerSelect}):null;
   const date = source.type === 'SHIPMENT' ? invoice?.shipDate : invoice?.releaseDate;
   if (!invoice || !customer || !date) return null;
   return { customer, paused: false, snapshot: {
     customerId: customer.id, customerName: formatCustomerPayerLabel(customer), mark: customer.mark,
     language: customer.notificationLanguage, invoiceNo: invoice.invNo,
-    orderNos: [...new Set(invoice.orders.flatMap(order => split(order.orderNo)))].sort(),
+    orderNos: [...new Set(orders.flatMap(order => split(order.orderNo)))].sort(),
     ...(source.type === 'SHIPMENT' ? { shipmentDate: date.toISOString() } : { releaseDate: date.toISOString() }),
   } };
 }

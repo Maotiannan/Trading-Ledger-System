@@ -1,3 +1,5 @@
+import {activeMoves,portions,buyerWhere,type Move} from './relocation/portions';
+import {addMoney,toDecimal} from './money';
 import type { Prisma } from '@prisma/client';
 import { apiErrorCodes, createApiError } from '@/lib/api-error';
 import {
@@ -45,6 +47,7 @@ type CustomerAnalyticsDetailRequest = CustomerAnalyticsRequest & {
 };
 
 type RawAnalyticsOrder = {
+  relocations?:Move[];
   id: string;
   customerId: string | null;
   orderNo: string;
@@ -56,6 +59,7 @@ type RawAnalyticsOrder = {
     mucontSource?: { invoiceBatchId: string } | null;
   };
   receipts?: Array<CustomerAnalyticsReceiptInput & OrderBalanceReceiptInput & {
+    customerId?:string|null;
     generatedByBalanceTransfer?: { state: string; completedAt?: Date | null } | null;
   }>;
   paymentAllocations?: Array<{ id: string; amount: CustomerAnalyticsReceiptInput['usd']; appliedAt: Date | null;
@@ -76,6 +80,7 @@ const customerIdentitySelect = {
 } as const satisfies Prisma.CustomerSelect;
 
 const annualOrderSelect = {
+  relocations:activeMoves,
   id: true,
   customerId: true,
   orderNo: true,
@@ -91,6 +96,8 @@ const annualOrderSelect = {
 } as const satisfies Prisma.OrderSelect;
 
 const receiptCalculationSelect = {
+  customerId:true,
+  attributedPayments:{where:{closedAt:null,kind:{in:['UNMATCHED','EXCESS'] as string[]}},select:{amount:true}},
   id: true,
   usd: true,
   status: true,
@@ -102,7 +109,7 @@ const receiptCalculationSelect = {
   generatedByBalanceTransfer: { select: { state: true, completedAt: true } },
 } as const satisfies Prisma.ReceiptSelect;
 
-function orderWithReceiptsSelect(receiptWhere: Prisma.ReceiptWhereInput): Prisma.OrderSelect {
+function orderWithReceiptsSelect(receiptWhere: Prisma.ReceiptWhereInput) {
   return {
     ...annualOrderSelect,
     paymentAllocations: { where: { state: 'APPLIED' }, select: { id: true, amount: true, appliedAt: true,
@@ -111,7 +118,7 @@ function orderWithReceiptsSelect(receiptWhere: Prisma.ReceiptWhereInput): Prisma
       where: receiptWhere,
       select: receiptCalculationSelect,
     },
-  };
+  } satisfies Prisma.OrderSelect;
 }
 
 function requireAnnualYear(metric: CustomerAnalyticsMetric, year: number | undefined): number | undefined {
@@ -140,7 +147,8 @@ function fixedAsOf(value: Date | undefined): Date {
 }
 
 export function normalizeAnalyticsOrders(rows: RawAnalyticsOrder[], metric: CustomerAnalyticsMetric): CustomerAnalyticsOrderInput[] {
-  return rows.map((row) => ({
+  return rows.flatMap((row):CustomerAnalyticsOrderInput[]=>{
+    const normalized:CustomerAnalyticsOrderInput = {
     id: row.id,
     customerId: row.customerId,
     orderNo: row.orderNo,
@@ -153,7 +161,7 @@ export function normalizeAnalyticsOrders(rows: RawAnalyticsOrder[], metric: Cust
       : [
       ...(row.receipts || []).filter(receipt => !receipt.funding).map(receipt => {
         const postingTime = receipt.generatedByBalanceTransfer?.completedAt;
-        return { ...receipt, usd: effectiveReceiptAmount(receipt), date: postingTime || receipt.date };
+        return { ...receipt, usd: effectiveReceiptAmount(receipt).minus(addMoney((receipt.attributedPayments||[]).map(p=>p.amount))), date: postingTime || receipt.date };
       }),
       ...(row.paymentAllocations || []).flatMap(allocation => {
         const receipt = allocation.funding.receipt;
@@ -162,7 +170,32 @@ export function normalizeAnalyticsOrders(rows: RawAnalyticsOrder[], metric: Cust
           date: allocation.appliedAt || receipt.date, createdAt: allocation.appliedAt || receipt.createdAt }];
       }),
     ],
-  }));
+    };
+    if(metric==='payment-capacity'){
+      const byPayer=new Map<string|null,typeof normalized.receipts>();
+      for(const r of normalized.receipts){
+        const payer=(r as {customerId?:string|null}).customerId||row.customerId;
+        if(!byPayer.has(payer))byPayer.set(payer,[]);
+        byPayer.get(payer)!.push(r);
+      }
+      return byPayer.size?Array.from(byPayer,([customerId,receipts])=>({...normalized,customerId,receipts})):[normalized];
+    }
+    if(!row.relocations?.length)return [normalized];
+    return portions(row,0).filter(s=>s.amount.gt(0)).map(s=>({
+      ...normalized,amount:s.amount,customerId:s.customerId,
+      receipts:normalized.receipts.flatMap(r=>{
+        const allocation=row.paymentAllocations?.find(a=>'allocation:'+a.id===r.id);
+        const receiptId=allocation?.funding.receipt?.id||r.id;
+        const siblings=allocation?row.paymentAllocations!.filter(a=>a.funding.receipt?.id===receiptId):[];
+        if(allocation&&siblings[0]!==allocation)return [];
+        const original=allocation?addMoney(siblings.map(a=>a.amount)):toDecimal(r.usd);
+        const credited=row.relocations!.flatMap(m=>m.payments.filter(p=>p.receiptId===receiptId)
+          .map(p=>({customerId:m.customerId,amount:p.amount})));
+        const usd=s.customerId===row.customerId?original.minus(addMoney(credited.map(p=>p.amount))):addMoney(credited.filter(p=>p.customerId===s.customerId).map(p=>p.amount));
+        return usd.gt(0)?[{...r,id:r.id+':'+s.customerId,usd}]:[];
+      })
+    }));
+  });
 }
 
 async function analyticsOrders(rows: RawAnalyticsOrder[], metric: CustomerAnalyticsMetric) {
@@ -376,7 +409,7 @@ export async function getCustomerAnalyticsDetail(
   const [settings, rawOrders, unboundReceipts] = await Promise.all([
     getCustomerAnalyticsSettings(),
     db.order.findMany({
-      where: combineScope({ customerId }, orderWhere as Record<string, unknown>),
+      where: combineScope(request.metric==='payment-capacity'?{OR:[...buyerWhere([customerId]).OR,{receipts:{some:{customerId,...receiptWhere}}}]}:buyerWhere([customerId]), orderWhere as Record<string, unknown>),
       select: includeReceipts ? orderWithReceiptsSelect(receiptWhere) : annualOrderSelect,
     }),
     unboundReceiptCount(request.metric, receiptWhere),

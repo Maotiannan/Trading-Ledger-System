@@ -9,6 +9,7 @@ jest.mock('@/components/workspace/shared', () => ({
   useUiText: jest.fn(),
 }));
 
+jest.mock('@/components/workspace/api/client',()=>({...jest.requireActual('@/components/workspace/api/client'),apiCall:jest.fn(async()=>({data:[]}))}));
 jest.mock('@/lib/store', () => ({
   useStore: jest.fn(),
 }));

@@ -6,6 +6,8 @@ import { exportReport } from '@/lib/report-service';
 
 jest.mock('@/lib/db', () => ({
   db: {
+    orderRelocation:{count:jest.fn(async()=>0)},
+    order:{findMany:jest.fn()},
     invoice: {
       findMany: jest.fn(),
       count: jest.fn(),
@@ -65,6 +67,29 @@ describe('report-service', () => {
     mockGetOwnerVisibleIds.mockResolvedValue(['admin-1']);
   });
 
+  it('exports customer portions, preserves the original total and paginates PDF',async()=>{
+    const {Prisma}=await import('@prisma/client');
+    const moves=[{customerId:'next',customer:{mark:'NEXT'},amount:new Prisma.Decimal(75),payments:[{amount:new Prisma.Decimal(20)}]}];
+    const row={id:'o',amount:100,orderNo:'O',invoice:{invNo:'I'},customerId:'a',customer:{mark:'ORIG'},relocations:moves,receipts:[{usd:20,status:'RECEIVED'}]};
+    mockDb.invoice.findMany.mockResolvedValueOnce([{invNo:'I',orders:[row]}]);
+    mockDb.receipt.findMany.mockResolvedValue([]);mockDb.detail.findMany.mockResolvedValueOnce([]);mockDb.swift.findMany.mockResolvedValueOnce([]);
+    const excel=await exportReport(makeUser() as never,'excel');
+    const {Workbook}=await import('exceljs');
+    const workbook=new Workbook();
+    await workbook.xlsx.load(excel.fileBuffer as never);
+    expect(workbook.getWorksheet('Order Relocation')?.getRow(3).values).toEqual([undefined,'I','O','NEXT',75,20,55]);
+    mockDb.invoice.findMany.mockResolvedValueOnce([{invNo:'I',orders:[row]}]);
+    mockDb.detail.findMany.mockResolvedValueOnce([]);mockDb.swift.findMany.mockResolvedValueOnce([]);
+    const restricted=await exportReport({...makeUser(),role:'SALES'} as never,'excel');
+    const redacted=new Workbook();
+    await redacted.xlsx.load(restricted.fileBuffer as never);
+    expect(redacted.getWorksheet('Order Relocation')?.getRow(3).values).toEqual([undefined,'I','O','-',75,20,55]);
+    (db.orderRelocation.count as jest.Mock).mockResolvedValueOnce(16);
+    (db.order.findMany as jest.Mock).mockResolvedValueOnce(Array(16).fill(row));
+    const pdf=await exportReport(makeUser() as never,'pdf');
+    const {PDFDocument}=await import('pdf-lib');
+    expect((await PDFDocument.load(new Uint8Array(pdf.fileBuffer))).getPageCount()).toBe(3);
+  });
   it('exports excel report and records audit', async () => {
     mockDb.invoice.findMany.mockResolvedValueOnce([]);
     mockDb.receipt.findMany.mockResolvedValueOnce([]);

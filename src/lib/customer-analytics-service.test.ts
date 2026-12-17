@@ -251,6 +251,8 @@ describe('customer analytics service', () => {
       where: { createdBy: { in: ['sales-a', 'user-a'] } },
       select: {
         id: true,
+        customerId:true,
+        attributedPayments:{where:{closedAt:null,kind:{in:['UNMATCHED','EXCESS']}},select:{amount:true}},
         funding: { select: { id: true } },
         outgoingBalanceTransfers: { where: { state: 'COMPLETED' }, select: { amount: true } },
         generatedByBalanceTransfer: { select: { state: true, completedAt: true } },
@@ -389,7 +391,7 @@ describe('customer analytics service', () => {
     expect(mockDb.order.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: {
         AND: [
-          { customerId: 'customer-a' },
+          { OR:[{customerId:{in:['customer-a']}},{relocations:{some:{customerId:{in:['customer-a']},revokedAt:null}}}] },
           { createdBy: { in: ['sales-a', 'user-a'] }, invoice: { canceledAt: null, invNo: { notIn: ['DEPOSIT_POOL', 'Un_Associated'] } } },
         ],
       },

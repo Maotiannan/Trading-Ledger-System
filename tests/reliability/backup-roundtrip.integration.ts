@@ -23,6 +23,9 @@ afterAll(async () => { await db.$disconnect(); });
 // This suite is opt-in: ordinary reliability runs must not silently create snapshots.
 const backupTest = phase ? test : test.skip;
 backupTest('database and media roundtrip preserves recovery identity, custody, deadlines and intent results', async () => {
+  const allocationDigest=async()=>digest(Buffer.from(JSON.stringify(await Promise.all([
+    db.orderRelocation.findMany({orderBy:{id:'asc'}}),db.orderPaymentAttribution.findMany({orderBy:{id:'asc'}}),db.orderRelocationRequest.findMany({orderBy:{id:'asc'}})
+  ]))));
   const manifestPath = path.join(root!, 'manifest.json');
   if (phase === 'seed') {
     const suffix = `backup-${Date.now()}`;
@@ -44,12 +47,13 @@ backupTest('database and media roundtrip preserves recovery identity, custody, d
     await cleanupStaleSigningPendingReceipts();
     const entries = await db.recoveryEntry.findMany({ where: { resourceId: { in: [asset.id, receipt.id] } }, orderBy: { id: 'asc' } });
     expect(entries).toHaveLength(2);
-    await writeFile(manifestPath, JSON.stringify({ userId: user.id, orderId: order.id, receiptId: receipt.id, sessionId: session.id,
+    await writeFile(manifestPath, JSON.stringify({ allocationDigest:await allocationDigest(),userId: user.id, orderId: order.id, receiptId: receipt.id, sessionId: session.id,
       assetId: asset.id, name, hash: digest(bytes), intentId: suffix, entries }));
     return;
   }
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
   const user = await db.user.findUniqueOrThrow({ where: { id: manifest.userId } });
+  expect(await allocationDigest()).toBe(manifest.allocationDigest);
   expect(user.sessionVersion).toBe(3);
   expect((await db.order.findUniqueOrThrow({ where: { id: manifest.orderId } })).managedById).toBe(user.id);
   expect(digest(await readFile(path.join(process.env.UPLOAD_DIR!, manifest.name)))).toBe(manifest.hash);

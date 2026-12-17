@@ -80,10 +80,12 @@ function Summary({ p, tx }: { p: Preview; tx: Text }) {
 }
 
 export function RelocationAction({
+  mobile = false,
   orderId,
   tx,
   onChanged,
 }: {
+  mobile?: boolean;
   orderId: string;
   tx: Text;
   onChanged?: () => void | Promise<void>;
@@ -94,13 +96,13 @@ export function RelocationAction({
     <>
       <Button
         size="sm"
-        variant="ghost"
-        className="size-10 p-0 text-teal-800"
+        variant={mobile ? "outline" : "ghost"}
+        className={mobile ? "text-teal-700 dark:text-teal-300" : "size-10 p-0 text-teal-800"}
         title={label}
         aria-label={label}
         onClick={() => setOpen(true)}
       >
-        <ArrowLeftRight className="size-[18px]" />
+        <ArrowLeftRight className="size-[18px]" />{mobile && tx('转移', 'Relocate')}
       </Button>
       {open && (
         <Dialog open onOpenChange={setOpen}>

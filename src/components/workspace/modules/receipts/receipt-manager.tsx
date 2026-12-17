@@ -433,21 +433,24 @@ export function ReceiptManager() {
         <h2 className="text-lg font-bold @min-[1120px]/workspace:text-2xl">{tx('收据管理', 'Receipt Management')}</h2>
         <div
           data-testid="receipt-manager-primary-actions"
-          className="flex flex-wrap gap-1 sm:justify-end [&_button]:px-2 [&_svg]:hidden sm:[&_svg]:block"
+          className="grid w-full auto-cols-fr grid-flow-col text-sm gap-1.5 [&_button]:min-h-10 [&_button]:gap-1 [&_button]:px-1 @min-[560px]/workspace:flex @min-[560px]/workspace:w-auto @min-[560px]/workspace:[&_button]:px-3"
         >
-          <Button variant="outline" onClick={() => handleShowDirectCreateChange(true)}>
-            <Plus className="h-4 w-4 mr-2" />
-            {tx('直接创建', 'Create Directly')}
+          <Button variant="outline" aria-label={tx('直接创建', 'Create Directly')} onClick={() => handleShowDirectCreateChange(true)}>
+            <Plus className="size-4" />
+            <span className="@min-[560px]/workspace:hidden">{tx('创建', 'Create')}</span>
+            <span className="hidden @min-[560px]/workspace:inline">{tx('直接创建', 'Create Directly')}</span>
           </Button>
           {canUseReceiptGenerator && (
-            <Button variant="outline" onClick={() => setShowGeneratorLaunch(true)}>
-              <PenSquare className="h-4 w-4 mr-2" />
-              {tx('生成签名收据', 'Generate Signed Receipt')}
+            <Button variant="outline" aria-label={tx('生成签名收据', 'Generate Signed Receipt')} onClick={() => setShowGeneratorLaunch(true)}>
+              <PenSquare className="size-4" />
+              <span className="@min-[560px]/workspace:hidden">{tx('生成', 'Generate')}</span>
+              <span className="hidden @min-[560px]/workspace:inline">{tx('生成签名收据', 'Generate Signed Receipt')}</span>
             </Button>
           )}
-          <Button onClick={() => handleShowUploadChange(true)}>
-            <Upload className="h-4 w-4 mr-2" />
-            {tx('上传收据', 'Upload Receipt')}
+          <Button aria-label={tx('上传收据', 'Upload Receipt')} onClick={() => handleShowUploadChange(true)}>
+            <Upload className="size-4" />
+            <span className="@min-[560px]/workspace:hidden">{tx('上传', 'Upload')}</span>
+            <span className="hidden @min-[560px]/workspace:inline">{tx('上传收据', 'Upload Receipt')}</span>
           </Button>
         </div>
       </div>

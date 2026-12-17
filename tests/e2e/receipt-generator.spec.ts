@@ -294,8 +294,11 @@ test('order relocation keeps the order number and signs for the selected buyer',
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/invoices');
   await page.getByText(invNo, { exact: true }).click();
+  await page.getByRole('button', {name: new RegExp(`(?:更多操作|More actions) ${orderNo}$`)}).click();
   const open = page.getByRole('button', {name: /订单转移|Order Relocation/});
   await open.click();
+  const relocation = page.getByRole('dialog', {name: /订单转移|Order Relocation/});
+  await expect(relocation).toBeVisible();
   const d = page.getByRole('dialog');
   await d.getByRole('button', { name: /新增转移|Transfer outstanding$/ }).click();
   await d.getByLabel(/未付转移金额|Outstanding to transfer/).fill('900');
@@ -306,7 +309,9 @@ test('order relocation keeps the order number and signs for the selected buyer',
   await d.getByRole('button', {name: /预览|Preview/}).click();
   await expect(d.getByText(/2500.00 → .*1600.00/)).toBeVisible();
   await d.getByRole('button', {name:/确认生效|Confirm and apply/}).click();
-  await expect(d).not.toBeVisible();
+  await expect(relocation).not.toBeVisible();
+  await d.getByRole('button', {name: 'Close', exact: true}).click();
+  await expect(d).toBeHidden();
   await page.setViewportSize({width:1440,height:900});
   await page.goto('/receipts');
   await page.getByRole('button',{name:/生成签名收据|Generate Signed Receipt/i}).click();

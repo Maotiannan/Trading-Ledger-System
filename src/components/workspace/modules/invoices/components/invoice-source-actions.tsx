@@ -8,7 +8,7 @@ import type { Invoice } from '@/lib/store';
 import { invalidateLedgerData } from '../../dashboard/ledger-data-revalidation';
 import { downloadFileName } from '@/lib/download-file-name';
 
-export function InvoiceSourceActions({ invoice, tx, onChanged }: {
+export function useInvoiceSourceActions({ invoice, tx, onChanged }: {
   invoice: Invoice; tx: (zh: string, en: string) => string; onChanged?: () => void | Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
@@ -54,11 +54,11 @@ export function InvoiceSourceActions({ invoice, tx, onChanged }: {
     } catch (error) { toast({ variant: 'destructive', title: error instanceof Error ? error.message : 'Download failed' }); }
     finally { setBusy(false); }
   };
-  return <span className="inline-flex shrink-0 items-center gap-1" onClick={(event) => event.stopPropagation()}>
-    {source.canResync && <Button variant="ghost" size="icon" title={label} aria-label={label} disabled={busy} onClick={() => void resync()}>
-      {busy ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+  return (mobile: boolean) => <span className={mobile ? "contents" : "inline-flex shrink-0 items-center gap-1"} onClick={(event) => event.stopPropagation()}>
+    {source.canResync && <Button variant={mobile ? "outline" : "ghost"} size={mobile ? "default" : "icon"} title={label} aria-label={label} disabled={busy} onClick={() => void resync()}>
+      {busy ? <Loader2 className="animate-spin" /> : <RefreshCw />}{mobile && tx('重新同步', 'Resync')}
     </Button>}
-    {source.canDownloadBillOfLading && <Button variant="ghost" size="icon" title={tx('下载最新提单', 'Download current B/L')}
-      aria-label={tx('下载最新提单', 'Download current B/L')} disabled={busy} onClick={() => void download()}><Download /></Button>}
+    {source.canDownloadBillOfLading && <Button variant={mobile ? "outline" : "ghost"} size={mobile ? "default" : "icon"} title={tx('下载最新提单', 'Download current B/L')}
+      aria-label={tx('下载最新提单', 'Download current B/L')} disabled={busy} onClick={() => void download()}><Download />{mobile && tx('下载提单', 'Bill of lading')}</Button>}
   </span>;
 }

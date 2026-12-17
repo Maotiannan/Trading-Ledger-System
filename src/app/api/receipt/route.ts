@@ -168,7 +168,7 @@ const listReceipts = withAuth(async (request: NextRequest, currentUser) => {
         order: {
           include: {
             customer: { select: { mark: true } },
-            invoice: { select: { id: true, invNo: true } },
+            invoice: { select: { id: true, invNo: true, canceledAt: true } },
           },
         },
         histories: {
@@ -237,10 +237,13 @@ const listReceipts = withAuth(async (request: NextRequest, currentUser) => {
       const visibleImage = canReadReceiptHistoryImage(generatedByBalanceTransfer, ownerIds);
       return {
         ...row,
+        invoiceCancelled: Boolean(row.order?.invoice?.canceledAt),
         imageUrl: visibleImage ? row.imageUrl : null,
         imageName: visibleImage ? row.imageName : null,
         customerMark: row.customer?.mark ?? row.customerMark,
-        order: row.order ? { ...row.order, customerMark: row.order.customer?.mark ?? row.order.customerMark } : null,
+        order: row.order ? { ...row.order,
+          invoice: row.order.invoice?.canceledAt ? null : row.order.invoice,
+          customerMark: row.order.customer?.mark ?? row.order.customerMark } : null,
         isSystemTransfer: Boolean(generatedByBalanceTransfer),
         transferReference: reference,
         signedTransferState: generatedByBalanceTransfer?.state && generatedByBalanceTransfer.state !== 'LEGACY' ? generatedByBalanceTransfer.state : null,

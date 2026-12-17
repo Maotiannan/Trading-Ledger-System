@@ -642,7 +642,7 @@ describe('useInvoiceActions', () => {
   });
 
   it('deletes order and refreshes invoices on success', async () => {
-    mockApiCall.mockResolvedValue({ success: true });
+    mockApiCall.mockResolvedValue({ success: true, data: { returnRevision: 'confirmed', depositReturnAmount: '20.01', unassociatedReturnAmount: '30.00' } });
     const confirmSpy = jest.spyOn(window, 'confirm').mockImplementation(() => true);
 
     const { result } = renderHook(() => useInvoiceActions({
@@ -677,22 +677,26 @@ describe('useInvoiceActions', () => {
       method: 'PUT',
       body: JSON.stringify({
         action: 'deleteOrder',
-        orderId: 'order-2',
+        orderId: 'order-2', returnRevision: 'confirmed',
       }),
     }));
     expect(loadInvoices).toHaveBeenCalled();
     const invoice = { id: 'inv/1', invNo: 'INV-1', invAmount: 0, invBalance: 0, orders: [], createdAt: '', deleteRevision: 'v1' };
     await act(async () => { await result.current.handleDeleteInvoice(invoice); });
     expect(confirmSpy).toHaveBeenLastCalledWith(expect.stringContaining('INV-1'));
-    expect(mockApiCall).toHaveBeenCalledWith('invoice?id=inv%2F1&revision=v1', { method: 'DELETE' });
+    expect(mockApiCall).toHaveBeenCalledWith('invoice?id=inv%2F1&revision=v1&returnRevision=confirmed', { method: 'DELETE' });
+    expect(confirmSpy).toHaveBeenLastCalledWith(expect.stringContaining('USD 20.01'));
+    expect(confirmSpy).toHaveBeenLastCalledWith(expect.stringContaining('USD 30.00'));
     confirmSpy.mockReturnValue(false);
     mockApiCall.mockClear();
     await act(async () => { await result.current.handleDeleteInvoice(invoice); });
-    expect(mockApiCall).not.toHaveBeenCalled();
+    expect(mockApiCall).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(mockApiCall.mock.calls[0][1]!.body as string).action).toBe('previewDelete');
     confirmSpy.mockRestore();
   });
 
-  it('skips delete request when user cancels confirmation', async () => {
+  it('does not submit when confirmation is cancelled or preview amounts are invalid', async () => {
+    mockApiCall.mockResolvedValue({ success: true, data: { returnRevision: 'confirmed', depositReturnAmount: '0.00', unassociatedReturnAmount: '0.00' } });
     const confirmSpy = jest.spyOn(window, 'confirm').mockImplementation(() => false);
 
     const { result } = renderHook(() => useInvoiceActions({
@@ -723,7 +727,16 @@ describe('useInvoiceActions', () => {
       await result.current.handleDeleteOrder('order-2');
     });
 
-    expect(mockApiCall).not.toHaveBeenCalled();
+    expect(mockApiCall).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(mockApiCall.mock.calls[0][1]!.body as string).action).toBe('previewDelete');
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    mockApiCall.mockResolvedValueOnce({ success: true, data: {
+      returnRevision: 'confirmed', depositReturnAmount: '20.00', unassociatedReturnAmount: '-1.00',
+    } });
+    await act(async () => { await result.current.handleDeleteOrder('order-2'); });
+    expect(alertSpy).toHaveBeenCalledWith('删除失败');
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(mockApiCall).toHaveBeenCalledTimes(2);
     confirmSpy.mockRestore();
   });
 

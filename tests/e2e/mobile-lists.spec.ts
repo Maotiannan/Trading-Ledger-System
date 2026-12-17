@@ -21,9 +21,20 @@ for (const language of ['zh','en']) for (const section of ['invoice','orders','r
   test('compact ledger '+language+' '+section, async ({ page, baseURL }, info) => {
     test.setTimeout(120000);
     let requests = 0;
+    const invoiceWrites: unknown[] = [];
     await page.context().addCookies([{url:baseURL!,name:'NEXT_LOCALE',value:language}]);
     await page.route('**/api/**', route => {
       const endpoint = new URL(route.request().url()).pathname.slice(5);
+      if (endpoint === 'invoice' && route.request().method() !== 'GET') {
+        const body = route.request().postDataJSON();
+        invoiceWrites.push(body ?? route.request().method());
+        if (route.request().method() === 'PUT' && body?.action === 'previewDelete') {
+          return route.fulfill({json:{success:true,data:{
+            returnRevision:'a'.repeat(64), depositReturnAmount:'3500.25', unassociatedReturnAmount:'1499.75',
+          }}});
+        }
+        return route.fulfill({status:409,json:{success:false}});
+      }
       if (endpoint === section) requests++;
       const data = endpoint === 'auth' && route.request().postDataJSON()?.action === 'me'
         ? {id:'fixture',role:'ADMIN',level:2,name:'Admin',email:'fixture@example.com'}
@@ -104,12 +115,19 @@ for (const language of ['zh','en']) for (const section of ['invoice','orders','r
       for (const control of [removeRow,removeInvoice]) {
         const prompt = page.waitForEvent('dialog').then(async d => { await d.dismiss(); return d.message(); });
         await control.click();
-        expect(await prompt).toContain('INV-10');
+        const message = await prompt;
+        expect(message).toContain('INV-10');
+        expect(message).toContain('USD 3500.25');
+        expect(message).toContain('USD 1499.75');
         await expect(button).toHaveAttribute('aria-expanded','true');
       }
       expect(requests).toBe(callsAfterSearch);
       await first.getByRole('button',{name:/编辑日期|Edit Dates/}).click();
       await expect(button).toHaveAttribute('aria-expanded','true');
+      expect(invoiceWrites).toEqual([
+        {action:'previewDelete',orderId:'row0',revision:'fixture'},
+        {action:'previewDelete',invoiceId:'row0',revision:'fixture'},
+      ]);
     }
     if (section==='receipt') {
       await page.setViewportSize({width:844,height:390});

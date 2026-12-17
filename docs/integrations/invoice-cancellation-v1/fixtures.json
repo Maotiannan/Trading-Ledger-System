@@ -311,5 +311,21 @@
     ],
     "ledgerRevision": null,
     "receiptId": null
+  },
+  "paidReady": {
+    "requestId": "cancel-001",
+    "invoiceBatchId": "batch-2",
+    "generationId": "gen-2",
+    "publicationSequence": 2,
+    "payloadHash": "d88576a1c89417054049885bfcbd9020b10981f1255a2d3813c983057c910a2d",
+    "actorAccountId": "branch-a",
+    "status": "READY",
+    "reasonCodes": [],
+    "ledgerRevision": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "receiptId": null,
+    "ledgerInvoiceNo": "TEST-2-LOCAL",
+    "receivableAmount": "11300.00",
+    "depositReturnAmount": "500.00",
+    "unassociatedReturnAmount": "12.34"
   }
 }

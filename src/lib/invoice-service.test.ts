@@ -82,9 +82,14 @@ jest.mock('@/lib/db', () => ({
       updateMany: jest.fn(),
     },
     user: {
+      findUnique: jest.fn(),
       findFirst: jest.fn(),
     },
+    prepaymentSource: { findMany: jest.fn() },
+    prepaymentAllocation: { findMany: jest.fn() },
+    detailItem: { findMany: jest.fn() },
     balanceTransfer: {
+      count: jest.fn(),
       create: jest.fn(),
     },
     $transaction: jest.fn(),
@@ -225,6 +230,11 @@ const poolMigrationAudit = {
 describe('invoice-service', () => {
   beforeEach(() => {
     jest.resetAllMocks();
+    jest.mocked(db.user.findUnique).mockResolvedValue({ role: 'ADMIN', level: 2, ledgerAccess: true, sessionVersion: 0 } as never);
+    jest.mocked(db.prepaymentSource.findMany).mockResolvedValue([]);
+    jest.mocked(db.prepaymentAllocation.findMany).mockResolvedValue([]);
+    jest.mocked(db.detailItem.findMany).mockResolvedValue([]);
+    mockDb.receipt.findMany.mockResolvedValue([]);
     mockDb.$transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) => callback(mockDb));
     mockGetHierarchyScope.mockResolvedValue({
       selfId: 'sales-1',
@@ -1108,12 +1118,12 @@ describe('invoice-service', () => {
 
   it('blocks invoice deletion when a visible receipt already exists', async () => {
     mockDb.invoice.findFirst.mockResolvedValueOnce(manual);
-    mockDb.receipt.findFirst.mockResolvedValueOnce({ id: 'receipt-1' });
+    mockDb.receipt.findMany.mockResolvedValueOnce([{ id: 'receipt-1', status: 'SIGNING_PENDING' }]);
 
     await expect(deleteInvoiceRecord(admin, 'inv-1')).rejects.toMatchObject({
       code: 'CONFLICT',
       status: 400,
-      message: '该账单下有收据，无法删除',
+      message: expect.stringContaining('待签'),
       detail: {
         invoiceId: 'inv-1',
       },
@@ -1283,11 +1293,11 @@ describe('invoice-service', () => {
       id: 'order-1',
       invoiceId: 'inv-1',
     });
-    mockDb.receipt.findFirst.mockResolvedValueOnce({ id: 'receipt-1' });
+    mockDb.receipt.findMany.mockResolvedValueOnce([{ id: 'receipt-1', status: 'SIGNING_PENDING' }]);
 
     await expect(deleteInvoiceOrder(admin, 'order-1')).rejects.toMatchObject({
       code: 'CONFLICT',
-      message: '该订单下有收据，无法删除',
+      message: expect.stringContaining('待签'),
       detail: expect.objectContaining({ orderId: 'order-1' }),
     });
   });

@@ -157,7 +157,13 @@ have been verified. This transport changes neither database nor upload scope.
 No new database, migration or media path. The full database snapshot must retain
 both completed and refused cancellation records in MutationIntent together with
 Invoice, Order, OrderAlias, OrderTracker, MucontInvoiceSource/Group/Generation,
-prepayment plans and allocations, notification state and AuditLog. Do not purge
+prepayment plans and allocations, notification state and AuditLog. Include
+manual/imported invoice.delete intents, receipt funding, credits, transfers,
+sources and original uploads. Verify the two return totals against the audit:
+target applications released once, other applications and transferred owners
+unchanged, mixed deposits reusable only once, original receipt count, amounts
+and file hashes unchanged. Preserve archived orders referenced by history.
+Do not purge
 these intents as expired sessions. On an isolated restore check archived numbers
 against the original local and published numbers, the linked generation and
 the single cancellation audit. Compare funds, receipts and customer ownership.

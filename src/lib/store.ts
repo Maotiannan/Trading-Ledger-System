@@ -73,6 +73,7 @@ export interface Invoice {
 }
 
 export interface Receipt {
+  invoiceCancelled?: boolean;
   id: string;
   managedById?: string | null;
   receiptNo: string | null;

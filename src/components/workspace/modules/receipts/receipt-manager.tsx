@@ -547,7 +547,7 @@ export function ReceiptManager() {
             ...getReceiptImageUrls(receipt.id, receipt.imageUrl),
             alt: tx('收据图片', 'Receipt image'),
             orderNo: receipt.order?.orderNo || receipt.orderNo || '-',
-            invNo: receipt.order?.invoice?.invNo || receipt.invNo || '-',
+            invNo: receipt.invoiceCancelled ? tx('原票已撤销', 'Original invoice cancelled') : receipt.order?.invoice?.invNo || receipt.invNo || '-',
             creator: receipt.creator?.name || receipt.creator?.email || '-',
           });
         }}

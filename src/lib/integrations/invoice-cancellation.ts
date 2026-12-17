@@ -4,7 +4,8 @@ import { db } from '@/lib/db';
 import { runFinancialTransaction, type DbTransactionClient as Tx } from '@/lib/transaction';
 import { recordAuditEventInTransaction } from '@/lib/audit';
 import { cancelSourceNotificationsInTransaction } from '@/lib/email/email-notification-projector';
-import { authorizeAllocationWrite } from '@/lib/prepayments/write-context';
+import { refreshPendingPaymentNotifications } from '@/lib/prepayments/notifications';
+import { applyInvoiceReturns, planInvoiceReturns, type ReturnPlan } from '@/lib/prepayments/invoice-returns';
 import type { CurrentUser } from '@/lib/request-auth';
 import { getHierarchyScope } from '@/lib/user-hierarchy';
 import { staffSession, StaffDenied } from '@/lib/staff/session';
@@ -14,7 +15,7 @@ import { invoiceConflict, invoicePayloadHash, MucontInvoiceError } from './mucon
 import { invoiceSourceFetch } from './mucont-invoice-upstream';
 import { commitSchema, deletionEvidence, historicalSchema, previewSchema, receiptSchema, terminalKey, type Preview } from './invoice-cancellation-contract';
 
-type Caller = { session: string | null } | { user: CurrentUser; invoiceId: string; revision: string; auditId: string };
+type Caller = { session: string | null } | { user: CurrentUser; invoiceId: string; revision: string; auditId: string; supportsReturns?: boolean };
 type Action = 'preview' | 'commit' | 'receipt';
 type Invoice = Prisma.InvoiceGetPayload<{ include: typeof invoiceRevisionInclude }>;
 const denied = (): never => { throw new MucontInvoiceError(403, 'FORBIDDEN', 'Full invoice management permission required.'); };
@@ -49,17 +50,10 @@ async function requireScope(tx: Tx, scope: Awaited<ReturnType<typeof authorize>>
 
 async function blocker(tx: Tx, invoice: Invoice, invoiceBatchId: string) {
   const orderIds = invoice.orders.map(row => row.id);
-  const orders = { in: orderIds };
   const groups = await tx.mucontInvoiceGroup.findMany({ where: { invoiceBatchId } });
   if (invoice.canceledAt || !orderIds.length || groups.length !== orderIds.length ||
       invoice.orders.some(row => !groups.some(group => group.orderId === row.id && group.customerId === row.customerId))) return 'GROUP_MISMATCH';
   if (await tx.prepaymentPlan.count({ where: { invoiceBatchId, state: 'RESERVED' } })) return 'PLAN_PENDING';
-  const sources = await tx.prepaymentSource.findMany({ where: { orderId: orders }, select: { id: true } });
-  if (await tx.receipt.count({ where: { OR: [{ orderId: orders }, { mergedToId: orders }] } }) ||
-      await tx.receiptFunding.count({ where: { originalOrderId: orders } }) ||
-      await tx.balanceTransfer.count({ where: { OR: [{ fromOrderId: orders }, { toOrderId: orders }] } }) ||
-      await tx.prepaymentAllocation.count({ where: { OR: [{ invoiceBatchId }, { orderId: orders }] } }) ||
-      await tx.prepaymentCredit.count({ where: { OR: [{ invoiceBatchId }, { sourceId: { in: sources.map(row => row.id) } }] } })) return 'FUNDS_LINKED';
   const invoiceId = invoice.id;
   await tx.$queryRaw`SELECT id FROM EmailNotification WHERE invoiceId = ${invoiceId} FOR UPDATE`;
   if (await tx.emailNotification.count({ where: { invoiceId, OR: [
@@ -82,17 +76,17 @@ async function blocker(tx: Tx, invoice: Invoice, invoiceBatchId: string) {
   return null;
 }
 
-async function cancel(tx: Tx, invoice: Invoice, input: Preview, ledgerRevision: string, publishedNo: string, caller: Caller) {
+async function cancel(tx: Tx, invoice: Invoice, input: Preview, ledgerRevision: string, publishedNo: string, caller: Caller, returns: ReturnPlan) {
   const actorId = input.actorAccountId;
   const receiptId = terminalKey(input.invoiceBatchId);
   const ack = receiptSchema.parse({ ...input, ledgerRevision, receiptId, status: 'CANCELLED', reasonCodes: [] });
   const archiveNo = '__cancelled__' + receiptId;
-  const before = { invNo: invoice.invNo, publishedNo, orders: invoice.orders.map(row => ({
+  const before = { returns: returns.audit, invNo: invoice.invNo, publishedNo, orders: invoice.orders.map(row => ({
     id: row.id, amount: row.amount.toFixed(2), balance: row.orderBalance.toFixed(2), canceledAt: row.canceledAt?.toISOString() ?? null,
   })) };
   const auditId = 'user' in caller ? caller.auditId : null;
   const canceledAt = new Date();
-  authorizeAllocationWrite(tx);
+  const touched = await applyInvoiceReturns(tx, invoice.orders, returns, actorId);
   for (const row of invoice.orders) {
     if (row.canceledAt) continue;
     if (row.billingKey) await tx.orderTracker.updateMany({
@@ -104,6 +98,7 @@ async function cancel(tx: Tx, invoice: Invoice, input: Preview, ledgerRevision: 
   }
   await cancelSourceNotificationsInTransaction(tx, { invoiceId: invoice.id, actorId, reason: 'SOURCE_DELETED' });
   await tx.invoice.update({ where: { id: invoice.id }, data: { canceledAt, invNo: archiveNo } });
+  await refreshPendingPaymentNotifications(tx, touched, actorId);
   const fingerprint = invoicePayloadHash({ ...input, expectedRevision: ledgerRevision });
   // A request cannot be re-targeted, and a batch cannot acquire a second receipt.
   await tx.mutationIntent.createMany({ data: [
@@ -173,14 +168,19 @@ async function decide(action: Action, input: Preview, expected: string | undefin
     if ('user' in caller && revision !== caller.revision) return blocked('REVISION_CHANGED');
     const reason = await blocker(tx, invoice, invoiceBatchId);
     if (reason) return blocked(reason);
-    const ledgerRevision = invoicePayloadHash({ input, revision, auditId: 'user' in caller ? caller.auditId : null });
+    const returns = await planInvoiceReturns(tx, invoice.orders, scope.owners, invoiceBatchId, scope.customers);
+    if (!returns) return blocked('FUNDS_LINKED');
+    const paid = returns.audit.released.length || returns.audit.moved.length;
+    if (paid && 'user' in caller && !caller.supportsReturns) return blocked('UPGRADE_REQUIRED');
+    const ledgerRevision = invoicePayloadHash({ input, revision, auditId: 'user' in caller ? caller.auditId : null,
+      ...(paid ? { returns: returns.revision } : {}) });
     if (action === 'preview') return { ...input, status: 'READY', ledgerRevision, receiptId: null, reasonCodes: [],
-      ledgerInvoiceNo: invoice.invNo, receivableAmount: invoice.orders.reduce((sum, row) =>
+      ...(paid ? returns.summary : {}), ledgerInvoiceNo: invoice.invNo, receivableAmount: invoice.orders.reduce((sum, row) =>
         row.canceledAt ? sum : sum.plus(row.amount), new Prisma.Decimal(0)).toFixed(2) };
     if (expected !== ledgerRevision) return blocked('REVISION_CHANGED');
     const original = z.object({ invoiceNo: z.string().min(1) });
     const published = z.union([original, z.object({ snapshot: original }).transform(value => value.snapshot)]).parse(generation.snapshot);
-    return cancel(tx, invoice, input, ledgerRevision, published.invoiceNo, caller);
+    return cancel(tx, invoice, input, ledgerRevision, published.invoiceNo, caller, returns);
   });
 }
 
@@ -196,7 +196,7 @@ export async function staffCancellation(action: Action, body: unknown, session: 
 }
 
 export async function historicalCancellation(user: CurrentUser, invoiceId: string, body: unknown) {
-  const { requestId, invoiceRevision: revision, expectedRevision } = historicalSchema.parse(body);
+  const { requestId, invoiceRevision: revision, expectedRevision, supportsReturns } = historicalSchema.parse(body);
   if (![1, 2].includes(user.level) || user.role !== 'ADMIN') denied();
   const invoice = await requireWholeInvoice(user, invoiceId, false, db);
   const owners = [...(await getHierarchyScope(user)).ownerVisibleIds];
@@ -209,5 +209,5 @@ export async function historicalCancellation(user: CurrentUser, invoiceId: strin
   if (evidence.invoiceBatchId !== batch || evidence.sourceState !== 'DELETED' || !evidence.publication || !evidence.deletionAuditId)
     return { status: 'BLOCKED', reasonCodes: [evidence.sourceState === 'PRESENT' ? 'SOURCE_PRESENT' : 'SOURCE_UNKNOWN'] };
   return decide(expectedRevision ? 'commit' : 'preview', { ...evidence.publication, invoiceBatchId: batch,
-    actorAccountId: user.id, requestId }, expectedRevision, { user, invoiceId, revision, auditId: evidence.deletionAuditId });
+    actorAccountId: user.id, requestId }, expectedRevision, { user, invoiceId, revision, supportsReturns, auditId: evidence.deletionAuditId });
 }

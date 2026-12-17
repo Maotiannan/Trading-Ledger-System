@@ -310,7 +310,7 @@ test('order relocation keeps the order number and signs for the selected buyer',
   await expect(d.getByText(/2500.00 → .*1600.00/)).toBeVisible();
   await d.getByRole('button', {name:/确认生效|Confirm and apply/}).click();
   await expect(relocation).not.toBeVisible();
-  await page.keyboard.press('Escape');
+  await d.getByRole('button', {name: 'Close', exact: true}).click();
   await expect(d).toBeHidden();
   await page.setViewportSize({width:1440,height:900});
   await page.goto('/receipts');

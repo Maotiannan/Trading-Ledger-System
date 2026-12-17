@@ -1,3 +1,5 @@
+import { buyerListFields, buyerListSelect, buyerProfile, buyerProfileSelect } from '@/lib/integrations/mucont-customer-service';
+import { normalizeOrderIdentifier } from '@/lib/order-name-kernel';
 import { isApiError } from '@/lib/api-error';
 import { staffCredentials, StaffUnauthorized } from '@/lib/staff/credentials';
 import { financeScope } from '@/lib/staff/finance-scope';
@@ -19,7 +21,7 @@ const id = z.string().min(1).max(191);
 const customers = z.union([
   z.strictObject({orderNo:z.string().trim().min(1).max(191)}),
   z.strictObject({customerIds:z.array(id).min(1).max(200)}),
-  z.strictObject({search:z.string().max(191),limit:z.number().int().min(1).max(100).default(25),cursor:id.nullish()}),
+  z.strictObject({search:z.string().max(200),view:z.enum(['picker','settings']).optional(),limit:z.number().int().min(1).max(100).default(25),cursor:id.nullish()}),
 ]);
 const headers = {'Cache-Control':'no-store'};
 
@@ -59,27 +61,51 @@ async function handle(request: NextRequest, action:string) {
         const {customerId}=z.strictObject({customerId:id}).parse(body);
         const customer=await tx.customer.findFirst({
           where:{id:customerId,ownerId:{in:owners}},
-          select:{id:true,ownerId:true,mark:true,name:true,orderName:true,phone:true,city:true,consignee:true},
+          select:{...buyerProfileSelect,ownerId:true},
         });
         if (!customer) throw new StaffDenied();
-        const {ownerId: ownerUserId, ...fields} = customer;
+        const {ownerId: ownerUserId} = customer;
         const setting = snapshot.role === 'SALES' ? await tx.systemSetting.findUnique({
           where: {key:'SALES_CAN_VIEW_EXTENDED_CUSTOMER_FIELDS'}, select: {value:true},
         }) : null;
-        return {customer:{...fields, ownerUserId, destinationCountry:null,
+        return {customer:{id:customer.id,orderName:customer.orderName,...buyerProfile(customer),ownerUserId, destinationCountry:null,
           canWriteCredit:canWriteCredit(snapshot, ownerUserId, setting?.value.toLowerCase() === 'true')}};
       }
       const input=customers.parse(body);
       if ('orderNo' in input) return matchStaffOrder(tx, owners, input.orderNo);
-      const limit='customerIds' in input ? input.customerIds.length : input.limit;
-      const rows=await tx.customer.findMany({
-        where:{ownerId:{in:owners},...('customerIds' in input ? {id:{in:input.customerIds}} : {
-          ...(input.cursor ? {id:{gt:input.cursor}} : {}),
-          OR:[{mark:{contains:input.search}},{name:{contains:input.search}},{orderName:{contains:input.search}}],
-        })},
-        select:{id:true,mark:true,name:true},orderBy:{id:'asc'},take:limit+1,
-      });
-      return {customers:rows.slice(0,limit),nextCursor:rows.length>limit ? rows[limit-1].id : null};
+      if ('customerIds' in input) {
+        const rows=await tx.customer.findMany({
+          where:{ownerId:{in:owners},id:{in:input.customerIds}},
+          select:{id:true,mark:true,name:true},orderBy:{id:'asc'},
+        });
+        return {customers:rows,nextCursor:null};
+      }
+      const {limit,cursor}=input;
+      const search=input.search.trim();
+      const normalized=normalizeOrderIdentifier(search);
+      const query={
+        where:{ownerId:{in:owners}, ...(cursor ? {id:{gt:cursor}} : {}),
+          ...(search ? {OR:[
+            {mark:{contains:search}}, {name:{contains:search}}, {orderName:{contains:search}},
+            {companyName:{contains:search}}, {phone:{contains:search}},
+            {orderNames:{some:{orderName:{contains:search}}}},
+            ...(normalized ? [{normalizedMark:{contains:normalized}},
+              {orderNames:{some:{normalizedOrderName:{contains:normalized}}}}] : []),
+          ]} : {}),
+        },
+        orderBy:{id:'asc' as const},take:limit+1,
+      };
+      // Permission enumeration stays lean, even for thousands of customers.
+      const rows=!input.view
+        ? await tx.customer.findMany({...query,select:{id:true,mark:true,name:true}})
+        : (await tx.customer.findMany({...query,select:buyerListSelect})).map(row=>{
+            const fields=buyerListFields(row);
+            return input.view==='settings' ? {id:row.id,...fields} : {
+              id:row.id,name:fields.name,mark:fields.mark,companyName:fields.companyName,orderNames:fields.orderNames,
+            };
+          });
+      return {customers:rows.slice(0,limit),
+        nextCursor:rows.length>limit ? rows[limit-1].id : null};
     }
     throw new StaffDenied();
   }, {isolationLevel:"RepeatableRead"});

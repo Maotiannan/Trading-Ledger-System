@@ -78,3 +78,20 @@ ACCESS_DENIED). Never fall back to delivery credentials. Service-only generation
 still uses the original V2/V3 preview, reserve, publish and release endpoints;
 the old V2 conflicts endpoint is disabled in staff mode. A service credential
 does not grant an employee permission to inspect a plan.
+
+### Buyer data for Cont documents
+
+`customerDetail` and the legacy document read use the same buyer projection. With
+Cont access and current customer read permission, including Cont-only staff and
+SALES with extended Ledger fields disabled, the detail includes name, companyName,
+companyAddress, phone, city, mark, orderName, orderNames, consignee and consignees.
+Missing text is null and missing collections are empty arrays. The default consignee
+comes first. This does not grant any Ledger financial, credit or editing permission.
+Never return companyContact, credit, creditCode or customerCode here.
+
+`customers` accepts optional `view` only with paged search. Omit it for permission
+enumeration. `picker` adds companyName and orderNames to id, mark and name.
+`settings` also includes phone and companyAddress. Match within current scope by
+name, company, phone, mark or order names. An exact orderNo and a customerIds
+request remain mutually exclusive with paged search. Deploy this additive Ledger
+contract before the Cont UI that sends view. An older Ledger rejects unknown keys.

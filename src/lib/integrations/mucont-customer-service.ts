@@ -90,6 +90,38 @@ function consigneeText(value: string | null | undefined): string | null {
   return text && !/^[-－—–]$/.test(text) ? text : null;
 }
 
+export const buyerListSelect = {
+  ...candidateSelect, companyAddress: true, phone: true, orderName: true,
+  orderNames: { select: { orderName: true }, orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }, { id: 'asc' }] },
+} satisfies Prisma.CustomerSelect;
+
+export const buyerProfileSelect = {
+  ...buyerListSelect, city: true, consignee: true,
+  consignees: { select: { consignee: true, isPrimary: true }, orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }, { id: 'asc' }] },
+} satisfies Prisma.CustomerSelect;
+
+export function buyerListFields(row: Prisma.CustomerGetPayload<{select: typeof buyerListSelect}>) {
+  return {
+    name: nullableText(row.name), companyName: nullableText(row.companyName),
+    companyAddress: nullableText(row.companyAddress), phone: nullableText(row.phone), mark: nullableText(row.mark),
+    orderNames: dedupeOrderNameAliases([row.orderName, ...row.orderNames.map(item => item.orderName)]).map(item => item.orderName),
+  };
+}
+
+export function buyerProfile(row: Prisma.CustomerGetPayload<{select: typeof buyerProfileSelect}>) {
+  const primary = consigneeText(row.consignees.find((item) => item.isPrimary)?.consignee)
+    || consigneeText(row.consignee) || row.consignees.map((item) => consigneeText(item.consignee)).find(Boolean) || null;
+  const consignees: string[] = [];
+  const seen = new Set<string>();
+  for (const value of [primary, ...row.consignees.map((item) => item.consignee), row.consignee]) {
+    const text = consigneeText(value);
+    if (!text) continue;
+    const normalized = text.replace(/\s+/g, ' ').toLowerCase();
+    if (!seen.has(normalized)) { seen.add(normalized); consignees.push(text); }
+  }
+  return {...buyerListFields(row), city: nullableText(row.city), consignee: primary, consignees};
+}
+
 export async function readMucontCustomerProfile(customerId: string) {
   if (!customerId || customerId.length > 191 || customerId.trim() !== customerId) {
     throw new MucontCustomerError(400, 'INVALID_QUERY', 'Invalid customerId.');
@@ -97,32 +129,12 @@ export async function readMucontCustomerProfile(customerId: string) {
   return db.$transaction(async (tx) => {
     const row = await tx.customer.findUnique({
       where: { id: customerId },
-      select: {
-        ...candidateSelect, companyAddress: true, phone: true, city: true, orderName: true, consignee: true,
-        orderNames: { select: { orderName: true }, orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }, { id: 'asc' }] },
-        consignees: { select: { consignee: true, isPrimary: true }, orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }, { id: 'asc' }] },
-      },
+      select: buyerProfileSelect,
     });
     if (!row) throw new MucontCustomerError(404, 'CUSTOMER_NOT_FOUND', 'Customer has been deleted or does not exist.', customerId);
-    const primary = consigneeText(row.consignees.find((item) => item.isPrimary)?.consignee)
-      || consigneeText(row.consignee) || row.consignees.map((item) => consigneeText(item.consignee)).find(Boolean) || null;
-    const consignees: string[] = [];
-    const seen = new Set<string>();
-    for (const value of [primary, ...row.consignees.map((item) => item.consignee), row.consignee]) {
-      const text = consigneeText(value);
-      if (!text) continue;
-      const normalized = text.replace(/\s+/g, ' ').toLowerCase();
-      if (!seen.has(normalized)) { seen.add(normalized); consignees.push(text); }
-    }
     return {
       customerId: row.id, capturedAt: new Date().toISOString(), completeness: 'MASTER_FULL' as const,
-      profile: {
-        name: nullableText(row.name), companyName: nullableText(row.companyName),
-        companyAddress: nullableText(row.companyAddress), phone: nullableText(row.phone), city: nullableText(row.city),
-        mark: nullableText(row.mark),
-        orderNames: dedupeOrderNameAliases([row.orderName, ...row.orderNames.map((item) => item.orderName)]).map((item) => item.orderName),
-        consignee: primary, consignees,
-      },
+      profile: buyerProfile(row),
     };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 }

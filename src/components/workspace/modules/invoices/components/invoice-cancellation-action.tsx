@@ -8,7 +8,7 @@ import type { Invoice } from '@/lib/store';
 import { invalidateLedgerData } from '../../dashboard/ledger-data-revalidation';
 import { toast } from '@/hooks/use-toast';
 
-type Decision = { requestId: string; invoiceRevision: string; expectedRevision: string; amount: string; number: string };
+type Decision = { requestId: string; invoiceRevision: string; expectedRevision: string; amount: string; number: string; deposit: string; unmatched: string };
 
 export function InvoiceCancellationAction({ invoice, tx, onChanged, disabled }: {
   invoice: Invoice; tx: (zh: string, en: string) => string; onChanged?: () => void | Promise<void>; disabled?: boolean;
@@ -28,7 +28,7 @@ export function InvoiceCancellationAction({ invoice, tx, onChanged, disabled }: 
     try {
       const response = await fetch('/api/invoice/' + encodeURIComponent(invoice.id) + '/cancellation', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ requestId, invoiceRevision, expectedRevision: confirm?.expectedRevision }),
+        body: JSON.stringify({ requestId, invoiceRevision, supportsReturns: true, expectedRevision: confirm?.expectedRevision }),
       });
       if (response.status === 403) {
         setDecision(null);
@@ -41,14 +41,18 @@ export function InvoiceCancellationAction({ invoice, tx, onChanged, disabled }: 
         setDecision(null);
         const code = data.reasonCodes[0];
         setMessage(code === 'SOURCE_PRESENT' ? tx('原发票仍在，请在 MuCont 处理整票删除。', 'The original invoice still exists. Delete it in MuCont.')
-          : code === 'FUNDS_LINKED' ? tx('已关联收据、预付款或转款，不能撤销。', 'Receipts, prepayments or transfers prevent cancellation.')
+          : code === 'FUNDS_LINKED' ? tx('存在待签、冻结、在审、旧转款或归属不明的资金，请先核对。', 'Check pending signatures, reservations, approvals, legacy transfers and payment ownership.')
           : code === 'PLAN_PENDING' || code === 'TASK_PENDING' ? tx('有冻结计划或待处理通知，请先处理。', 'Resolve pending reservations or notifications first.')
           : code === 'SOURCE_UNKNOWN' ? tx('没有明确的原票删除凭证，不能撤销。', 'No verified source deletion record. Cancellation blocked.')
           : tx('账单或来源版本不一致，请刷新核对。', 'Invoice or publication mismatch. Refresh and review.'));
       } else if (!confirm && data.status === 'READY' && data.requestId === requestId && data.ledgerRevision &&
           data.ledgerInvoiceNo === invoice.invNo && typeof data.receivableAmount === 'string') {
+        const amounts: unknown[] = [data.depositReturnAmount, data.unassociatedReturnAmount];
+        if (!amounts.every(value => value === undefined) &&
+            !amounts.every(value => typeof value === 'string' && /^(0|[1-9]\d{0,15})\.\d{2}$/.test(value))) throw Error();
         setDecision({ requestId, invoiceRevision, expectedRevision: data.ledgerRevision,
-          amount: data.receivableAmount, number: data.ledgerInvoiceNo });
+          amount: data.receivableAmount, number: data.ledgerInvoiceNo,
+          deposit: data.depositReturnAmount ?? '0.00', unmatched: data.unassociatedReturnAmount ?? '0.00' });
       } else if (confirm && data.status === 'CANCELLED' && data.receiptId && data.requestId === requestId &&
           data.ledgerRevision === confirm.expectedRevision) {
         setOpen(false);
@@ -76,7 +80,10 @@ export function InvoiceCancellationAction({ invoice, tx, onChanged, disabled }: 
           </DialogDescription>
         </DialogHeader>
         {decision && <p className="[overflow-wrap:anywhere]">INV NO: {decision.number}<br />
-          {tx('当前应收', 'Current receivable')}: USD {decision.amount}</p>}
+          {tx('账单总额（抵扣前）', 'Invoice total before credits')}: USD {decision.amount}<br />
+          {tx('退回定金/预付款池', 'Return to deposits/prepayments')}: USD {decision.deposit}<br />
+          {tx('退回待匹配池', 'Return to unmatched receipts')}: USD {decision.unmatched}<br />
+          {tx('原收据与文件保留，不新增收入。', 'Receipts and files are retained. No new income.')}</p>}
         <p role="status">{busy ? tx('正在核验…', 'Checking…') : message}</p>
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={() => { setOpen(false); setDecision(null); }}>{tx('关闭', 'Close')}</Button>

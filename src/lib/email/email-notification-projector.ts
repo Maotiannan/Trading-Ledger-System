@@ -261,7 +261,7 @@ export async function projectPaymentReceiptInTransaction(
       },
       generatedByBalanceTransfer: { select: { id: true } },
       order: { select: {
-        customerId: true, amount: true,
+        customerId: true, amount: true, canceledAt: true,
         receipts: { select: receiptBalanceSelect },
         paymentAllocations: paymentAllocationsSelect,
         invoice: { select: { invNo: true, shipDate: true, releaseDate: true,
@@ -287,7 +287,7 @@ export async function projectPaymentReceiptInTransaction(
   }
 
   const paymentDate = dateToIso(receipt.date || receipt.createdAt);
-  const order = receipt.order?.customerId === receipt.customerId ? receipt.order : null;
+  const order = receipt.order?.customerId === receipt.customerId && !receipt.order.canceledAt ? receipt.order : null;
   const linkedInvoice = order?.invoice ? resolveInvoiceDateProjection(order.invoice) : null;
   const formalInvoice = linkedInvoice && !SYSTEM_POOL_INVOICE_NOS.has(linkedInvoice.invNo)
     ? linkedInvoice : null;

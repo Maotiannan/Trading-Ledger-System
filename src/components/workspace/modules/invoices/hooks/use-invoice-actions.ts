@@ -190,12 +190,29 @@ export function useInvoiceActions({
   };
 
   const deleting = useRef(false);
-  const remove = async (message: string, request: () => ReturnType<typeof apiCall>) => {
-    if (deleting.current || submitting || !confirm(message)) return;
+  const remove = async (message: string, target: { orderId: string } | { invoiceId: string }, revision?: string) => {
+    if (deleting.current || submitting) return;
     deleting.current = true;
     setSubmitting(true);
     try {
-      const result = await request();
+      const preview = await apiCall('invoice', { method: 'PUT',
+        body: JSON.stringify({ action: 'previewDelete', ...target, revision }) });
+      const data = preview.data;
+      if (!preview.success || !data?.returnRevision ||
+          ![data.depositReturnAmount, data.unassociatedReturnAmount].every(
+            value => typeof value === 'string' && /^(0|[1-9]\d{0,15})\.\d{2}$/.test(value))) {
+        alert(getErrorMessage(preview, tx('删除失败', 'Delete failed')));
+        return;
+      }
+      if (!confirm([message,
+        tx('退回定金/预付款池', 'Return to deposits/prepayments') + ': USD ' + data.depositReturnAmount,
+        tx('退回待匹配池', 'Return to unmatched receipts') + ': USD ' + data.unassociatedReturnAmount,
+        tx('保留原收据和文件，不新增收入。', 'Original receipts and files are retained. No new income.'),
+      ].join('\n'))) return;
+      const { returnRevision } = data;
+      const result = 'invoiceId' in target
+        ? await apiCall('invoice?' + new URLSearchParams({ id: target.invoiceId, revision: revision ?? '', returnRevision }), { method: 'DELETE' })
+        : await apiCall('invoice', { method: 'PUT', body: JSON.stringify({ action: 'deleteOrder', ...target, revision, returnRevision }) });
       if (result.success) await loadInvoices();
       else alert(getErrorMessage(result, tx('删除失败', 'Delete failed')));
     } catch (err) {
@@ -207,18 +224,16 @@ export function useInvoiceActions({
   };
 
   const handleDeleteInvoice = (invoice: Invoice) => remove(tx(
-    `永久删除整张账单 ${invoice.invNo} 及其全部 ${invoice.orders.length} 个订单？此操作不可撤销。`,
-    `Permanently delete invoice ${invoice.invNo} and all ${invoice.orders.length} orders? This cannot be undone.`,
-  ), () => apiCall('invoice?' + new URLSearchParams({ id: invoice.id, revision: invoice.deleteRevision ?? '' }), { method: 'DELETE' }));
+    `删除整张账单 ${invoice.invNo} 及其全部 ${invoice.orders.length} 个订单？此操作不可撤销。`,
+    `Delete invoice ${invoice.invNo} and all ${invoice.orders.length} orders? This cannot be undone.`,
+  ), { invoiceId: invoice.id }, invoice.deleteRevision);
 
   const handleDeleteOrder = (orderId: string, invoice?: Invoice, orderNo = '') => {
     const last = invoice?.orders.length === 1;
     return remove(tx(
       `删除订单 ${orderNo}？${last ? '这是最后一行，将同时删除账单 ' + invoice.invNo + '。' : ''}此操作不可撤销。`,
       `Delete order ${orderNo}? ${last ? 'This last row will also delete invoice ' + invoice.invNo + '. ' : ''}This cannot be undone.`,
-    ), () => apiCall('invoice', {
-      method: 'PUT', body: JSON.stringify({ action: 'deleteOrder', orderId, revision: invoice?.deleteRevision }),
-    }));
+    ), { orderId }, invoice?.deleteRevision);
   };
 
   const handleAddOrder = async () => {

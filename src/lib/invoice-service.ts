@@ -1,3 +1,8 @@
+import { executeMutationIntent } from '@/lib/mutation-intent';
+import { invoicePayloadHash } from '@/lib/integrations/mucont-invoice-contract';
+import { refreshPendingPaymentNotifications } from '@/lib/prepayments/notifications';
+import { planInvoiceReturns, applyInvoiceReturns } from '@/lib/prepayments/invoice-returns';
+import type { DbTransactionClient as Tx } from '@/lib/transaction';
 import { UserRole } from '@prisma/client';
 import { SYSTEM_POOL_INVOICE_NOS } from '@/lib/payment-type-classifier';
 import { invoiceRevision } from '@/lib/integrations/mucont-invoice-access';
@@ -528,67 +533,107 @@ export async function addInvoiceOrder(currentUser: CurrentUser, payload: {
   return { data: order, merged: false, message: '订单已添加' };
 }
 
-export function deleteInvoiceOrder(user: CurrentUser, orderId: string, revision?: string) {
-  return deleteInvoiceTarget(user, { orderId }, revision);
-}
+type DeleteTarget = { invoiceId: string } | { orderId: string };
 
-export function deleteInvoiceRecord(user: CurrentUser, invoiceId: string, revision?: string) {
-  return deleteInvoiceTarget(user, { invoiceId }, revision);
-}
-
-async function deleteInvoiceTarget(user: CurrentUser, target: { invoiceId: string } | { orderId: string }, revision?: string) {
+async function withDeleteAuthority<T>(user: CurrentUser, run: (tx: Tx) => Promise<T>) {
   if (user.role !== UserRole.ADMIN || ![1, 2].includes(user.level)) throw forbidden('只有一、二级管理员可以删除');
+  return runInTransaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM User ORDER BY id LOCK IN SHARE MODE`;
+    const actor = await tx.user.findUnique({ where: { id: user.id },
+      select: { disabledAt: true, ledgerAccess: true, role: true, level: true, sessionVersion: true } });
+    if (!actor?.ledgerAccess || actor.disabledAt || actor.role !== user.role || actor.level !== user.level ||
+        actor.sessionVersion !== (user.sessionVersion ?? 0)) throw forbidden('账号权限已变化，请重新登录');
+    return run(tx);
+  });
+}
+
+async function prepareDeletion(tx: Tx, user: CurrentUser, target: DeleteTarget, revision?: string) {
   const orderId = 'orderId' in target ? target.orderId : undefined;
-  if (orderId === '') throw badRequest('订单ID不能为空');
-  if ('invoiceId' in target && !target.invoiceId) throw badRequest('账单ID不能为空');
+  if (orderId === '' || ('invoiceId' in target && !target.invoiceId)) throw badRequest('缺少删除目标');
+  const invoiceId = 'invoiceId' in target ? target.invoiceId :
+    (await tx.order.findFirst({ where: { id: target.orderId }, select: { invoiceId: true } }))?.invoiceId;
+  if (!invoiceId) throw notFound('订单不存在');
+  // Lock the parent first: a new line must not slip into a cascading delete.
+  await tx.$queryRaw`SELECT id FROM Invoice WHERE id = ${invoiceId} FOR UPDATE`;
+  await tx.$queryRaw`SELECT id FROM \`Order\` WHERE invoiceId = ${invoiceId} ORDER BY id FOR UPDATE`;
+  const { ownerVisibleIds } = await getHierarchyScope(user, tx);
+  const invoice = await tx.invoice.findFirst({
+    where: { id: invoiceId },
+    include: { orders: { orderBy: { id: 'asc' } } },
+  });
+  if (!invoice || !ownerVisibleIds.has(invoice.managedById ?? invoice.createdBy)) throw notFound('账单不存在');
+  const orders = invoice.orders.filter(row => !orderId || row.id === orderId);
+  if (orderId && !orders.length) throw notFound('订单不存在');
+  if (orders.some(row => !ownerVisibleIds.has(row.managedById ?? row.createdBy ?? invoice.managedById ?? invoice.createdBy))) {
+    throw forbidden('无权删除该账单或订单');
+  }
+  if (SYSTEM_POOL_INVOICE_NOS.has(invoice.invNo) || invoice.canceledAt || orders.some(row => row.canceledAt)) {
+    throw conflict('系统池或已取消的记录不能删除');
+  }
+  await assertUnlinkedInvoice(tx, invoiceId);
+  const ids = orders.map(row => row.id);
+  if (ids.length) await assertUnlinkedOrders(tx, ids);
+  if (revision !== undefined && revision !== invoiceRevision(invoice)) throw conflict('账单已变化，请刷新后重试');
+  const plan = await planInvoiceReturns(tx, orders, [...ownerVisibleIds]);
+  if (!plan) throw conflict('存在待签、冻结、在审、旧转款或归属不明的资金，请先核对', target);
+  const returnRevision = invoicePayloadHash({ actor: user.id, target, revision: invoiceRevision(invoice), funds: plan.revision });
+  return { invoice, invoiceId, orders, orderId, ids, plan, returnRevision };
+}
 
-  return runInTransaction(async (tx) => {
-    const invoiceId = 'invoiceId' in target ? target.invoiceId :
-      (await tx.order.findFirst({ where: { id: target.orderId }, select: { invoiceId: true } }))?.invoiceId;
-    if (!invoiceId) throw notFound('订单不存在');
-    // Lock the parent first: a new line must not slip into a cascading delete.
-    await tx.$queryRaw`SELECT id FROM Invoice WHERE id = ${invoiceId} FOR UPDATE`;
-    await tx.$queryRaw`SELECT id FROM \`Order\` WHERE invoiceId = ${invoiceId} ORDER BY id FOR UPDATE`;
-    const { ownerVisibleIds } = await getHierarchyScope(user, tx);
-    const invoice = await tx.invoice.findFirst({
-      where: { id: invoiceId },
-      include: { orders: true },
-    });
-    if (!invoice || !ownerVisibleIds.has(invoice.managedById ?? invoice.createdBy)) throw notFound('账单不存在');
-    const orders = invoice.orders.filter(row => !orderId || row.id === orderId);
-    if (orderId && !orders.length) throw notFound('订单不存在');
-    if (orders.some(row => !ownerVisibleIds.has(row.managedById ?? row.createdBy ?? invoice.managedById ?? invoice.createdBy))) {
-      throw forbidden('无权删除该账单或订单');
-    }
-    if (SYSTEM_POOL_INVOICE_NOS.has(invoice.invNo) || invoice.canceledAt || orders.some(row => row.canceledAt || row.paymentAllocationMode)) {
-      throw conflict('系统池、已取消或涉及预付款分配的记录不能删除');
-    }
-    await assertUnlinkedInvoice(tx, invoiceId);
-    const ids = orders.map(row => row.id);
-    if (ids.length) await assertUnlinkedOrders(tx, ids);
-    if (revision !== undefined && revision !== invoiceRevision(invoice)) throw conflict('账单已变化，请刷新后重试');
-    if (ids.length && await tx.receipt.findFirst({
-      where: { OR: [{ orderId: { in: ids } }, { mergedToId: { in: ids } }] },
-      select: { id: true },
-    })) {
-      throw conflict(orderId ? '该订单下有收据，无法删除' : '该账单下有收据，无法删除', target);
-    }
+export function previewInvoiceDeletion(user: CurrentUser, target: DeleteTarget, revision: string) {
+  return withDeleteAuthority(user, async tx => {
+    const { plan, returnRevision } = await prepareDeletion(tx, user, target, revision);
+    return { returnRevision, ...plan.summary };
+  });
+}
 
-    if (orderId) await tx.order.delete({ where: { id: orderId } });
-    const removeInvoice = !orderId || invoice.orders.length === 1;
-    if (removeInvoice) {
-      await cancelSourceNotificationsInTransaction(tx, { invoiceId, actorId: user.id, reason: 'SOURCE_DELETED' });
-      await tx.invoice.delete({ where: { id: invoiceId } });
-    } else {
-      await refreshOrderLinkedNotificationsInTransaction(tx, { orderIds: [], invoiceIds: [invoiceId], actorId: user.id });
-    }
-    await recordAuditEventInTransaction(tx, {
-      action: orderId ? auditActions.ORDER_DELETE : auditActions.INVOICE_DELETE,
-      actorId: user.id,
-      targetType: orderId ? auditTargetTypes.ORDER : auditTargetTypes.INVOICE,
-      targetId: orderId ?? invoiceId,
-      metadata: { invoiceId, removeInvoice, orderCount: ids.length },
-    });
-    return { message: orderId ? '订单已删除' : '账单已删除' };
+export function deleteInvoiceOrder(user: CurrentUser, orderId: string, revision?: string, returnRevision?: string) {
+  return deleteInvoiceTarget(user, { orderId }, revision, returnRevision);
+}
+
+export function deleteInvoiceRecord(user: CurrentUser, invoiceId: string, revision?: string, returnRevision?: string) {
+  return deleteInvoiceTarget(user, { invoiceId }, revision, returnRevision);
+}
+
+function deleteInvoiceTarget(user: CurrentUser, target: DeleteTarget, revision?: string, confirmation?: string) {
+  return withDeleteAuthority(user, async tx => {
+    const commit = async () => {
+      const { invoice, invoiceId, orders, orderId, ids, plan, returnRevision } = await prepareDeletion(tx, user, target, revision);
+      if (confirmation ? (!revision || confirmation !== returnRevision) : plan.hasHistory) {
+        throw conflict('资金或账单已变化，请重新预览退回金额', target);
+      }
+      const removeInvoice = !orderId || invoice.orders.length === 1;
+      const touched = plan.hasHistory ? await applyInvoiceReturns(tx, orders, plan, user.id) : [];
+      if (removeInvoice) await cancelSourceNotificationsInTransaction(tx, { invoiceId, actorId: user.id, reason: 'SOURCE_DELETED' });
+      if (plan.retainHistory) {
+        // Historical allocations have a restrictive FK. A removed line must not
+        // collide with a later ORDER on the still-active invoice.
+        const canceledAt = new Date();
+        const data = { canceledAt, invNo: '__cancelled__' + returnRevision };
+        const archive = removeInvoice ? await tx.invoice.update({ where: { id: invoiceId }, data })
+          : await tx.invoice.create({ data: { ...data, createdBy: invoice.createdBy, managedById: invoice.managedById } });
+        await tx.orderAlias.deleteMany({ where: { orderId: { in: ids } } });
+        await tx.order.updateMany({ where: { id: { in: ids } }, data: {
+          invoiceId: archive.id, canceledAt, amount: 0, orderBalance: 0, paymentAllocationMode: true,
+        } });
+      } else {
+        if (orderId) await tx.order.delete({ where: { id: orderId } });
+        if (removeInvoice) await tx.invoice.delete({ where: { id: invoiceId } });
+      }
+      if (touched.length) await refreshPendingPaymentNotifications(tx, touched, user.id);
+      if (!removeInvoice) await refreshOrderLinkedNotificationsInTransaction(tx, { orderIds: [], invoiceIds: [invoiceId], actorId: user.id });
+      await recordAuditEventInTransaction(tx, {
+        action: orderId ? auditActions.ORDER_DELETE : auditActions.INVOICE_DELETE,
+        actorId: user.id, targetType: orderId ? auditTargetTypes.ORDER : auditTargetTypes.INVOICE,
+        targetId: orderId ?? invoiceId,
+        metadata: { invoiceId, removeInvoice, orderCount: ids.length, ...(plan.hasHistory ? {
+          returns: plan.audit, returnRevision, invNo: invoice.invNo,
+          orders: orders.map(row => ({ id: row.id, orderNo: row.orderNo, amount: row.amount.toFixed(2) })),
+        } : {}) },
+      });
+      return { message: orderId ? '订单已删除' : '账单已删除' };
+    };
+    return confirmation ? executeMutationIntent(tx, { actorId: user.id, kind: 'invoice.delete',
+      requestId: confirmation, payload: { target, revision } }, commit) : commit();
   });
 }

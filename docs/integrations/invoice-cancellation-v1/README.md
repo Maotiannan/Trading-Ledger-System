@@ -57,3 +57,15 @@ expectedRevision and null receiptId) from commit authorizes ending the
 failed request. The refusal is durable. Preview blocked and receipt noReceipt
 have null ledgerRevision. Unknown identity or incomplete evidence at commit,
 credential failures and infrastructure errors are non-200 and inconclusive.
+
+Paid preview extension (paidReady): READY alone may add depositReturnAmount
+and unassociatedReturnAmount, always together as nonnegative USD strings with
+two decimal places. Missing **both** means legacy zero-return preview. Never
+interpret malformed/partial amounts as zero. Display and sign these exact
+amounts with the intent, including on resume. The former includes only
+allocations released on this target plus unconverted deposits; the latter
+contains ordinary unallocated receipts. Neither is new income or a cash
+refund. Preserve receipt IDs, files, transferred credit owners and other uses.
+Ledger binds the payment breakdown into ledgerRevision and rechecks under
+the financial lock. Changed funds require a new preview after definitive
+refusal. CANCELLED and BLOCKED response shapes are unchanged.

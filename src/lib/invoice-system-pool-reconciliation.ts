@@ -124,6 +124,9 @@ async function applyVerifiedSystemPoolMove(
   await lockOrderSnapshots(tx, [source], input.targetOrderId ? [input.targetOrderId] : []);
   const sourcePool = source.invoice.invNo as SystemPoolInvoiceNo;
   const movedReceiptCount = await tx.receipt.count({ where: { orderId: source.id } });
+  if (movedReceiptCount && source.customerId && source.customerId !== input.customer.customerId) {
+    throw repairConflict('收款客户与新账单不一致，请核对原单号和客户');
+  }
   const amountBefore = Number(source.amount);
   const balanceBefore = Number(source.orderBalance);
   const targetOrderId = input.targetOrderId ?? source.id;

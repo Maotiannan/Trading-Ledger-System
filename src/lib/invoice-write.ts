@@ -261,7 +261,7 @@ async function reconcileTouchedOrders(orderIds: string[], actor: CurrentUser): P
       const deposits = await tx.receipt.findMany({
         where: { AND: [
           receiptScope,
-          { isDeposit: true, isMerged: false, orderNo: { in: orderNos } },
+          { funding: null, isDeposit: true, isMerged: false, orderNo: { in: orderNos } },
           ...(order.customerId ? [{ OR: [{ customerId: null }, { customerId: order.customerId }] }] : []),
         ] },
         select: { id: true, orderNo: true, customerId: true },
@@ -274,7 +274,7 @@ async function reconcileTouchedOrders(orderIds: string[], actor: CurrentUser): P
         throw createApiError({ code: 'CONFLICT', status: 409, message: '订单已变化，请刷新后重试' });
       }
       for (const deposit of deposits) {
-        const current = await tx.receipt.findFirst({ where: { id: deposit.id, ...receiptScope } });
+        const current = await tx.receipt.findFirst({ where: { id: deposit.id, funding: null, ...receiptScope } });
         if (!current || current.isMerged || !current.isDeposit
           || current.orderNo !== deposit.orderNo || current.customerId !== deposit.customerId) continue;
         if (current.orderId) await lockMatchingOrder(tx, ownerIds, current.orderId);

@@ -11,7 +11,7 @@ export const commitSchema = previewSchema.extend({ expectedRevision: hash });
 export type Preview = z.infer<typeof previewSchema>;
 export type Commit = z.infer<typeof commitSchema>;
 export const historicalSchema = z.strictObject({
-  requestId: z.uuid(), invoiceRevision: hash, expectedRevision: hash.optional(),
+  requestId: z.uuid(), invoiceRevision: hash, expectedRevision: hash.optional(), supportsReturns: z.literal(true).optional(),
 });
 export const deletionEvidence = z.strictObject({
   invoiceBatchId: id, sourceState: z.enum(['PRESENT', 'DELETED', 'UNKNOWN']),

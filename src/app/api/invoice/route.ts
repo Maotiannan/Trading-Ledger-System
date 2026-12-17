@@ -9,6 +9,7 @@ import {
   assignInvoiceToBranchAdmin,
   applyInvoiceRematch,
   createInvoiceRecord,
+  previewInvoiceDeletion,
   deleteInvoiceOrder,
   deleteInvoiceRecord,
   parseDateInput,
@@ -291,7 +292,7 @@ export const POST = withRole(UserRole.ADMIN, async (request: NextRequest, curren
 export const DELETE = withRole(UserRole.ADMIN, async (request: NextRequest, currentUser) => {
   try {
     const { searchParams } = new URL(request.url);
-    const result = await deleteInvoiceRecord(currentUser, searchParams.get('id') || '', searchParams.get('revision') ?? undefined);
+    const result = await deleteInvoiceRecord(currentUser, searchParams.get('id') || '', searchParams.get('revision') ?? undefined, searchParams.get('returnRevision') ?? undefined);
     return createApiSuccessResponse({ message: result.message }, request);
   } catch (error) {
     logger.error('Delete invoice error', error);
@@ -307,6 +308,13 @@ export const PUT = withRole(UserRole.ADMIN, async (request: NextRequest, current
   try {
     const body = await parseJsonRequest<Record<string, unknown>>(request);
     const action = typeof body?.action === 'string' ? body.action : '';
+
+    if (action === 'previewDelete') {
+      const target = typeof body.orderId === 'string' ? { orderId: body.orderId }
+        : { invoiceId: typeof body.invoiceId === 'string' ? body.invoiceId : '' };
+      const data = await previewInvoiceDeletion(currentUser, target, typeof body.revision === 'string' ? body.revision : '');
+      return createApiSuccessResponse({ data }, request);
+    }
 
     if (action === 'renameInvoice') {
       return createApiSuccessResponse(await renameInvoiceRecord(currentUser, {
@@ -378,7 +386,8 @@ export const PUT = withRole(UserRole.ADMIN, async (request: NextRequest, current
     }
 
     if (action === 'deleteOrder') {
-      const result = await deleteInvoiceOrder(currentUser, typeof body?.orderId === 'string' ? body.orderId : '', typeof body.revision === 'string' ? body.revision : undefined);
+      const result = await deleteInvoiceOrder(currentUser, typeof body?.orderId === 'string' ? body.orderId : '', typeof body.revision === 'string' ? body.revision : undefined,
+        typeof body.returnRevision === 'string' ? body.returnRevision : undefined);
       return createApiSuccessResponse({ message: result.message }, request);
     }
 

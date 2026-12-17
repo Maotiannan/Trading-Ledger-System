@@ -192,7 +192,7 @@ export async function consolidateGroupedOrders(params?: {
 
   const baseWhere: Prisma.OrderWhereInput = {
     AND: [
-      { mucontGroup: null },
+      { mucontGroup: null, canceledAt: null },
       ...(orderWhere ? [orderWhere] : []),
       ...(invoiceIds && invoiceIds.length > 0 ? [{ invoiceId: { in: invoiceIds } }] : []),
       ...(skipSystemPool
@@ -228,7 +228,9 @@ export async function consolidateGroupedOrders(params?: {
   for (const row of orders) {
     const groupKey = deriveOrderGroupKey(row.orderNo);
     if (!groupKey) continue;
-    const key = `${row.invoiceId}::${groupKey}`;
+    // A reissued line may share a display prefix with a different customer's
+    // remaining line. Neither custody nor customer can be chosen by row order.
+    const key = JSON.stringify([row.invoiceId, groupKey, row.customerId, row.managedById ?? row.createdBy ?? row.invoice.createdBy]);
     if (!bucket.has(key)) bucket.set(key, []);
     bucket.get(key)!.push(row);
   }

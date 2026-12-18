@@ -1,4 +1,4 @@
-import { PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 
 export const name = 'order-tracker';
 
@@ -167,9 +167,27 @@ export default async function run(t) {
   for (const role of ['sales', 'user']) {
     await t.logout();
     await t.login(`${suffix}-${role}@example.com`, password);
-    const ownTracker = await t.request('POST', '/api/orders', {
-      json: { action: 'create', orderNo: `${mark}-${role}`, customerId }, expectedStatus: 200,
-    });
+    const json = { action: 'create', orderNo: `${mark}-${role}`, customerId };
+    const candidates = await t.request('GET', `/api/orders?action=customer-options&search=${encodeURIComponent(mark)}`, { expectedStatus: 200 });
+    t.assertOk(!candidates.data.data.some(row => row.id === customerId), `${role} cannot select an ancestor's private customer`);
+    await t.request('POST', '/api/orders', { json, expectedStatus: 404 });
+
+    // Exercise the original positive case with explicit ancestor sharing, then restore the fixture.
+    const fixture = new PrismaClient();
+    const where = { email: t.adminEmail };
+    let ownTracker;
+    try {
+      const { staffPolicy } = await fixture.user.findUniqueOrThrow({ where, select: { staffPolicy: true } });
+      const visibility = { ...staffPolicy?.visibility, customer: 'TREE' };
+      await fixture.user.update({ where, data: { staffPolicy: { ...staffPolicy, visibility } } });
+      try {
+        ownTracker = await t.request('POST', '/api/orders', { json, expectedStatus: 200 });
+      } finally {
+        await fixture.user.update({ where, data: { staffPolicy: staffPolicy ?? Prisma.DbNull } });
+      }
+    } finally {
+      await fixture.$disconnect();
+    }
     const ownList = await t.request('GET', `/api/orders?search=${mark}-${role}`, { expectedStatus: 200 });
     const ownRow = findOrder(ownList.data.data, `${mark}-${role}`);
     t.assertEqual(ownRow.canDelete, false, `${role} has no delete capability`);

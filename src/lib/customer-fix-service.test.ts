@@ -288,7 +288,7 @@ describe('customer-fix-service', () => {
     expect(result.data.id).toBe('customer-1');
     expect(mockDb.customer.create).not.toHaveBeenCalled();
     expect(mockDb.customer.update).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 'customer-1' },
+      where: { id: 'customer-1', ownerId: 'sales-1' },
     }));
   });
 
@@ -352,7 +352,7 @@ describe('customer-fix-service', () => {
       where: { orderNo: { not: null }, NOT:{order:{billingKey:{not:''}}}, ...custody },
     }));
     expect(mockDb.order.update).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 'order-1' },
+      where: { id: 'order-1', OR: [{ managedById: { in: ['sales-1'] } }, { managedById: null, createdBy: { in: ['sales-1'] } }] },
       data: expect.objectContaining({
         customerId: 'customer-1',
         customerMark: 'IB',
@@ -386,7 +386,7 @@ describe('customer-fix-service', () => {
 
     expect(result.message).toBe('收据已关联到已有客户');
     expect(mockDb.receipt.update).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 'receipt-1' },
+      where: { id: 'receipt-1', OR: [{ managedById: { in: ['sales-1'] } }, { managedById: null, createdBy: { in: ['sales-1'] } }] },
       data: expect.objectContaining({
         customerId: 'customer-1',
         customerMark: 'IB',

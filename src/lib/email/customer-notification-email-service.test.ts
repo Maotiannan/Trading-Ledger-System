@@ -11,6 +11,10 @@ import {
 
 jest.mock('@/lib/db', () => ({
   db: {
+    user: { findMany: async () => [
+      { id: 'admin-1', role: 'ADMIN', level: 1, ledgerAccess: true },
+      { id: 'sales-1', role: 'SALES', level: 3, parentId: 'admin-1', ledgerAccess: true },
+    ] },
     customer: { findFirst: jest.fn(), update: jest.fn() },
     customerNotificationEmail: {
       findMany: jest.fn(),
@@ -146,7 +150,7 @@ describe('customer notification email service', () => {
       status: 404,
     });
     expect(mockDb.customer.findFirst).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ id: 'customer-2', ownerId: 'sales-1' }),
+      where: expect.objectContaining({ id: 'customer-2', ownerId: { in: ['sales-1'] } }),
     }));
   });
 

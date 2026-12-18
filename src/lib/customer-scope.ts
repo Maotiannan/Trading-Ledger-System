@@ -1,3 +1,5 @@
+import { allowsRead, ledgerSnapshot, staffSelect, type Staff } from '@/lib/staff/policy';
+import { createApiError } from '@/lib/api-error';
 import { Prisma, UserRole } from '@prisma/client';
 import { db } from '@/lib/db';
 import { normalizeOrderIdentifier } from '@/lib/order-name-kernel';
@@ -51,44 +53,43 @@ export function splitPhoneCandidates(value: string | null | undefined): string[]
   return Array.from(new Set(raw.split('/').map((part) => normalizePhoneToken(part)).filter(Boolean)));
 }
 
-export function customerAccessWhere(currentUser: CurrentUser): Prisma.CustomerWhereInput {
-  if (currentUser.role === UserRole.ADMIN) {
-    return {};
-  }
-  return { ownerId: currentUser.id };
+type CustomerViewer = Pick<CurrentUser, 'id' | 'sessionVersion'>;
+
+export function customerPermissions(users: Staff[], user: CustomerViewer) {
+  const live = ledgerSnapshot(users, user.id);
+  const snapshot = user.sessionVersion === undefined || user.sessionVersion === live?.sessionVersion ? live : null;
+  const readIds = snapshot ? users.filter(u => allowsRead(snapshot, 'customer', u.id)).map(u => u.id) : [];
+  const writeIds = snapshot?.features.includes('customer.write') && snapshot.role !== UserRole.USER
+    ? readIds.filter(id => snapshot.ownerVisibleIds.includes(id)) : [];
+  const assignableIds = users.filter(u => writeIds.includes(u.id) && !u.disabledAt && u.ledgerAccess &&
+    (u.role === UserRole.ADMIN || u.role === UserRole.SALES)).map(u => u.id);
+  return { readIds, writeIds, assignableIds };
 }
 
-export function canMutateCustomer(currentUser: CurrentUser, ownerId: string): boolean {
-  if (currentUser.role === UserRole.ADMIN) {
-    return true;
-  }
-  return ownerId === currentUser.id;
+type DirectoryClient = Pick<CustomerScopeDbClient, 'user'>;
+
+export async function customerScope(user: CustomerViewer, client: DirectoryClient = db) {
+  return customerPermissions(await client.user.findMany({ select: staffSelect }), user);
+}
+
+export async function customerAccessWhere(user: CustomerViewer, client: DirectoryClient = db, mode: 'read' | 'write' = 'read') {
+  const scope = await customerScope(user, client);
+  return { ownerId: { in: mode === 'write' ? scope.writeIds : scope.readIds } };
 }
 
 export async function resolveCustomerOwnerId(
   currentUser: CurrentUser,
   requestedOwnerId?: string | null,
-  client: CustomerScopeDbClient = db,
+  client: DirectoryClient = db,
+  existingOwnerId?: string,
 ): Promise<string> {
-  const candidate = (requestedOwnerId || '').trim();
-  if (currentUser.role !== UserRole.ADMIN) {
-    return currentUser.id;
+  const candidate = requestedOwnerId?.trim() || existingOwnerId || currentUser.id;
+  const { assignableIds, writeIds } = await customerScope(currentUser, client);
+  if ((existingOwnerId && !writeIds.includes(existingOwnerId)) ||
+      (candidate !== existingOwnerId && !assignableIds.includes(candidate))) {
+    throw createApiError({ code: 'CUSTOMER_SCOPE_FORBIDDEN', status: 403, message: '无权管理该客户归属' });
   }
-  if (!candidate) {
-    return currentUser.id;
-  }
-
-  const owner = await client.user.findUnique({
-    where: { id: candidate },
-    select: { id: true, role: true },
-  });
-  if (!owner) {
-    throw new Error('指定绑定账户不存在');
-  }
-  if (owner.role !== UserRole.ADMIN && owner.role !== UserRole.SALES) {
-    throw new Error('客户绑定账户必须为ADMIN或SALES');
-  }
-  return owner.id;
+  return candidate;
 }
 
 async function findScopeCollisions(

@@ -15,7 +15,7 @@ import {
 } from '@/lib/customer-scope';
 import { syncCustomerOrderNames } from '@/lib/customer-order-name-service';
 import { runFinancialTransaction as runInTransaction, type DbTransactionClient } from '@/lib/transaction';
-import { managedOwnershipWhere } from '@/lib/resource-visibility';
+import { getOwnerVisibleIds, managedOwnershipWhere } from '@/lib/resource-visibility';
 import { customerCreditCodeError } from '@/lib/customer-credit-codes';
 
 export type FixCustomerPayload = {
@@ -105,7 +105,7 @@ async function upsertCustomer(
       tx,
     );
     const updated = await tx.customer.update({
-      where: { id: targetId },
+      where: { id: targetId, ownerId },
       data: {
         mark: payload.mark,
         normalizedMark: normalizeMarkForMatch(payload.mark),
@@ -161,13 +161,13 @@ async function syncSameGroupCustomer(
   tx: DbTransactionClient,
   baseOrderNo: string | null | undefined,
   customer: { id: string; mark: string; name: string; orderName: string; phone: string; city: string },
-  ownerId?: string,
+  ownerIds: string[],
 ) {
   const groupKey = deriveOrderGroupKey(baseOrderNo);
   if (!groupKey) return 0;
 
   const allOrders = await tx.order.findMany({
-    where: { billingKey:'', ...(ownerId ? managedOwnershipWhere([ownerId]) : {}) },
+    where: { billingKey:'', ...managedOwnershipWhere(ownerIds) },
     select: { id: true, orderNo: true },
   });
   const targetOrderIds = allOrders
@@ -176,7 +176,7 @@ async function syncSameGroupCustomer(
   if (targetOrderIds.length === 0) return 0;
 
   const orderUpdated = await tx.order.updateMany({
-    where: { id: { in: targetOrderIds } },
+    where: { id: { in: targetOrderIds }, ...managedOwnershipWhere(ownerIds) },
     data: {
       customerId: customer.id,
       customerMark: customer.mark,
@@ -187,7 +187,7 @@ async function syncSameGroupCustomer(
     },
   });
   const receiptUpdatedByOrder = await tx.receipt.updateMany({
-    where: { orderId: { in: targetOrderIds } },
+    where: { orderId: { in: targetOrderIds }, ...managedOwnershipWhere(ownerIds) },
     data: {
       customerId: customer.id,
       customerMark: customer.mark,
@@ -200,7 +200,7 @@ async function syncSameGroupCustomer(
   const receiptCandidates = await tx.receipt.findMany({
     where: {
       orderNo: { not: null }, NOT: {order:{billingKey:{not:''}}},
-      ...(ownerId ? managedOwnershipWhere([ownerId]) : {}),
+      ...managedOwnershipWhere(ownerIds),
     },
     select: { id: true, orderNo: true },
   });
@@ -209,7 +209,7 @@ async function syncSameGroupCustomer(
     .map((row) => row.id);
   const receiptUpdatedByOrderNo = receiptIdsByGroup.length
     ? await tx.receipt.updateMany({
-        where: { id: { in: receiptIdsByGroup } },
+        where: { id: { in: receiptIdsByGroup }, ...managedOwnershipWhere(ownerIds) },
         data: {
           customerId: customer.id,
           customerMark: customer.mark,
@@ -271,7 +271,7 @@ async function findVisibleExistingCustomer(
     where: {
       AND: [
         { id: customerId },
-        customerAccessWhere(currentUser),
+        await customerAccessWhere(currentUser, tx, 'write'),
       ],
     },
     select: {
@@ -307,20 +307,21 @@ export async function resolveOrderCustomerFix(
   if (!existingOrder) {
     throw createApiError({ code: 'RESOURCE_NOT_FOUND', status: 404, message: '订单不存在' });
   }
-  if (currentUser.role === UserRole.SALES && (existingOrder.managedById || existingOrder.createdBy) !== currentUser.id) {
+  const ownerIds = currentUser.role === UserRole.SALES ? [currentUser.id] : await getOwnerVisibleIds(currentUser);
+  if (!ownerIds.includes(existingOrder.managedById || existingOrder.createdBy || '')) {
     throw createApiError({ code: 'CUSTOMER_SCOPE_FORBIDDEN', status: 403, message: '无权修复该订单' });
   }
 
   try {
-    const ownerId = await resolveCustomerOwnerId(currentUser, input.ownerId || null);
     const result = await runInTransaction(async (tx) => {
+      const ownerId = await resolveCustomerOwnerId(currentUser, input.ownerId || null, tx);
       const customer = await upsertCustomer(tx, currentUser.id, currentUser.role, input.payload, ownerId);
       const order = await tx.order.update({
-        where: { id: orderId },
+        where: { id: orderId, ...managedOwnershipWhere(ownerIds) },
         data: customerFixData(customer),
         select: { orderNo: true },
       });
-      const syncedCount = await syncSameGroupCustomer(tx, order.orderNo, customer, currentUser.role === UserRole.SALES ? currentUser.id : undefined);
+      const syncedCount = await syncSameGroupCustomer(tx, order.orderNo, customer, ownerIds);
       return { customer, syncedCount };
     });
 
@@ -331,7 +332,7 @@ export async function resolveOrderCustomerFix(
       targetId: orderId,
       metadata: {
         customerId: result.customer.id,
-        ownerId,
+        ownerId: result.customer.ownerId,
         syncedCount: result.syncedCount,
       },
     });
@@ -360,28 +361,29 @@ export async function resolveReceiptCustomerFix(
   if (!existingReceipt) {
     throw createApiError({ code: 'RESOURCE_NOT_FOUND', status: 404, message: '收据不存在' });
   }
-  if (currentUser.role === UserRole.SALES && (existingReceipt.managedById || existingReceipt.createdBy) !== currentUser.id) {
+  const ownerIds = currentUser.role === UserRole.SALES ? [currentUser.id] : await getOwnerVisibleIds(currentUser);
+  if (!ownerIds.includes(existingReceipt.managedById || existingReceipt.createdBy || '')) {
     throw createApiError({ code: 'CUSTOMER_SCOPE_FORBIDDEN', status: 403, message: '无权修复该收据' });
   }
 
   try {
-    const ownerId = await resolveCustomerOwnerId(currentUser, input.ownerId || null);
     const result = await runInTransaction(async (tx) => {
+      const ownerId = await resolveCustomerOwnerId(currentUser, input.ownerId || null, tx);
       const customer = await upsertCustomer(tx, currentUser.id, currentUser.role, input.payload, ownerId);
       const receipt = await tx.receipt.update({
-        where: { id: receiptId },
+        where: { id: receiptId, ...managedOwnershipWhere(ownerIds) },
         data: customerFixData(customer),
         select: { orderId: true, orderNo: true },
       });
 
       if (receipt.orderId) {
         await tx.order.update({
-          where: { id: receipt.orderId },
+          where: { id: receipt.orderId, ...managedOwnershipWhere(ownerIds) },
           data: customerFixData(customer),
         });
       }
 
-      const syncedCount = await syncSameGroupCustomer(tx, receipt.orderNo, customer, currentUser.role === UserRole.SALES ? currentUser.id : undefined);
+      const syncedCount = await syncSameGroupCustomer(tx, receipt.orderNo, customer, ownerIds);
       return { customer, syncedCount };
     });
 
@@ -392,7 +394,7 @@ export async function resolveReceiptCustomerFix(
       targetId: receiptId,
       metadata: {
         customerId: result.customer.id,
-        ownerId,
+        ownerId: result.customer.ownerId,
         syncedCount: result.syncedCount,
       },
     });
@@ -422,7 +424,8 @@ export async function linkOrderCustomerFix(
   if (!existingOrder) {
     throw createApiError({ code: 'RESOURCE_NOT_FOUND', status: 404, message: '订单不存在' });
   }
-  if (currentUser.role === UserRole.SALES && (existingOrder.managedById || existingOrder.createdBy) !== currentUser.id) {
+  const ownerIds = currentUser.role === UserRole.SALES ? [currentUser.id] : await getOwnerVisibleIds(currentUser);
+  if (!ownerIds.includes(existingOrder.managedById || existingOrder.createdBy || '')) {
     throw createApiError({ code: 'CUSTOMER_SCOPE_FORBIDDEN', status: 403, message: '无权修复该订单' });
   }
 
@@ -430,11 +433,11 @@ export async function linkOrderCustomerFix(
     const result = await runInTransaction(async (tx) => {
       const customer = await findVisibleExistingCustomer(tx, currentUser, customerId);
       const order = await tx.order.update({
-        where: { id: orderId },
+        where: { id: orderId, ...managedOwnershipWhere(ownerIds) },
         data: customerFixData(customer),
         select: { orderNo: true },
       });
-      const syncedCount = await syncSameGroupCustomer(tx, order.orderNo, customer, currentUser.role === UserRole.SALES ? currentUser.id : undefined);
+      const syncedCount = await syncSameGroupCustomer(tx, order.orderNo, customer, ownerIds);
       return { customer, syncedCount };
     });
 
@@ -475,7 +478,8 @@ export async function linkReceiptCustomerFix(
   if (!existingReceipt) {
     throw createApiError({ code: 'RESOURCE_NOT_FOUND', status: 404, message: '收据不存在' });
   }
-  if (currentUser.role === UserRole.SALES && (existingReceipt.managedById || existingReceipt.createdBy) !== currentUser.id) {
+  const ownerIds = currentUser.role === UserRole.SALES ? [currentUser.id] : await getOwnerVisibleIds(currentUser);
+  if (!ownerIds.includes(existingReceipt.managedById || existingReceipt.createdBy || '')) {
     throw createApiError({ code: 'CUSTOMER_SCOPE_FORBIDDEN', status: 403, message: '无权修复该收据' });
   }
 
@@ -483,19 +487,19 @@ export async function linkReceiptCustomerFix(
     const result = await runInTransaction(async (tx) => {
       const customer = await findVisibleExistingCustomer(tx, currentUser, customerId);
       const receipt = await tx.receipt.update({
-        where: { id: receiptId },
+        where: { id: receiptId, ...managedOwnershipWhere(ownerIds) },
         data: customerFixData(customer),
         select: { orderId: true, orderNo: true },
       });
 
       if (receipt.orderId) {
         await tx.order.update({
-          where: { id: receipt.orderId },
+          where: { id: receipt.orderId, ...managedOwnershipWhere(ownerIds) },
           data: customerFixData(customer),
         });
       }
 
-      const syncedCount = await syncSameGroupCustomer(tx, receipt.orderNo, customer, currentUser.role === UserRole.SALES ? currentUser.id : undefined);
+      const syncedCount = await syncSameGroupCustomer(tx, receipt.orderNo, customer, ownerIds);
       return { customer, syncedCount };
     });
 

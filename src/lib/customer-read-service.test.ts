@@ -70,16 +70,14 @@ describe('customer-read-service', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockCanSalesEditExtendedCustomerFields.mockResolvedValue(true);
-    mockDb.user.findMany.mockResolvedValue([]);
+    mockDb.user.findMany.mockImplementation(async ({where}) => [
+      { ...makeUser(), ledgerAccess: true },
+      { ...makeUser(), id: 'sales-1', email: 'sales@example.com', role: UserRole.SALES, level: 3, parentId: 'admin-1', ledgerAccess: true },
+    ].filter(row => !where || where.id.in.includes(row.id)));
     mockDb.receipt.count.mockResolvedValue(0);
   });
 
   it('lists owner options and records audit', async () => {
-    mockDb.user.findMany.mockResolvedValueOnce([
-      { id: 'admin-1', email: 'admin@example.com', name: 'Admin', role: UserRole.ADMIN, level: 1 },
-      { id: 'sales-1', email: 'sales@example.com', name: 'Sales', role: UserRole.SALES, level: 3 },
-    ]);
-
     const result = await listCustomerOwnerOptions(makeUser());
 
     expect(result.data).toHaveLength(2);
@@ -110,7 +108,7 @@ describe('customer-read-service', () => {
         role: UserRole.SALES,
       }),
     ]);
-    expect(mockDb.user.findMany).not.toHaveBeenCalled();
+    expect(mockDb.user.findMany).toHaveBeenCalledWith(expect.objectContaining({where: { id: { in: ['sales-1'] } }}));
   });
 
   it('rejects non-manager owner option reads', async () => {
@@ -346,7 +344,7 @@ describe('customer-read-service', () => {
     const result = await listCustomers(makeUser(), { mark: 'IB', search: '' });
 
     expect(mockDb.customer.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: {},
+      where: {ownerId: {in: ['admin-1', 'sales-1']}},
     }));
     expect(result.data).toHaveLength(1);
     expect(result.message).toContain('1 个客户');
@@ -547,7 +545,7 @@ describe('customer-read-service', () => {
     expect(result.data.orderPagination).toEqual({ page: 1, pageSize: 10, totalItems: 1, totalPages: 1 });
     expect(result.data.receiptPagination).toEqual({ page: 1, pageSize: 10, totalItems: 1, totalPages: 1 });
     expect(mockDb.customer.findFirst).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ id: 'customer-1' }),
+      where: expect.objectContaining({ AND: expect.arrayContaining([{ id: 'customer-1' }, {ownerId: {in: ['admin-1', 'sales-1']}}]) }),
     }));
   });
 

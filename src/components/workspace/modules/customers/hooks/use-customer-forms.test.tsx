@@ -4,9 +4,7 @@ import { useCustomerForms } from './use-customer-forms';
 describe('useCustomerForms', () => {
   it('fills edit and fix forms from source rows', () => {
     const { result } = renderHook(() => useCustomerForms({
-      isAdmin: true,
       defaultOwnerId: 'admin-1',
-      importOwnerId: 'sales-1',
     }));
 
     act(() => {
@@ -44,9 +42,7 @@ describe('useCustomerForms', () => {
 
   it('extracts non-primary order aliases when opening edit', () => {
     const { result } = renderHook(() => useCustomerForms({
-      isAdmin: true,
       defaultOwnerId: 'admin-1',
-      importOwnerId: 'sales-1',
     }));
 
     act(() => {
@@ -69,9 +65,7 @@ describe('useCustomerForms', () => {
 
   it('resets form owner according to admin import ownership and closes import issues dialog', () => {
     const { result } = renderHook(() => useCustomerForms({
-      isAdmin: true,
       defaultOwnerId: 'admin-1',
-      importOwnerId: 'sales-7',
     }));
 
     act(() => {
@@ -110,7 +104,7 @@ describe('useCustomerForms', () => {
 
     expect(result.current.form.mark).toBe('');
     expect(result.current.form.orderNames).toEqual([]);
-    expect(result.current.form.ownerId).toBe('sales-7');
+    expect(result.current.form.ownerId).toBe('admin-1');
     expect(result.current.showCustomerImportIssues).toBe(false);
     expect(result.current.customerImportRows).toEqual([]);
     expect(result.current.customerImportMessage).toBe('');
@@ -118,9 +112,7 @@ describe('useCustomerForms', () => {
 
   it('resets non-admin owner to default owner and only mutates failed import rows', () => {
     const { result } = renderHook(() => useCustomerForms({
-      isAdmin: false,
       defaultOwnerId: 'sales-1',
-      importOwnerId: 'admin-1',
     }));
 
     act(() => {

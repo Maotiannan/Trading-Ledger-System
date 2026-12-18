@@ -6,7 +6,7 @@ import {
 import { recordAuditEventInTransaction } from '@/lib/audit';
 import { auditActions, auditTargetTypes } from '@/lib/audit-catalog';
 import { apiErrorCodes, createApiError } from '@/lib/api-error';
-import { customerAccessWhere, canMutateCustomer } from '@/lib/customer-scope';
+import { customerAccessWhere } from '@/lib/customer-scope';
 import { db } from '@/lib/db';
 import { parseNotificationEmail } from '@/lib/email/email-address';
 import { refreshCustomerNotificationEligibilityInTransaction } from '@/lib/email/email-notification-projector';
@@ -63,10 +63,11 @@ function serializeEmail(row: NotificationEmailRow) {
   };
 }
 
-async function requireMutableCustomer(
+async function requireAccessibleCustomer(
   currentUser: CurrentUser,
   customerIdInput: unknown,
-  client: Pick<NotificationEmailClient, 'customer'>,
+  client: Pick<DbTransactionClient, 'customer' | 'user' | '$queryRaw'>,
+  mode: 'read' | 'write' = 'write',
 ) {
   assertManager(currentUser);
   const customerId = trimString(customerIdInput);
@@ -77,9 +78,10 @@ async function requireMutableCustomer(
       message: '客户ID不能为空',
     });
   }
+  if (mode === 'write') await lockCustomerNotificationProfile(client, customerId);
   const customer = await client.customer.findFirst({
     where: {
-      ...customerAccessWhere(currentUser),
+      ...await customerAccessWhere(currentUser, client, mode),
       id: customerId,
     },
     select: {
@@ -88,7 +90,7 @@ async function requireMutableCustomer(
       notificationLanguage: true,
     },
   });
-  if (!customer || !canMutateCustomer(currentUser, customer.ownerId)) {
+  if (!customer) {
     throw createApiError({
       code: apiErrorCodes.RESOURCE_NOT_FOUND,
       status: 404,
@@ -164,7 +166,7 @@ export async function listCustomerNotificationEmails(
   currentUser: CurrentUser,
   customerIdInput: unknown,
 ) {
-  const customer = await requireMutableCustomer(currentUser, customerIdInput, db);
+  const customer = await requireAccessibleCustomer(currentUser, customerIdInput, db, 'read');
   const rows = await db.customerNotificationEmail.findMany({
     where: { customerId: customer.id },
     orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
@@ -183,8 +185,7 @@ export async function addCustomerNotificationEmail(
 ) {
   const parsed = parseNotificationEmail(emailInput);
   return runInTransaction(async (tx) => {
-    const customer = await requireMutableCustomer(currentUser, customerIdInput, tx);
-    await lockCustomerNotificationProfile(tx, customer.id);
+    const customer = await requireAccessibleCustomer(currentUser, customerIdInput, tx);
     const duplicate = await tx.customerNotificationEmail.findFirst({
       where: { customerId: customer.id, normalizedEmail: parsed.normalizedEmail },
     });
@@ -227,8 +228,7 @@ export async function updateCustomerNotificationEmail(
   const emailId = requireEmailId(emailIdInput);
   const parsed = parseNotificationEmail(emailInput);
   return runInTransaction(async (tx) => {
-    const customer = await requireMutableCustomer(currentUser, customerIdInput, tx);
-    await lockCustomerNotificationProfile(tx, customer.id);
+    const customer = await requireAccessibleCustomer(currentUser, customerIdInput, tx);
     const existing = await tx.customerNotificationEmail.findUnique({ where: { id: emailId } });
     if (!existing || existing.customerId !== customer.id) {
       throw createApiError({
@@ -277,8 +277,7 @@ export async function deleteCustomerNotificationEmail(
 ) {
   const emailId = requireEmailId(emailIdInput);
   return runInTransaction(async (tx) => {
-    const customer = await requireMutableCustomer(currentUser, customerIdInput, tx);
-    await lockCustomerNotificationProfile(tx, customer.id);
+    const customer = await requireAccessibleCustomer(currentUser, customerIdInput, tx);
     const rows = await tx.customerNotificationEmail.findMany({
       where: { customerId: customer.id },
       orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
@@ -332,8 +331,7 @@ export async function setPrimaryCustomerNotificationEmail(
 ) {
   const emailId = requireEmailId(emailIdInput);
   return runInTransaction(async (tx) => {
-    const customer = await requireMutableCustomer(currentUser, customerIdInput, tx);
-    await lockCustomerNotificationProfile(tx, customer.id);
+    const customer = await requireAccessibleCustomer(currentUser, customerIdInput, tx);
     const existing = await tx.customerNotificationEmail.findUnique({ where: { id: emailId } });
     if (!existing || existing.customerId !== customer.id) {
       throw createApiError({
@@ -372,8 +370,7 @@ export async function updateCustomerNotificationLanguage(
 ) {
   const language = parseLanguage(languageInput);
   return runInTransaction(async (tx) => {
-    const customer = await requireMutableCustomer(currentUser, customerIdInput, tx);
-    await lockCustomerNotificationProfile(tx, customer.id);
+    const customer = await requireAccessibleCustomer(currentUser, customerIdInput, tx);
     const updated = await tx.customer.update({
       where: { id: customer.id },
       data: { notificationLanguage: language },

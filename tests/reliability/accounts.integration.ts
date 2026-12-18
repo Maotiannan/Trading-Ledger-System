@@ -479,3 +479,58 @@ test('staff buyer fields follow customer access, independently of extended sales
     else process.env.MUCONT_STAFF_SERVICE_TOKEN=old;
   }
 });
+
+test('customer master: creator is not a grant, assignment and writes require current management', async () => {
+  const { GET, POST } = await import('@/app/api/customer/route');
+  const { syncCustomers } = await import('@/lib/customer-sync-service');
+  const make = (parentId: string, level: number) => db.user.create({ data: {
+    email: label() + '@example.invalid', password, role: level === 2 ? 'ADMIN' : 'SALES',
+    parentId, level, ledgerAccess: true, contAccess: false,
+  } });
+  const a = await make(actor.id, 2), b = await make(actor.id, 2), sales = await make(a.id, 3);
+  const prefix = label();
+  const payload = (suffix: string) => ({ mark: prefix + suffix, orderName: prefix + suffix, name: 'Test', phone: '123456', city: 'Test' });
+  // The bootstrap regression above revokes the root's previous session.
+  const { sessionVersion } = await db.user.findUniqueOrThrow({ where: { id: actor.id }, select: { sessionVersion: true } });
+  const call = (who: string, body?: object, query = '') => {
+    const req = new NextRequest('http://isolated.local/api/customer?' + query, {
+      method: body ? 'POST' : 'GET',
+      headers: { cookie: 'tls_session=' + createSessionToken(who, who === actor.id ? sessionVersion : 0), 'content-type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    return body ? POST(req) : GET(req);
+  };
+  const create = async (who: string, suffix: string, ownerId?: string) => {
+    const result = await call(who, { action: 'create', ...payload(suffix), ownerId });
+    expect(result.status).toBe(200);
+    return (await result.json()).data;
+  };
+  const assigned = await create(a.id, 'assigned', sales.id);
+  const own = await create(sales.id, 'own');
+  const separate = await create(b.id, 'separate');
+  expect(assigned).toMatchObject({ownerId:sales.id,createdBy:a.id});
+  expect(own.ownerId).toBe(sales.id);
+  expect(separate.ownerId).toBe(b.id);
+  const list = async (id: string) => {
+    const response = await call(id, undefined, 'search=' + prefix);
+    expect(response.status).toBe(200);
+    return (await response.json()).data;
+  };
+  expect(await list(actor.id)).toHaveLength(3);
+  expect(await list(a.id)).toHaveLength(2);
+  expect(await list(sales.id)).toHaveLength(2);
+  expect(await list(b.id)).toEqual([expect.objectContaining({id:separate.id,canManage:true})]);
+  expect((await (await call(b.id, undefined, 'action=owner-options')).json()).data).toEqual([expect.objectContaining({id:b.id})]);
+  expect((await call(b.id, {action:'create', ...payload('bad'),ownerId:sales.id})).status).toBe(403);
+  expect((await call(b.id, {action:'update', id:separate.id, ...payload('bad'),ownerId:sales.id})).status).toBe(403);
+  expect((await call(b.id, {action:'update', id:assigned.id, ...payload('bad')})).status).toBe(404);
+  expect((await call(b.id, {action:'delete',id:assigned.id})).status).toBe(404);
+  expect((await call(b.id, undefined, 'action=company-files&customerId=' + assigned.id)).status).toBe(404);
+  expect((await call(b.id, {action:'consignee-add',customerId:assigned.id,consignee:'Not allowed'})).status).toBe(404);
+  expect((await call(a.id, {action:'update',id:assigned.id,...payload('updated')})).status).toBe(200);
+  expect((await db.customer.findUniqueOrThrow({where:{id:assigned.id}})).ownerId).toBe(sales.id);
+  expect((await call(a.id, {action:'delete',id:assigned.id})).status).toBe(200);
+  const visible = await syncCustomers(a, {});
+  expect(visible.data.deleted.some(row => row.id === assigned.id)).toBe(true);
+  expect((await syncCustomers(b, {})).data.deleted.some(row => row.id === assigned.id)).toBe(false);
+});

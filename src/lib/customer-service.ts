@@ -11,6 +11,8 @@ import {
   findPhoneConflictCustomersInScope,
   mapPrismaWriteError,
   resolveCustomerOwnerId,
+  customerAccessWhere,
+  customerScope,
 } from '@/lib/customer-scope';
 import { syncCustomerOrderNames } from '@/lib/customer-order-name-service';
 import { syncCustomerPrimaryConsigneeFromLegacy } from '@/lib/customer-consignee-service';
@@ -325,7 +327,7 @@ export async function updateCustomerRecord(
 
   const showExtended = currentUser.role === UserRole.ADMIN || (await canSalesEditExtendedCustomerFields());
   const existing = await db.customer.findUnique({
-    where: { id },
+    where: { id, ...await customerAccessWhere(currentUser, db, 'write') },
     select: { id: true, ownerId: true, mark: true, orderName: true, name: true, phone: true, consignee: true, credit: true, customerCode: true, creditCode: true },
   });
   if (!existing) {
@@ -350,7 +352,7 @@ export async function updateCustomerRecord(
     let ownerId = existing.ownerId;
     let phoneConflict = false;
     const updated = await runInTransaction(async (tx) => {
-      ownerId = await resolveCustomerOwnerId(currentUser, requestedOwnerId || existing.ownerId, tx);
+      ownerId = await resolveCustomerOwnerId(currentUser, requestedOwnerId, tx, existing.ownerId);
       const duplicates = await findDuplicateCustomersInScope(ownerId, {
         mark: payload.mark!,
         name: payload.name!,
@@ -366,7 +368,7 @@ export async function updateCustomerRecord(
       }, id, tx);
 
       const updatedCustomer = await tx.customer.update({
-        where: { id },
+        where: { id, ownerId: existing.ownerId },
         data: {
           mark: payload.mark!,
           normalizedMark: normalizeMarkForMatch(payload.mark!),
@@ -436,14 +438,17 @@ export async function deleteCustomerRecord(currentUser: CurrentUser, idInput: st
   }
 
   const existing = await db.customer.findUnique({
-    where: { id },
+    where: { id, ...await customerAccessWhere(currentUser, db, 'write') },
     select: { id: true, mark: true, orderName: true, ownerId: true },
   });
   if (!existing) {
     throw createApiError({ code: 'RESOURCE_NOT_FOUND', status: 404, message: '客户不存在' });
   }
 
-  await runFinancialTransaction((tx) => tx.customer.delete({ where: { id } }));
+  await runFinancialTransaction(async (tx) => {
+    await resolveCustomerOwnerId(currentUser, null, tx, existing.ownerId);
+    return tx.customer.delete({ where: { id, ownerId: existing.ownerId } });
+  });
 
   await recordAuditEvent({
     action: auditActions.CUSTOMER_DELETE,
@@ -482,11 +487,15 @@ export async function processCustomerImportRows(
     };
   }
 
+  const { assignableIds } = await customerScope(currentUser);
+  if (!assignableIds.includes(ownerIdFallback)) {
+    throw createApiError({ code: 'CUSTOMER_SCOPE_FORBIDDEN', status: 403, message: '无权管理该客户归属' });
+  }
   const ownerEmailToId = new Map<string, string>();
   if (currentUser.role === UserRole.ADMIN && rows.some((row) => !!row.ownerEmail)) {
     const ownerEmails = Array.from(new Set(rows.map((row) => (row.ownerEmail || '').trim().toLowerCase()).filter(Boolean)));
     const ownerUsers = await db.user.findMany({
-      where: { role: UserRole.SALES, email: { in: ownerEmails } },
+      where: { id: { in: assignableIds }, role: UserRole.SALES, email: { in: ownerEmails } },
       select: { id: true, email: true },
     });
     for (const owner of ownerUsers) ownerEmailToId.set(owner.email.toLowerCase(), owner.id);
@@ -545,6 +554,7 @@ export async function processCustomerImportRows(
       }
 
       const created = await runInTransaction(async (tx) => {
+        await resolveCustomerOwnerId(currentUser, effectiveOwnerId, tx);
         await assertNoCustomerScopeConflict(effectiveOwnerId, {
           orderName: payload.orderName!,
           phone: payload.phone!,

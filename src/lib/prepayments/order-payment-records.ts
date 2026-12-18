@@ -61,7 +61,7 @@ export async function loadOrderPaymentRecords(orderId: string, ownerIds: string[
     { OR: [{ orderId }, { id: { in: [...new Set(allocations.map(row => row.funding.originalReceiptId))] } }] }],
   }, select: { id: true, receiptNo: true, orderId: true, usd: true, status: true, date: true, createdAt: true,
     payer: true, invNo: true, orderNo: true, imageUrl: true, imageName: true, funding: { select: { id: true } }, ...receiptHistoryTransferSelect } });
-  const moves=await db.orderRelocation?.findMany({where:{orderId,revokedAt:null,customer:customerAccessWhere(user)},
+  const moves=await db.orderRelocation?.findMany({where:{orderId,revokedAt:null,customer:await customerAccessWhere(user)},
     select:{customer:{select:{mark:true}},payments:{where:{closedAt:null},select:{receiptId:true,amount:true}}}});
   return projectOrderPaymentRecords(orderId, receipts, allocations, ownerIds).map(row=>{
     const assigned=(moves||[]).flatMap(m=>m.payments.filter(p=>p.receiptId===row.id).map(p=>({mark:m.customer.mark,amount:p.amount.toFixed(2)})));

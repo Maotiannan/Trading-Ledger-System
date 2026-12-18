@@ -27,16 +27,16 @@ function ensureManager(currentUser: CurrentUser): void {
   }
 }
 
-async function getAccessibleCustomer(currentUser: CurrentUser, customerId: string) {
+async function getAccessibleCustomer(currentUser: CurrentUser, customerId: string, mode: 'read' | 'write' = 'read', client: Pick<typeof db, 'user' | 'customer'> = db) {
   ensureManager(currentUser);
   const id = String(customerId || '').trim();
   if (!id) {
     throw createApiError({ code: apiErrorCodes.BAD_REQUEST, status: 400, message: '缺少客户ID' });
   }
 
-  const customer = await db.customer.findFirst({
+  const customer = await client.customer.findFirst({
     where: {
-      ...customerAccessWhere(currentUser),
+      ...await customerAccessWhere(currentUser, client, mode),
       id,
     },
     select: {
@@ -102,24 +102,28 @@ export async function uploadAndAttachCustomerCompanyFile(input: {
   file: File;
   legacyResponse?: boolean;
 }) {
-  const customer = await getAccessibleCustomer(input.currentUser, input.customerId);
+  const customer = await getAccessibleCustomer(input.currentUser, input.customerId, 'write');
   const saved = await stageUploadedAsset({
     file: input.file,
     category: UploadedAssetCategory.CUSTOMER_FILE,
     createdBy: input.currentUser.id,
   });
 
-  const attached = await db.uploadedAsset.update({
-    where: {
-      path: saved.path,
-      status: UploadedAssetStatus.STAGED,
-    },
-    data: {
-      status: UploadedAssetStatus.ATTACHED,
-      attachedType: UploadedAssetAttachmentType.CUSTOMER_FILE,
-      attachedId: customer.id,
-      expiresAt: null,
-    },
+  const attached = await runInTransaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM Customer WHERE id = ${customer.id} FOR UPDATE`;
+    await getAccessibleCustomer(input.currentUser, customer.id, 'write', tx);
+    return tx.uploadedAsset.update({
+      where: {
+        path: saved.path,
+        status: UploadedAssetStatus.STAGED,
+      },
+      data: {
+        status: UploadedAssetStatus.ATTACHED,
+        attachedType: UploadedAssetAttachmentType.CUSTOMER_FILE,
+        attachedId: customer.id,
+        expiresAt: null,
+      },
+    });
   });
 
   return {
@@ -154,7 +158,7 @@ export async function deleteCustomerCompanyFile(currentUser: CurrentUser, assetI
     if (!asset?.attachedId) throw createApiError({ code: apiErrorCodes.RESOURCE_NOT_FOUND, status: 404, message: '客户公司文件不存在' });
     const customerId = asset.attachedId;
     await tx.$queryRaw`SELECT id FROM Customer WHERE id = ${customerId} FOR UPDATE`;
-    const customer = await tx.customer.findFirst({ where: { id: customerId, ...customerAccessWhere(currentUser) },
+    const customer = await tx.customer.findFirst({ where: { id: customerId, ...await customerAccessWhere(currentUser, tx, 'write') },
       select: { ownerId: true } });
     if (!customer) throw createApiError({ code: apiErrorCodes.RESOURCE_NOT_FOUND, status: 404, message: '客户不存在或无权限' });
     if (asset.status === 'ATTACHED') {

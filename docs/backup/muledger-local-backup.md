@@ -180,3 +180,14 @@ one system independently into active delivery. Before first use roll callers
 back first, then the receiver and relay. Once a cancellation has been attempted,
 keep both systems fenced until a compatible receiver preserves all terminal
 decisions. An older unguarded image is not a safe live rollback.
+
+### Customer creator correction
+
+Customer creator and current owner are separate. Before an approved correction,
+verify the complete database and uploads recovery point on an isolated restore.
+Pin the exact target IDs, source creator, unchanged owner, hierarchy, assignment
+audit and approval digest in private evidence. Rehearse the forward operation and
+its inverse on that restore. Verify the original audits, other customers, document
+ownership, amounts and attachment references remain unchanged. Abort on drift.
+Record corrective audits atomically; rollback must match the original receipt
+and unchanged post-state, not replace the live database. No new storage scope.

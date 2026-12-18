@@ -65,7 +65,7 @@ export function CustomerToolbar({
             className="h-10 border rounded-md px-3 text-sm bg-white"
             value={importOwnerId}
             onChange={(e) => onImportOwnerChange(e.target.value)}
-            title={tx('批量导入默认绑定Sales', 'Default sales binding for import')}
+            title={tx('批量导入默认绑定账户', 'Default account for import')}
           >
             {ownerOptions.map((option) => (
               <option key={option.id} value={option.id}>

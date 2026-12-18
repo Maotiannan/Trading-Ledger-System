@@ -82,6 +82,7 @@ jest.mock('@/lib/db', () => ({
       updateMany: jest.fn(),
     },
     user: {
+      findMany: async () => [{id:'admin-1',level:1,role:'ADMIN',ledgerAccess:true},{id:'sales-1',parentId:'admin-1',level:3,role:'SALES',ledgerAccess:true}],
       findUnique: jest.fn(),
       findFirst: jest.fn(),
     },

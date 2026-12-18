@@ -65,7 +65,7 @@ export function CustomerManager() {
   const { user } = useStore();
   const isAdmin = user?.role === 'ADMIN';
   const canManageNotifications = user?.role === 'ADMIN' || user?.role === 'SALES';
-  const defaultOwnerId = isAdmin ? (user?.id || '') : (user?.id || '');
+  const defaultOwnerId = user?.id || '';
   const [customers, setCustomers] = useState<Array<Record<string, unknown>>>([]);
   const [ownerOptions, setOwnerOptions] = useState<CustomerOwnerOption[]>([]);
   const [importOwnerId, setImportOwnerId] = useState('');
@@ -140,7 +140,7 @@ export function CustomerManager() {
     openFix,
     closeCustomerImportDialog,
     updateCustomerImportIssue,
-  } = useCustomerForms({ isAdmin, defaultOwnerId, importOwnerId });
+  } = useCustomerForms({ defaultOwnerId });
   const customerImportTable = useImportResultTable(customerImportRows);
   const customerImportColumns = useCustomerImportColumns(updateCustomerImportIssue);
 
@@ -277,7 +277,7 @@ export function CustomerManager() {
       void apiCall(`customer?search=${encodeURIComponent(query)}`)
         .then((result) => {
           if (cancelled) return;
-          setFixCustomerOptions(result.success && Array.isArray(result.data) ? result.data.slice(0, 10) : []);
+          setFixCustomerOptions(result.success && Array.isArray(result.data) ? result.data.filter((row: Record<string, unknown>) => row.canManage !== false).slice(0, 10) : []);
         })
         .catch(() => {
           if (!cancelled) setFixCustomerOptions([]);
@@ -307,7 +307,7 @@ export function CustomerManager() {
     if (normalized.length <= maxLength) return normalized;
     return `${normalized.slice(0, maxLength)}...`;
   };
-  const activeOwnerId = isAdmin ? (form.ownerId || importOwnerId || defaultOwnerId) : defaultOwnerId;
+  const activeOwnerId = isAdmin ? (form.ownerId || defaultOwnerId) : defaultOwnerId;
   const formPhoneConflict = (() => {
     const phoneTokens = splitPhoneTokens(form.phone);
     if (phoneTokens.length === 0) return false;
@@ -757,7 +757,7 @@ export function CustomerManager() {
           setFixCustomerSearching(true);
           void apiCall(`customer?search=${encodeURIComponent(query)}`)
             .then((result) => {
-              setFixCustomerOptions(result.success && Array.isArray(result.data) ? result.data.slice(0, 10) : []);
+              setFixCustomerOptions(result.success && Array.isArray(result.data) ? result.data.filter((row: Record<string, unknown>) => row.canManage !== false).slice(0, 10) : []);
             })
             .catch(() => setFixCustomerOptions([]))
             .finally(() => setFixCustomerSearching(false));

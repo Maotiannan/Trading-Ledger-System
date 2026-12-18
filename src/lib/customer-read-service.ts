@@ -4,11 +4,11 @@ import { recordAuditEvent } from '@/lib/audit';
 import { auditActions, auditTargetTypes } from '@/lib/audit-catalog';
 import { apiErrorCodes, createApiError } from '@/lib/api-error';
 import type { CurrentUser } from '@/lib/request-auth';
-import { customerAccessWhere, splitPhoneCandidates } from '@/lib/customer-scope';
+import { customerScope, customerAccessWhere, splitPhoneCandidates } from '@/lib/customer-scope';
 import { normalizeOrderIdentifier } from '@/lib/order-name-kernel';
 import { filterRowsBySearch } from '@/lib/text-search';
 import { canSalesEditExtendedCustomerFields } from '@/lib/customer-service';
-import { managedOwnershipWhere, buildReceiptVisibilityWhere, getOwnerVisibleIds } from '@/lib/resource-visibility';
+import { buildOrderVisibilityWhere, buildReceiptVisibilityWhere, getOwnerVisibleIds } from '@/lib/resource-visibility';
 import { readCustomerHistory } from '@/lib/customer-history-service';
 
 function trimStr(value: unknown): string {
@@ -79,26 +79,12 @@ function annotateNotificationEmails<T extends Record<string, unknown>>(rows: T[]
 export async function listCustomerOwnerOptions(currentUser: CurrentUser) {
   ensureManager(currentUser);
 
-  const options = currentUser.role === UserRole.ADMIN
-    ? await db.user.findMany({
-        where: {
-          OR: [
-            { id: currentUser.id },
-            { role: UserRole.SALES },
-          ],
-        },
-        select: { id: true, email: true, name: true, role: true, level: true },
-        orderBy: [{ role: 'asc' }, { createdAt: 'asc' }],
-      })
-    : [
-        {
-          id: currentUser.id,
-          email: currentUser.email,
-          name: currentUser.name,
-          role: currentUser.role,
-          level: currentUser.level,
-        },
-      ];
+  const { assignableIds } = await customerScope(currentUser);
+  const options = await db.user.findMany({
+    where: { id: { in: assignableIds } },
+    select: { id: true, email: true, name: true, role: true, level: true },
+    orderBy: [{ role: 'asc' }, { createdAt: 'asc' }],
+  });
 
   await recordAuditEvent({
     action: auditActions.CUSTOMER_OWNER_OPTIONS_VIEW,
@@ -119,9 +105,8 @@ export async function listCustomers(
 ) {
   ensureManager(currentUser);
 
-  const where: Record<string, unknown> = {
-    ...customerAccessWhere(currentUser),
-  };
+  const { readIds, writeIds } = await customerScope(currentUser);
+  const where = { ownerId: { in: readIds } };
 
   const mark = trimStr(filters.mark);
   const search = trimStr(filters.search);
@@ -193,7 +178,7 @@ export async function listCustomers(
     },
   });
 
-  return { data, message: `客户列表已加载，共 ${data.length} 个客户` };
+  return { data: data.map(row => ({ ...row, canManage: writeIds.includes(String(row.ownerId)) })), message: `客户列表已加载，共 ${data.length} 个客户` };
 }
 
 export async function getCustomerOrderNameHistory(
@@ -222,8 +207,8 @@ export async function getCustomerOrderNameHistory(
     ...input,
     customerId,
     orderName,
-    customerWhere: customerAccessWhere(currentUser),
-    orderWhere: { OR: [{billingKey:''},managedOwnershipWhere(ownerIds)] },
+    customerWhere: await customerAccessWhere(currentUser),
+    orderWhere: buildOrderVisibilityWhere(ownerIds, true),
     receiptWhere: buildReceiptVisibilityWhere(ownerIds),
     ownerIds,
   });

@@ -84,14 +84,15 @@ function assertConsigneeInput(consigneeInput: unknown): { consignee: string; nor
   return { consignee, normalizedConsignee };
 }
 
-async function assertCustomerVisible(currentUser: CurrentUser, customerId: string, client: ConsigneeDbClient = db) {
+async function assertCustomerVisible(currentUser: CurrentUser, customerId: string, client: ConsigneeDbClient & Pick<DbTransactionClient, 'user' | '$queryRaw'> = db, write = false) {
   const id = trimStr(customerId);
   if (!id) {
     throw createApiError({ code: apiErrorCodes.VALIDATION_ERROR, status: 400, message: '客户ID不能为空' });
   }
+  if (write) await client.$queryRaw`SELECT id FROM Customer WHERE id = ${customerId} FOR UPDATE`;
   const customer = await client.customer.findFirst({
     where: {
-      ...customerAccessWhere(currentUser),
+      ...await customerAccessWhere(currentUser, client, write ? 'write' : 'read'),
       id,
     },
     select: { id: true, ownerId: true, consignee: true },
@@ -214,6 +215,7 @@ export async function writeOrderConsignee(
 
   const matched = await resolveOrderCustomer(currentUser, orderNo);
   const result = await runInTransaction(async (tx) => {
+    await assertCustomerVisible(currentUser, matched.customerId, tx, true);
     const { row, written } = await ensureCustomerConsignee(tx, matched.customerId, input.consignee);
     return { row, written };
   });
@@ -259,7 +261,7 @@ export async function addCustomerConsignee(currentUser: CurrentUser, customerIdI
   assertManager(currentUser);
   const customerId = trimStr(customerIdInput);
   const result = await runInTransaction(async (tx) => {
-    const customer = await assertCustomerVisible(currentUser, customerId, tx);
+    const customer = await assertCustomerVisible(currentUser, customerId, tx, true);
     return ensureCustomerConsignee(tx, customer.id, consigneeInput);
   });
 
@@ -290,7 +292,7 @@ export async function deleteCustomerConsignee(currentUser: CurrentUser, customer
   }
 
   await runInTransaction(async (tx) => {
-    const customer = await assertCustomerVisible(currentUser, customerId, tx);
+    const customer = await assertCustomerVisible(currentUser, customerId, tx, true);
     const existing = await tx.customerConsignee.findUnique({ where: { id: consigneeId } });
     if (!existing || existing.customerId !== customer.id) {
       throw createApiError({ code: apiErrorCodes.RESOURCE_NOT_FOUND, status: 404, message: 'CONSIGNEE不存在或无权限' });
@@ -322,7 +324,7 @@ export async function setCustomerConsigneePrimary(currentUser: CurrentUser, cust
   }
 
   const result = await runInTransaction(async (tx) => {
-    const customer = await assertCustomerVisible(currentUser, customerId, tx);
+    const customer = await assertCustomerVisible(currentUser, customerId, tx, true);
     const existing = await tx.customerConsignee.findUnique({ where: { id: consigneeId } });
     if (!existing || existing.customerId !== customer.id) {
       throw createApiError({ code: apiErrorCodes.RESOURCE_NOT_FOUND, status: 404, message: 'CONSIGNEE不存在或无权限' });

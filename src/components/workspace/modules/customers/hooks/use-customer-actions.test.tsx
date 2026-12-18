@@ -88,7 +88,7 @@ describe('useCustomerActions', () => {
     jest.restoreAllMocks();
   });
 
-  it('prefers sales owner option for admin import defaults', async () => {
+  it('defaults to the signed-in admin even when a sales account is available', async () => {
     mockApiCall.mockResolvedValueOnce({
       success: true,
       data: [
@@ -136,8 +136,8 @@ describe('useCustomerActions', () => {
     });
 
     expect(setOwnerOptions).toHaveBeenCalled();
-    expect(importOwnerId).toBe('sales-1');
-    expect(formState.ownerId).toBe('sales-1');
+    expect(importOwnerId).toBe('admin-1');
+    expect(formState.ownerId).toBe('admin-1');
   });
 
   it('keeps owner options unchanged when owner option load fails', async () => {

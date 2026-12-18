@@ -1,13 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import ExcelJS from 'exceljs';
 import { UserRole } from '@prisma/client';
-import { db } from '@/lib/db';
 import { type ApiErrorCode, apiErrorCodes } from '@/lib/api-error';
 import { createApiErrorResponse, toApiErrorResponse } from '@/lib/api-error-response';
 import { createApiSuccessResponse, localizeApiSuccessMessage } from '@/lib/api-success-response';
 import { parseJsonRequest } from '@/lib/http-body';
 import { withAuth } from '@/lib/route-auth';
-import { customerAccessWhere, mapPrismaWriteError, resolveCustomerOwnerId } from '@/lib/customer-scope';
+import { mapPrismaWriteError, resolveCustomerOwnerId } from '@/lib/customer-scope';
 import {
   createCustomerRecord,
   deleteCustomerRecord,

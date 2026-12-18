@@ -30,7 +30,7 @@ export async function buyerChoices(tx: Tx, user: CurrentUser, orderId: string | 
   if (!order) denied();
   const shares = portions(order, computeOrderBalanceFromReceipts(order)).filter((s) => s.amount.gt(0));
   const visible = await tx.customer.findMany({
-    where: { ...customerAccessWhere(user), id: { in: shares.map((s) => s.customerId) } },
+    where: { ...await customerAccessWhere(user, tx), id: { in: shares.map((s) => s.customerId) } },
     select: profile,
   });
   if (visible.length !== shares.length) denied();

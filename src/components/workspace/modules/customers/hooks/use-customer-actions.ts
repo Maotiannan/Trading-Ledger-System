@@ -83,16 +83,9 @@ export function useCustomerActions({
     const options = (Array.isArray(result.data) ? result.data : []) as CustomerOwnerOption[];
     setOwnerOptions(options);
 
-    if (isAdmin) {
-      const preferredSales = options.find((row) => row && row.role === 'SALES');
-      const fallback = preferredSales?.id || options[0]?.id || defaultOwnerId;
-      setImportOwnerId((prev) => prev || fallback);
-      setForm((prev) => ({ ...prev, ownerId: prev.ownerId || fallback }));
-    } else {
-      setImportOwnerId(defaultOwnerId);
-      setForm((prev) => ({ ...prev, ownerId: defaultOwnerId }));
-    }
-  }, [defaultOwnerId, isAdmin, setForm, setImportOwnerId, setOwnerOptions]);
+    setImportOwnerId((prev) => options.some(option => option.id === prev) ? prev : defaultOwnerId);
+    setForm((prev) => ({ ...prev, ownerId: prev.ownerId || defaultOwnerId }));
+  }, [defaultOwnerId, setForm, setImportOwnerId, setOwnerOptions]);
 
   const handleCreateOrUpdate = useCallback(async () => {
     let phoneConflict: boolean;
@@ -112,7 +105,7 @@ export function useCustomerActions({
         customerCode: form.customerCode?.trim() || null,
         creditCode: form.creditCode?.trim() || null,
         credit: form.credit === '' ? null : Number(form.credit),
-        ownerId: isAdmin ? (form.ownerId || importOwnerId || defaultOwnerId) : defaultOwnerId,
+        ownerId: isAdmin ? (form.ownerId || defaultOwnerId) : defaultOwnerId,
       };
       const result = await apiCall('customer', { method: 'POST', body: JSON.stringify(payload) });
       if (!result.success) {
@@ -137,7 +130,7 @@ export function useCustomerActions({
     if (phoneConflict) {
       alert(tx('手机号冲突，请修改', 'Phone number conflict, please update it.'));
     }
-  }, [defaultOwnerId, editing, form, importOwnerId, isAdmin, loadCustomers, loadFixes, resetForm, setEditing, setShowCreate, tx]);
+  }, [defaultOwnerId, editing, form, isAdmin, loadCustomers, loadFixes, resetForm, setEditing, setShowCreate, tx]);
 
   const handleDelete = useCallback(async (id: string) => {
     if (!isAdmin) return;
@@ -177,7 +170,7 @@ export function useCustomerActions({
             customerCode: form.customerCode?.trim() || null,
             creditCode: form.creditCode?.trim() || null,
             credit: form.credit === '' ? null : Number(form.credit),
-            ownerId: isAdmin ? (form.ownerId || importOwnerId || defaultOwnerId) : defaultOwnerId,
+            ownerId: isAdmin ? (form.ownerId || defaultOwnerId) : defaultOwnerId,
           };
       const result = await apiCall('customer/fixes', { method: 'POST', body: JSON.stringify(payload) });
       if (!result.success) {
@@ -192,7 +185,7 @@ export function useCustomerActions({
     } catch (error) {
       alert(getErrorMessage(error, tx('修复失败', 'Fix failed')));
     }
-  }, [defaultOwnerId, fixExistingCustomerId, fixingTarget, form, importOwnerId, isAdmin, loadCustomers, loadFixes, resetForm, setFixExistingCustomerId, setFixingTarget, tx]);
+  }, [defaultOwnerId, fixExistingCustomerId, fixingTarget, form, isAdmin, loadCustomers, loadFixes, resetForm, setFixExistingCustomerId, setFixingTarget, tx]);
 
   const downloadCustomerImportTemplate = useCallback(async () => {
     try {

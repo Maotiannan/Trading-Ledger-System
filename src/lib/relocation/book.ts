@@ -110,7 +110,7 @@ export async function readBook(tx: Tx, user: CurrentUser, orderId: string) {
   }
   const customerIds = { in: [...new Set([customer.id, ...history.map((m) => m.customerId)])] };
   const customers = await tx.customer.findMany({
-    where: { id: customerIds, ...customerAccessWhere(user) },
+    where: { id: customerIds, ...await customerAccessWhere(user, tx) },
     select: profile,
     orderBy: { id: 'asc' },
   });

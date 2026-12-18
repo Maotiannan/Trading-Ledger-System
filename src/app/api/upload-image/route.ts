@@ -1,3 +1,4 @@
+import { customerAccessWhere } from '@/lib/customer-scope';
 import { NextRequest } from 'next/server';
 import path from 'path';
 import { UploadedAssetAttachmentType, UploadedAssetCategory, UploadedAssetStatus } from '@prisma/client';
@@ -106,11 +107,11 @@ export async function GET(request: NextRequest) {
         },
         select: { attachedId: true },
       });
-      if (customerFile?.attachedId) {
+      if (customerFile?.attachedId && currentUser.role !== 'USER') {
         const customer = await db.customer.findFirst({
           where: {
             id: customerFile.attachedId,
-            ownerId: { in: ownerIds },
+            ...await customerAccessWhere(currentUser),
           },
           select: { id: true },
         });
@@ -125,7 +126,7 @@ export async function GET(request: NextRequest) {
     const uploadDir = process.env.UPLOAD_DIR || DEFAULT_UPLOAD_DIR;
     const absolutePath = path.join(uploadDir, relativePath);
     const response = await privateFileResponse(request, absolutePath, { contentType: resolveImageMimeType(absolutePath), maxAgeSeconds: 3600 });
-    if (transfer && transfer.state !== 'LEGACY') response.headers.set('Cache-Control', 'private, no-store');
+    if (customerFileAllowed || (transfer && transfer.state !== 'LEGACY')) response.headers.set('Cache-Control', 'private, no-store');
     return response;
   } catch (error) {
     logger.error('Read upload image error', error);

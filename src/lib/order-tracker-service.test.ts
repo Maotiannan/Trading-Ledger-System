@@ -15,6 +15,10 @@ import {
 jest.mock('@/lib/db', () => ({
   db: (() => {
     const mockedDb: Record<string, unknown> = {
+    user: { findMany: async () => [
+      { id: 'admin-1', role: 'ADMIN', level: 1, ledgerAccess: true },
+      { id: 'sales-1', role: 'SALES', level: 3, parentId: 'admin-1', ledgerAccess: true },
+    ] },
     customer: {
       findFirst: jest.fn(),
       findMany: jest.fn(),
@@ -624,7 +628,7 @@ describe('order-tracker-service', () => {
       active: false,
     };
     mockDb.orderTracker.findUnique.mockResolvedValueOnce({
-      id: 'tracker-1',
+      id: 'tracker-1', createdBy: 'sales-1',
       customerId: null,
       customerMark: null,
       customerName: null,
@@ -702,7 +706,7 @@ describe('order-tracker-service', () => {
       ownerVisibleIds: new Set(['admin-1', 'sales-1']),
     });
     mockDb.orderTracker.findUnique.mockResolvedValueOnce({
-      id: 'tracker-1',
+      id: 'tracker-1', createdBy: 'sales-1',
       needsCustomerFix: true,
       externalSourceLinks: [sourceLink],
     });
@@ -718,7 +722,7 @@ describe('order-tracker-service', () => {
       where: {
         AND: [
           { id: 'other-branch-customer' },
-          { ownerId: { in: ['admin-1', 'sales-1', 'root-admin'] } },
+          { ownerId: { in: ['admin-1', 'sales-1'] } },
         ],
       },
       select: expect.any(Object),

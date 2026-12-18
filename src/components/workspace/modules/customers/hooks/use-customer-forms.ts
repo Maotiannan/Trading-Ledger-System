@@ -8,12 +8,10 @@ export type CustomerFixTarget = { type: 'order' | 'receipt'; id: string } | null
 export type CustomerLongTextPreview = { label: string; value: string } | null;
 
 export type UseCustomerFormsDeps = {
-  isAdmin: boolean;
   defaultOwnerId: string;
-  importOwnerId: string;
 };
 
-export function useCustomerForms({ isAdmin, defaultOwnerId, importOwnerId }: UseCustomerFormsDeps) {
+export function useCustomerForms({ defaultOwnerId }: UseCustomerFormsDeps) {
   const customerImportInputRef = useRef<HTMLInputElement | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState<Record<string, unknown> | null>(null);
@@ -56,9 +54,9 @@ export function useCustomerForms({ isAdmin, defaultOwnerId, importOwnerId }: Use
       companyContact: '',
       customerCode: '',
       creditCode: '',
-      ownerId: isAdmin ? (importOwnerId || defaultOwnerId) : defaultOwnerId,
+      ownerId: defaultOwnerId,
     });
-  }, [defaultOwnerId, importOwnerId, isAdmin]);
+  }, [defaultOwnerId]);
 
   const openEdit = useCallback((row: Record<string, unknown>) => {
     const rawOrderNames = Array.isArray(row.orderNames) ? row.orderNames : [];
@@ -81,10 +79,10 @@ export function useCustomerForms({ isAdmin, defaultOwnerId, importOwnerId }: Use
       companyContact: String(row.companyContact || ''),
       customerCode: String(row.customerCode || ''),
       creditCode: String(row.creditCode || ''),
-      ownerId: String(row.ownerId || importOwnerId || defaultOwnerId),
+      ownerId: String(row.ownerId || defaultOwnerId),
     });
     setShowCreate(true);
-  }, [defaultOwnerId, importOwnerId]);
+  }, [defaultOwnerId]);
 
   const openFix = useCallback((type: 'order' | 'receipt', row: Record<string, unknown>) => {
     setFixingTarget({ type, id: String(row.id) });
@@ -102,9 +100,9 @@ export function useCustomerForms({ isAdmin, defaultOwnerId, importOwnerId }: Use
       companyContact: '',
       customerCode: '',
       creditCode: '',
-      ownerId: importOwnerId || defaultOwnerId,
+      ownerId: defaultOwnerId,
     });
-  }, [defaultOwnerId, importOwnerId]);
+  }, [defaultOwnerId]);
 
   const closeCustomerImportDialog = useCallback(() => {
     setShowCustomerImportIssues(false);

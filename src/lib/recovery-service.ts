@@ -1,3 +1,4 @@
+import { customerAccessWhere } from '@/lib/customer-scope';
 import {bindBuyer} from './relocation/collection';
 import { Prisma } from '@prisma/client';
 import { stat, rm } from 'fs/promises';
@@ -68,7 +69,7 @@ export async function restoreRecoveryEntry(user: CurrentUser, id: string, now = 
         || entry.files.length !== 1 || entry.files[0] !== path) throw new Error('Invalid company file snapshot');
       await tx.$queryRaw`SELECT id FROM UploadedAsset WHERE id = ${entry.resourceId} FOR UPDATE`;
       await tx.$queryRaw`SELECT id FROM Customer WHERE id = ${customerId} FOR UPDATE`;
-      const customer = await tx.customer.findFirst({ where: { id: customerId, ownerId: entry.ownerId }, select: { id: true } });
+      const customer = await tx.customer.findFirst({ where: { id: customerId, ownerId: entry.ownerId, AND: [await customerAccessWhere(user, tx, 'write')] }, select: { id: true } });
       if (!customer) throw createApiError({ code: 'CONFLICT', status: 409, message: '客户归属已变化，无法恢复' });
       const claim = await tx.uploadedAsset.updateMany({ where: { id: entry.resourceId, category: 'CUSTOMER_FILE',
         attachedType: 'CUSTOMER_FILE', attachedId: customerId, path, status: 'DELETED', deletedAt: entry.deletedAt },

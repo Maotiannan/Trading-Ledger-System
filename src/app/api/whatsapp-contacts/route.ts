@@ -13,7 +13,7 @@ export const GET = withRole(['ADMIN', 'SALES'], async (request, user) => {
   try {
     const search = request.nextUrl.searchParams.get('search')?.trim() || '';
     const customers = await db.customer.findMany({
-      where: { ...customerAccessWhere(user), OR: [{ mark: { contains: search } }, { orderName: { contains: search } }, { name: { contains: search } }] },
+      where: { ...await customerAccessWhere(user), OR: [{ mark: { contains: search } }, { orderName: { contains: search } }, { name: { contains: search } }] },
       take: 50, orderBy: { mark: 'asc' }, select: { id: true, mark: true, name: true, orderName: true, phone: true, whatsappContacts: true },
     });
     return NextResponse.json({ success: true, data: customers });
@@ -25,11 +25,11 @@ export const POST = withRole(['ADMIN', 'SALES'], async (request, user) => {
   try {
     const input = inputSchema.safeParse(await parseJsonRequest(request));
     if (!input.success) return createApiErrorResponse({ code: apiErrorCodes.BAD_REQUEST, status: 400, message: '' }, request);
-    const customer = await db.customer.findFirst({ where: { ...customerAccessWhere(user), id: input.data.customerId }, select: { id: true, phone: true } });
+    const customer = await db.customer.findFirst({ where: { ...await customerAccessWhere(user, db, 'write'), id: input.data.customerId }, select: { id: true, phone: true } });
     if (!customer) return createApiErrorResponse({ code: apiErrorCodes.RESOURCE_NOT_FOUND, status: 404, message: '' }, request);
     const data = await runInTransaction(async tx => {
       const { consentSource, optIn } = input.data;
-      const current = await tx.customer.findUniqueOrThrow({ where: { id: customer.id }, select: { phone: true } });
+      const current = await tx.customer.findUniqueOrThrow({ where: { id: customer.id, ...await customerAccessWhere(user, tx, 'write') }, select: { phone: true } });
       const phone = normalizeWhatsAppCustomerPhone(current.phone);
       if (optIn && !phone) throw new Error('Invalid customer PHONE.');
       const existing = await tx.customerWhatsAppContact.findFirst({ where: { customerId: customer.id }, orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }] });

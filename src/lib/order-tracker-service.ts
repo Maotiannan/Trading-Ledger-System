@@ -108,10 +108,6 @@ function buildTrackerVisibilityWhere(
   ] }] };
 }
 
-function buildCustomerVisibilityWhere(ownerIds: string[]): Prisma.CustomerWhereInput {
-  return { ownerId: { in: ownerIds } };
-}
-
 async function loadHierarchy(currentUser: CurrentUser) {
   return getHierarchyScope(currentUser);
 }
@@ -176,7 +172,7 @@ function serializeTracker(
     ? financeOrder.invoice as Record<string, unknown>
     : null;
   const moved=financeOrder?.relocations as {customer:{mark:string}}[]|undefined;
-  const canResolveSourceCustomer = currentUser.role === UserRole.ADMIN
+  const canResolveSourceCustomer = currentUser.role === UserRole.ADMIN && adminEditable
     && (source?.customerMatchStatus === ExternalCustomerMatchStatus.UNMATCHED
       || source?.customerMatchStatus === ExternalCustomerMatchStatus.CONFLICT);
   return {
@@ -363,6 +359,7 @@ export async function listOrderTrackers(
 ) {
   const scope = await loadHierarchy(currentUser);
   const ownerIds = Array.from(scope.ownerVisibleIds);
+  const customers = await customerAccessWhere(currentUser);
   const statusOptions = await getStatusOptions();
   const search = trimStr(filters.search);
   const status = trimStr(filters.status);
@@ -376,7 +373,7 @@ export async function listOrderTrackers(
             OR: [
               { orderNo: { contains: search } },
               { customer: { mark: { contains: search } } },
-              {financeOrder:{...buildOrderVisibilityWhere(ownerIds),relocations:{some:{revokedAt:null,customer:{...customerAccessWhere(currentUser),OR:[{mark:{contains:search}},{name:{contains:search}}]}}}}},
+              {financeOrder:{...buildOrderVisibilityWhere(ownerIds),relocations:{some:{revokedAt:null,customer:{...customers,OR:[{mark:{contains:search}},{name:{contains:search}}]}}}}},
               { customer: null, customerMark: { contains: search } },
               { customerName: { contains: search } },
               { customerPhone: { contains: search } },
@@ -394,7 +391,7 @@ export async function listOrderTrackers(
       creator: { select: { id: true, email: true, name: true, role: true } },
       updater: { select: { id: true, email: true, name: true, role: true } },
       customer: { select: { id: true, ownerId: true, mark: true, orderName: true, name: true, phone: true, city: true } },
-      financeOrder: { select: { id: true, orderNo: true, billingKey:true,orderBalance:true,relocations:{where:{revokedAt:null,customer:customerAccessWhere(currentUser),order:buildOrderVisibilityWhere(ownerIds)},select:{customer:{select:{mark:true}}}}, invoice: { select: { id: true, invNo: true } } } },
+      financeOrder: { select: { id: true, orderNo: true, billingKey:true,orderBalance:true,relocations:{where:{revokedAt:null,customer:customers,order:buildOrderVisibilityWhere(ownerIds)},select:{customer:{select:{mark:true}}}}, invoice: { select: { id: true, invNo: true } } } },
       externalSourceLinks: {
         where: { provider: MU_CONTRACT_PROVIDER },
         select: {
@@ -459,13 +456,11 @@ export async function listOrderTrackers(
 }
 
 export async function listOrderTrackerCustomerOptions(currentUser: CurrentUser, filters: { search?: string | null }) {
-  const scope = await loadHierarchy(currentUser);
-  const ownerIds = Array.from(new Set([...scope.ownerVisibleIds, ...scope.ancestorIds]));
   const search = trimStr(filters.search);
   const rows = await db.customer.findMany({
     where: {
       AND: [
-        buildCustomerVisibilityWhere(ownerIds),
+        await customerAccessWhere(currentUser),
         search
           ? {
               OR: [
@@ -526,7 +521,6 @@ export async function createOrderTracker(currentUser: CurrentUser, payload: Orde
   }
 
   const scope = await loadHierarchy(currentUser);
-  const ownerIds = Array.from(new Set([...scope.ownerVisibleIds, ...scope.ancestorIds]));
   const financeOwnerIds = Array.from(scope.ownerVisibleIds);
   const visibleFinanceOrder = await findVisibleFinanceOrder(orderNo, financeOwnerIds);
   const inferredCustomer = visibleFinanceOrder ? snapshotFromFinanceOrder(visibleFinanceOrder) : null;
@@ -535,7 +529,7 @@ export async function createOrderTracker(currentUser: CurrentUser, payload: Orde
         where: {
           AND: [
             { id: customerId },
-            buildCustomerVisibilityWhere(ownerIds),
+            await customerAccessWhere(currentUser),
           ],
         },
         select: {
@@ -611,10 +605,6 @@ export async function resolveSynchronizedOrderCustomer(
   const customerId = trimStr(customerIdInput);
   if (!id || !customerId) badRequest('ORDER ID和CUSTOMER不能为空');
   const scope = await loadHierarchy(currentUser);
-  const customerOwnerIds = Array.from(new Set([
-    ...scope.ownerVisibleIds,
-    ...scope.ancestorIds,
-  ]));
 
   return runInTransaction(async (tx) => {
     const target = await tx.orderTracker.findUnique({
@@ -637,11 +627,12 @@ export async function resolveSynchronizedOrderCustomer(
       conflict('只有待匹配或匹配冲突的同步Order可直接选择客户');
     }
 
+    if (!scope.ownerVisibleIds.has(target.managedById || target.createdBy)) forbidden('无权修改此订单');
     const customer = await tx.customer.findFirst({
       where: {
         AND: [
           { id: customerId },
-          buildCustomerVisibilityWhere(customerOwnerIds),
+          await customerAccessWhere(currentUser, tx),
         ],
       },
       select: {

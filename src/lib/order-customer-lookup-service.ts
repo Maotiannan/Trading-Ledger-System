@@ -1,3 +1,4 @@
+import { customerScope } from '@/lib/customer-scope';
 import type { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { recordAuditEvent } from '@/lib/audit';
@@ -82,7 +83,7 @@ type LookupOrder = {
   id: string;
   orderNo: string;
   createdAt: Date | string;
-  customer: LookupCustomer | null;
+  customer: (LookupCustomer & { ownerId: string }) | null;
   invoice?: { id: string; invNo: string; createdAt: Date | string } | null;
 };
 
@@ -154,6 +155,7 @@ function serializeCustomer(customer: LookupCustomer, matchedOrderName?: string |
 }
 
 const customerSelect = {
+  ownerId: true,
   id: true,
   mark: true,
   normalizedMark: true,
@@ -252,13 +254,14 @@ async function findExactOrders(
 export async function resolveOrderCustomer(currentUser: CurrentUser, orderNo: string): Promise<OrderCustomerLookupSuccess> {
   const scope = await getHierarchyScope(currentUser);
   const ownerIds = Array.from(scope.ownerVisibleIds);
-  return resolveOrderCustomerForOwnerIds(db, ownerIds, orderNo);
+  return resolveOrderCustomerForOwnerIds(db, ownerIds, orderNo, (await customerScope(currentUser)).readIds);
 }
 
 export async function resolveOrderCustomerForOwnerIds(
   executor: OrderCustomerLookupExecutor,
   ownerIds: string[],
   orderNo: string,
+  customerOwnerIds?: string[],
 ): Promise<OrderCustomerLookupSuccess> {
   const rawOrderNo = trimStr(orderNo);
   if (!rawOrderNo) assertOrderMatched(orderNo, { reason: 'empty-order-no' });
@@ -270,6 +273,9 @@ export async function resolveOrderCustomerForOwnerIds(
 
   const linkedCustomersById = new Map<string, { customer: LookupCustomer; order: LookupOrder }>();
   for (const order of sortExactOrders(exactOrders)) {
+    if (order.customer && customerOwnerIds && !customerOwnerIds.includes(order.customer.ownerId)) {
+      assertOrderMatched(rawOrderNo, { reason: 'customer-not-visible' });
+    }
     if (order.customer?.id && !linkedCustomersById.has(order.customer.id)) {
       linkedCustomersById.set(order.customer.id, { customer: order.customer, order });
     }
@@ -300,7 +306,7 @@ export async function resolveOrderCustomerForOwnerIds(
     assertOrderMatched(rawOrderNo, { reason: 'order-name-not-derived' });
   }
 
-  const matchedCustomers = await findCustomerOrderNameMatchesWithExecutor(executor, ownerIds, rawOrderNo);
+  const matchedCustomers = await findCustomerOrderNameMatchesWithExecutor(executor, customerOwnerIds ?? ownerIds, rawOrderNo);
   if (matchedCustomers.length === 0) {
     assertOrderMatched(rawOrderNo, { derivedOrderName });
   }
@@ -333,11 +339,13 @@ export async function resolveOrderCustomerBatch(
   orderNos: string[],
 ): Promise<OrderCustomerLookupBatchResult> {
   const results: OrderCustomerLookupResult[] = [];
+  const scope = await getHierarchyScope(currentUser);
+  const { readIds } = await customerScope(currentUser);
 
   for (const orderNo of orderNos) {
     const rawOrderNo = trimStr(orderNo);
     try {
-      const result = await resolveOrderCustomer(currentUser, rawOrderNo);
+      const result = await resolveOrderCustomerForOwnerIds(db, [...scope.ownerVisibleIds], rawOrderNo, readIds);
       results.push(result);
     } catch (error) {
       if (isApiError(error)) {

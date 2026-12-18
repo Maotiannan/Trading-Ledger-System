@@ -24,6 +24,10 @@ jest.mock('@/lib/uploaded-asset-service', () => ({
 jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn() } }));
 jest.mock('@/lib/db', () => ({
   db: {
+    user: { findMany: async () => [
+      { id: 'admin-1', role: 'ADMIN', level: 1, ledgerAccess: true },
+      { id: 'sales-1', role: 'SALES', level: 3, parentId: 'admin-1', ledgerAccess: true },
+    ] },
     $queryRaw: jest.fn(), customer: { findFirst: jest.fn() },
     uploadedAsset: { findMany: jest.fn(), findFirst: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
   },

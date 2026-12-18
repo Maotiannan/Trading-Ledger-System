@@ -136,6 +136,7 @@ export function CustomerList({
                     <button
                       type="button"
                       className="max-w-[220px] truncate text-left text-blue-700 hover:underline"
+                      disabled={row.canManage === false}
                       title={consigneeSummary.title || tx('点击维护 CONSIGNEE', 'Manage CONSIGNEE')}
                       onClick={() => onOpenConsignees(row)}
                     >
@@ -143,7 +144,7 @@ export function CustomerList({
                     </button>
                   </TableCell>
                   <TableCell>
-                    {canManageNotifications ? (
+                    {canManageNotifications && row.canManage !== false ? (
                       <button
                         type="button"
                         className="max-w-[260px] truncate text-left text-blue-700 hover:underline"
@@ -160,7 +161,7 @@ export function CustomerList({
                     )}
                   </TableCell>
                   <TableCell>
-                    {canManageNotifications ? (
+                    {canManageNotifications && row.canManage !== false ? (
                       <button
                         type="button"
                         className="text-left text-blue-700 hover:underline"
@@ -203,10 +204,11 @@ export function CustomerList({
                     </TableCell>
                   )}
                   <TableCell>
-                    <Button size="sm" variant="ghost" aria-label={tx('编辑客户', 'Edit customer')} onClick={() => onEdit(row)}>
+                    {row.canManage === false && <span className="text-muted-foreground">{tx('只读', 'Read only')}</span>}
+                    {row.canManage !== false && <Button size="sm" variant="ghost" aria-label={tx('编辑客户', 'Edit customer')} onClick={() => onEdit(row)}>
                       <Pencil className="h-4 w-4" />
-                    </Button>
-                    {isAdmin && (
+                    </Button>}
+                    {isAdmin && row.canManage !== false && (
                       <Button size="sm" variant="ghost" onClick={() => onDelete(String(row.id))}>
                         <Trash2 className="h-4 w-4 text-red-500" />
                       </Button>

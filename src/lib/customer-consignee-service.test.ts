@@ -11,6 +11,11 @@ import {
 
 jest.mock('@/lib/db', () => ({
   db: {
+    $queryRaw: jest.fn(),
+    user: { findMany: async () => [
+      { id: 'admin-1', role: 'ADMIN', level: 1, ledgerAccess: true },
+      { id: 'sales-1', role: 'SALES', level: 3, parentId: 'admin-1', ledgerAccess: true },
+    ] },
     customer: {
       findFirst: jest.fn(),
       findUnique: jest.fn(),

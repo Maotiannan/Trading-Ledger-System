@@ -19,7 +19,7 @@ export const GET = withAuth(async (req, user) => {
         : action === 'targets'
           ? await db.customer.findMany({
               where: {
-                ...customerAccessWhere(user),
+                ...await customerAccessWhere(user),
                 OR: [
                   { name: { contains: search } },
                   { mark: { contains: search } },

@@ -4,7 +4,7 @@ import { auditActions, auditTargetTypes } from '@/lib/audit-catalog';
 import { apiErrorCodes, createApiError } from '@/lib/api-error';
 import { db } from '@/lib/db';
 import type { CurrentUser } from '@/lib/request-auth';
-import { customerAccessWhere } from '@/lib/customer-scope';
+import { customerScope } from '@/lib/customer-scope';
 import { canSalesEditExtendedCustomerFields } from '@/lib/customer-service';
 
 const DEFAULT_SYNC_LIMIT = 500;
@@ -156,10 +156,9 @@ function metadataRecord(value: unknown): Record<string, unknown> {
     : {};
 }
 
-function shouldExposeDeleteTombstone(currentUser: CurrentUser, row: DeleteAuditRow): boolean {
-  if (currentUser.role === UserRole.ADMIN) return true;
+function shouldExposeDeleteTombstone(readIds: string[], row: DeleteAuditRow): boolean {
   const ownerId = trimStr(metadataRecord(row.metadata).ownerId);
-  return ownerId === currentUser.id;
+  return readIds.includes(ownerId);
 }
 
 function orderNamesFor(row: CustomerRow): string[] {
@@ -237,9 +236,10 @@ export async function syncCustomers(currentUser: CurrentUser, input: CustomerSyn
   const highWatermark = new Date();
   const showExtended = currentUser.role === UserRole.ADMIN || (await canSalesEditExtendedCustomerFields());
 
+  const { readIds } = await customerScope(currentUser);
   const customerRows = await db.customer.findMany({
     where: {
-      ...customerAccessWhere(currentUser),
+      ownerId: { in: readIds },
       OR: buildCustomerWindow(cursor.customer, highWatermark),
     },
     include: {
@@ -260,11 +260,12 @@ export async function syncCustomers(currentUser: CurrentUser, input: CustomerSyn
     where: {
       action: auditActions.CUSTOMER_DELETE,
       targetType: auditTargetTypes.CUSTOMER,
-      OR: buildDeleteWindow(cursor.deleted, highWatermark),
+      AND: [{ OR: buildDeleteWindow(cursor.deleted, highWatermark) },
+        { OR: readIds.map(id => ({ metadata: { path: '$.ownerId', equals: id } })) }],
     },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     take: limit + 1,
-  })).filter((row) => shouldExposeDeleteTombstone(currentUser, row));
+  })).filter((row) => shouldExposeDeleteTombstone(readIds, row));
 
   const customerEvents: SyncEvent[] = customerRows.map((row) => ({
     kind: 'customer',

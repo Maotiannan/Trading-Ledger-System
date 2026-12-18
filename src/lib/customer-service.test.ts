@@ -46,6 +46,7 @@ jest.mock('@/lib/system-settings', () => ({
 
 jest.mock('@/lib/customer-scope', () => ({
   assertNoCustomerScopeConflict: jest.fn(),
+  customerScope: async () => ({ assignableIds: ['admin-1', 'sales-1'] }),
   customerAccessWhere: jest.fn(() => ({})),
   findDuplicateCustomersInScope: jest.fn(),
   findPhoneConflictCustomersInScope: jest.fn(),
@@ -257,7 +258,7 @@ describe('customer-service', () => {
     const result = await deleteCustomerRecord(makeUser(), 'customer-1');
 
     expect(result.message).toBe('客户已删除');
-    expect(mockDb.customer.delete).toHaveBeenCalledWith({ where: { id: 'customer-1' } });
+    expect(mockDb.customer.delete).toHaveBeenCalledWith({ where: { id: 'customer-1', ownerId: 'sales-1' } });
     expect(mockRecordAuditEvent).toHaveBeenCalledWith(expect.objectContaining({
       action: 'CUSTOMER_DELETE',
       targetId: 'customer-1',

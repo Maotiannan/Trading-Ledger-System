@@ -10,6 +10,10 @@ import {
 
 jest.mock('@/lib/db', () => ({
   db: {
+    user: { findMany: async () => [
+      { id: 'admin-1', role: 'ADMIN', level: 1, ledgerAccess: true },
+      { id: 'sales-1', role: 'SALES', level: 3, parentId: 'admin-1', ledgerAccess: true },
+    ] },
     customer: {
       findMany: jest.fn(),
     },
@@ -215,7 +219,7 @@ describe('customer-sync-service', () => {
     }), {});
 
     expect(mockDb.customer.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ ownerId: 'sales-1' }),
+      where: expect.objectContaining({ ownerId: { in: ['sales-1'] } }),
     }));
     expect(result.data.customers[0]).toEqual(expect.objectContaining({
       companyName: null,

@@ -1,3 +1,4 @@
+import { customerScope } from '@/lib/customer-scope';
 import { UserRole } from '@prisma/client';
 import { db } from '@/lib/db';
 import { recordAuditEvent } from '@/lib/audit';
@@ -5,7 +6,6 @@ import { auditActions, auditTargetTypes } from '@/lib/audit-catalog';
 import { createApiError } from '@/lib/api-error';
 import type { CurrentUser } from '@/lib/request-auth';
 import { resolveCustomer } from '@/lib/customer-matching';
-import { getHierarchyScope } from '@/lib/user-hierarchy';
 import { managedOwnershipWhere } from '@/lib/resource-visibility';
 import { runFinancialTransaction } from '@/lib/transaction';
 
@@ -25,8 +25,10 @@ async function repairResolvableCustomerFixes(
   currentUser: CurrentUser,
   orders: Array<Record<string, unknown>>,
   receipts: Array<Record<string, unknown>>,
+  ownerIds: string[],
 ): Promise<number> {
   let repaired = 0;
+  const permitted = (owner: unknown) => fixOwnerIds(currentUser, owner).filter(id => ownerIds.includes(id));
   const orderIds = [...new Set([...orders.map((row) => String(row.id)),
     ...receipts.flatMap((row) => typeof row.orderId === 'string' ? [row.orderId] : [])])];
   const sourceOrders = new Set((await db.mucontInvoiceGroup.findMany({
@@ -40,11 +42,11 @@ async function repairResolvableCustomerFixes(
       customerOrderName: String(order.customerName || ''),
       customerId: typeof order.customerId === 'string' ? order.customerId : null,
       customerOrderNo: String(order.orderNo || ''),
-      ownerIds: fixOwnerIds(currentUser, order.managedById || order.createdBy),
+      ownerIds: permitted(order.managedById || order.createdBy),
     });
     if (!resolved.customerId || resolved.needsCustomerFix) continue;
     await runFinancialTransaction((tx) => tx.order.update({
-      where: { id: String(order.id) },
+      where: { id: String(order.id), ...managedOwnershipWhere(ownerIds) },
       data: {
         customerId: resolved.customerId,
         customerMark: resolved.customerMark,
@@ -64,11 +66,11 @@ async function repairResolvableCustomerFixes(
       customerOrderName: String(receipt.customerName || ''),
       customerId: typeof receipt.customerId === 'string' ? receipt.customerId : null,
       customerOrderNo: String(receipt.orderNo || ''),
-      ownerIds: fixOwnerIds(currentUser, receipt.managedById || receipt.createdBy),
+      ownerIds: permitted(receipt.managedById || receipt.createdBy),
     });
     if (!resolved.customerId || resolved.needsCustomerFix) continue;
     await runFinancialTransaction((tx) => tx.receipt.update({
-      where: { id: String(receipt.id) },
+      where: { id: String(receipt.id), ...managedOwnershipWhere(ownerIds) },
       data: {
         customerId: resolved.customerId,
         customerMark: resolved.customerMark,
@@ -87,8 +89,8 @@ async function repairResolvableCustomerFixes(
 export async function listCustomerFixQueue(currentUser: CurrentUser) {
   ensureManager(currentUser);
 
-  const ownerIds = currentUser.role === UserRole.SALES
-    ? [currentUser.id] : [...(await getHierarchyScope(currentUser)).ownerVisibleIds];
+  const { writeIds } = await customerScope(currentUser);
+  const ownerIds = writeIds.filter(id => currentUser.role === UserRole.ADMIN || id === currentUser.id);
   const buildOrderQuery = () => db.order.findMany({
     where: {
       needsCustomerFix: true,
@@ -135,6 +137,7 @@ export async function listCustomerFixQueue(currentUser: CurrentUser) {
     currentUser,
     orders as Array<Record<string, unknown>>,
     receipts as Array<Record<string, unknown>>,
+    ownerIds,
   );
   if (repairedCount > 0) {
     [orders, receipts] = await Promise.all([

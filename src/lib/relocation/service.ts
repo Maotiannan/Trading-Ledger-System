@@ -56,7 +56,7 @@ async function check(tx: Tx, user: CurrentUser, book: Book, plan: Plan) {
   const customerId = plan.kind === 'REVOKE' ? undo?.customerId : plan.customerId;
   if (!customerId || (customerId === customer.id && !match)) conflict();
   const recipient = await tx.customer.findFirst({
-    where: { id: customerId, ...customerAccessWhere(user) },
+    where: { id: customerId, ...await customerAccessWhere(user, tx) },
     select: profile,
   });
   if (!recipient) denied();
@@ -325,7 +325,7 @@ export async function relocationInbox(user: CurrentUser) {
       const targetId = 'customerId' in stored.proposal ? stored.proposal.customerId : null;
       if (
         targetId &&
-        !(await db.customer.findFirst({ where: { id: targetId, ...customerAccessWhere(user) }, select: { id: true } }))
+        !(await db.customer.findFirst({ where: { id: targetId, ...await customerAccessWhere(user) }, select: { id: true } }))
       )
         continue;
       let changed = true;

@@ -112,7 +112,7 @@ export async function processInvoiceImportRows(
   const scope = await getHierarchyScope(currentUser as CurrentUser);
   const ownerIds = Array.from(scope.ownerVisibleIds);
   const orderVisibilityWhere = buildOrderVisibilityWhere(ownerIds);
-  const customerVisibilityWhere = customerAccessWhere(currentUser as CurrentUser);
+  const customerVisibilityWhere = await customerAccessWhere(currentUser as CurrentUser);
 
   const visibleOrders = await db.order.findMany({
     where: orderVisibilityWhere,

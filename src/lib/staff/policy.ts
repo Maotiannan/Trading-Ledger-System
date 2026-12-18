@@ -49,9 +49,17 @@ export function directory(users: Staff[]) {
 }
 
 export function staffSnapshot(users: Staff[], userId: string) {
+  return siteSnapshot(users, userId, 'contAccess');
+}
+
+export function ledgerSnapshot(users: Staff[], userId: string) {
+  return siteSnapshot(users, userId, 'ledgerAccess');
+}
+
+function siteSnapshot(users: Staff[], userId: string, access: 'ledgerAccess' | 'contAccess') {
   const {byId, ancestors, branches, revision} = directory(users);
   const user = byId.get(userId);
-  if (!user?.contAccess || user.disabledAt || !ancestors.has(userId)) return null;
+  if (!user?.[access] || user.disabledAt || !ancestors.has(userId)) return null;
   const policy = policySchema.parse(user.staffPolicy ?? {});
   const root = users.find(u=>u.level===1 && u.role==='ADMIN' && !u.parentId);
   if (!root) return null;
@@ -69,7 +77,7 @@ export function staffSnapshot(users: Staff[], userId: string) {
   }
   return {
     version:'staff.v1', userId, displayName:user.name || user.id, role:user.role, level:user.level, parentId:user.parentId,
-    branchId:branches.get(userId)!, sessionVersion:user.sessionVersion, ledgerAccess:user.ledgerAccess, contAccess:true,
+    branchId:branches.get(userId)!, sessionVersion:user.sessionVersion, ledgerAccess:user.ledgerAccess, contAccess:user.contAccess,
     directoryRevision:revision, branchIdsByOwner:Object.fromEntries(branches), ancestorIds:ancestors.get(userId)!,
     ownerVisibleIds:[...ancestors].filter(([id,path])=>user.level===1 || id===userId || path.includes(userId)).map(([id])=>id),
     features:(policy.features ?? roleFeatures(user.role)).filter(key=>user.ledgerAccess || !key.startsWith('finance.')), visibility,

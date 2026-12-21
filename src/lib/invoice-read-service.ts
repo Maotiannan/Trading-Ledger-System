@@ -7,7 +7,7 @@ import { auditActions, auditTargetTypes } from '@/lib/audit-catalog';
 import type { CurrentUser } from '@/lib/request-auth';
 import { getHierarchyScope } from '@/lib/user-hierarchy';
 import { buildInvoiceVisibilityWhere, buildOrderVisibilityWhere, buildReceiptVisibilityWhere } from '@/lib/resource-visibility';
-import { filterRowsBySearch } from '@/lib/text-search';
+import { customerAccessWhere } from '@/lib/customer-scope';
 import { canonicalizeOrderNo, normalizeOrderNo } from '@/lib/order-alias';
 import { deriveOrderGroupKey } from '@/lib/order-group';
 import { findOrderIdByNoOrAlias } from '@/lib/order-alias-db';
@@ -410,6 +410,9 @@ export async function listInvoiceRecords(currentUser: CurrentUser, search: strin
   const scope = await getHierarchyScope(currentUser);
   const ownerIds = Array.from(scope.ownerVisibleIds);
 
+  const needle = search.trim().toLowerCase();
+  const matches = (value?: string | null) => value?.toLowerCase().includes(needle);
+  const containerNeedle = needle.replace(/\s+/g, '');
   const invoices = await db.invoice.findMany({
     where: buildInvoiceVisibilityWhere(ownerIds),
     include: {
@@ -420,6 +423,7 @@ export async function listInvoiceRecords(currentUser: CurrentUser, search: strin
         where: buildOrderVisibilityWhere(ownerIds, true),
         include: {
           customer: { select: customerBusinessSelect },
+          aliases: needle ? { select: { aliasNo: true } } : false,
           relocations:activeMoves,
           attributedPayments:{where:{closedAt:null,kind:'UNMATCHED',receipt:buildReceiptVisibilityWhere(ownerIds)},select:{amount:true}},
           paymentAllocations: paymentAllocationsSelect,
@@ -458,13 +462,31 @@ export async function listInvoiceRecords(currentUser: CurrentUser, search: strin
   }) : [];
   const orderNameByCreditId = new Map(headings.map(row => [row.id, row.orderName.trim()]));
   const depositPool = await loadDepositPool(currentUser, ownerIds);
+  // Search legal names only inside the viewer's customer scope. Do not return them in the list.
+  const linkedIds = needle ? [...new Set(invoices.flatMap(i => i.orders.flatMap(o =>
+    !o.canceledAt && o.customerId ? [o.customerId] : [])))] : [];
+  const nameHits = new Set(linkedIds.length ? (await db.customer.findMany({
+    where: { ...await customerAccessWhere(currentUser), id: { in: linkedIds }, name: { contains: needle.replace(/[\\%_]/g, '\\$&') } },
+    select: { id: true },
+  })).map(c => c.id) : []);
+  const matchingInvoices = new Set<string>();
   const result = invoices.map((invoice) => {
     const { mucontSource, _count, ...publicInvoice } = invoice;
     const wholeInvoice = _count?.orders === invoice.orders.length;
     const sourceMetadata = metadata.get(invoice.id);
     const creditId = creditIdByInvoice.get(invoice.id);
     const creditInsurance = creditId && orderNameByCreditId.get(creditId);
-    const orders = invoice.orders.filter(order => !order.canceledAt).map(({ paymentAllocations, receipts,relocations,attributedPayments,...order }) => ({
+    const containerNo = mucontSource && sourceMetadata?.metadata?.containerNo;
+    const activeOrders = invoice.orders.filter(order => !order.canceledAt);
+    if (needle && (matches(invoice.invNo) || matches(invoice.alias)
+      || containerNo?.toLowerCase().replace(/\s+/g, '').includes(containerNeedle)
+      || activeOrders.some(o => matches(o.orderNo) || o.aliases?.some(a => matches(a.aliasNo))
+        || matches(o.customer?.mark ?? o.customerMark)
+        || matches(o.customer ? customerOrderName(o.customer, o.customerName) : o.customerName)
+        || (o.customerId && nameHits.has(o.customerId))))) {
+      matchingInvoices.add(invoice.id);
+    }
+    const orders = activeOrders.map(({ aliases: _aliases, paymentAllocations, receipts,relocations,attributedPayments,...order }) => ({
       ...order,...(attributedPayments?.length?{returnedUnmatched:addMoney(attributedPayments.map(p=>p.amount)).toFixed(2)}:{}), relocationMarks:[...new Set((relocations||[]).map(m=>currentUser.role==='ADMIN'||m.customer.ownerId===currentUser.id?m.customer.mark:'…'))], receipts: receipts?.map(({ funding: _funding, ...receipt }) => receipt),
       customerMark: order.customer?.mark ?? order.customerMark,
       customerName: order.customer ? customerOrderName(order.customer, order.customerName) : order.customerName,
@@ -476,6 +498,7 @@ export async function listInvoiceRecords(currentUser: CurrentUser, search: strin
 
     return {
       ...publicInvoice,
+      canRename: currentUser.role === 'ADMIN' && wholeInvoice,
       ...(wholeInvoice && !mucontSource && currentUser.role === 'ADMIN' && [1, 2].includes(currentUser.level) &&
         scope.ownerVisibleIds.has(invoice.managedById ?? invoice.createdBy) && orders.length === invoice.orders.length &&
         invoice.orders.every(row => scope.ownerVisibleIds.has(row.managedById ?? row.createdBy ?? invoice.managedById ?? invoice.createdBy))
@@ -488,6 +511,7 @@ export async function listInvoiceRecords(currentUser: CurrentUser, search: strin
         canDownloadBillOfLading: wholeInvoice && sourceMetadata?.availability === 'available' && Boolean(sourceMetadata.metadata?.billOfLading),
         metadataStale: sourceMetadata?.stale ?? true, metadataAvailability: sourceMetadata?.availability ?? 'unavailable',
         metadataReadAt: sourceMetadata?.readAt ?? null,
+        ...(containerNo ? { containerNo } : {}),
         ...(creditInsurance ? { creditInsurance } : {}),
       } } : {}),
       invAmount,
@@ -502,7 +526,8 @@ export async function listInvoiceRecords(currentUser: CurrentUser, search: strin
   const withPool = depositPool.rows.length && !result.some(row => row.invNo === 'DEPOSIT_POOL')
     ? [...result, { id: 'deposit-pool-view', invNo: 'DEPOSIT_POOL', orders: [], invAmount: 0, invBalance: 0,
       depositPool, createdAt: new Date(0) }] : result;
-  const filtered = filterRowsBySearch(withPool, search);
+  const filtered = !needle ? withPool : withPool.filter(row => matchingInvoices.has(row.id)
+    || (row.depositPool && (matches(row.invNo) || row.depositPool.rows.some(r => matches(r.orderNo) || matches(r.customerLabel)))));
   filtered.sort((a, b) => {
     const rankDiff = rankInvoice(a.invNo) - rankInvoice(b.invNo);
     if (rankDiff !== 0) return rankDiff;

@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { db } from '@/lib/db';
-import { PUT } from '@/app/api/invoice/route';
+import { POST as aliasPost } from '@/app/api/invoice/alias/route';
+import { GET, PUT } from '@/app/api/invoice/route';
 import { POST as conflicts } from '@/app/api/integrations/mucont/v2/order-conflicts/route';
 import { createSessionToken, getSessionCookieName } from '@/lib/session';
 import { renameInvoiceRecord } from '@/lib/invoice-rename-service';
@@ -117,4 +118,86 @@ test('read-only API excludes pools, current source and inaccessible orders, retu
   const result = await response.json();
   expect(result.items.map((row: { matches: unknown[] }) => row.matches.length)).toEqual([1, 0, 0, 0]);
   expect(await db.auditLog.count()).toBe(beforeAudit);
+});
+
+function aliasRequest(body: object, user?: CurrentUser) {
+  return aliasPost(new NextRequest('http://localhost/api/invoice/alias', {
+    method: 'POST', headers: { 'Content-Type': 'application/json',
+      ...(user ? { cookie: `${getSessionCookieName()}=${createSessionToken(user.id)}` } : {}) },
+    body: JSON.stringify(body),
+  }));
+}
+
+test('aliases are shared for visible invoices only and never rename or change payments', async () => {
+  const f = await fixture(sales, true);
+  const body = { invoiceId: f.invoice.id, expectedInvNo: f.invoice.invNo, expectedAlias: null, alias: ' June ' };
+  expect((await aliasRequest(body)).status).toBe(401);
+  expect((await aliasRequest(body, outsider)).status).toBe(404);
+  expect((await aliasRequest({ ...body, invNo: id() }, sales)).status).toBe(400);
+  expect((await aliasRequest({ ...body, alias: 'a'.repeat(101) }, sales)).status).toBe(400);
+  expect((await aliasRequest(body, sales)).status).toBe(200);
+  expect((await aliasRequest({ ...body, expectedAlias: 'june' }, admin)).status).toBe(409);
+  expect(await db.invoice.findUnique({ where: { id: f.invoice.id } })).toMatchObject({ alias: 'June', invNo: f.invoice.invNo });
+  expect(await db.receipt.findUnique({ where: { id: f.receipt.id } })).toEqual(f.receipt);
+  expect((await aliasRequest({ ...body, alias: '', expectedAlias: 'June' }, admin)).status).toBe(200);
+  expect(await db.invoice.findUnique({ where: { id: f.invoice.id } })).toMatchObject({ alias: null });
+  expect(await db.auditLog.count({ where: { action: 'INVOICE_ALIAS_UPDATED', targetId: f.invoice.id } })).toBe(2);
+  const pool = await db.invoice.findUniqueOrThrow({ where: { invNo: 'DEPOSIT_POOL' } });
+  expect((await aliasRequest({ ...body, invoiceId: pool.id, expectedInvNo: pool.invNo }, admin)).status).toBe(400);
+});
+test('concurrent case edits have a single winner and a failed renumber rolls alias and audit back', async () => {
+  const f = await fixture(); const other = await fixture();
+  const body = { invoiceId: f.invoice.id, expectedInvNo: f.invoice.invNo, expectedAlias: null, alias: 'June' };
+  expect((await PUT(request({ ...body, action: 'renameInvoice', invNo: other.invoice.invNo }, admin))).status).toBe(409);
+  expect(await db.auditLog.count({ where: { targetId: f.invoice.id, action: 'INVOICE_ALIAS_UPDATED' } })).toBe(0);
+  expect((await aliasRequest(body, admin)).status).toBe(200);
+  const results = await Promise.all(['JUNE', 'june'].map(alias => aliasRequest({ ...body, alias, expectedAlias: 'June' }, admin)));
+  expect(results.map(r => r.status).sort()).toEqual([200, 409]);
+  expect(await db.auditLog.count({ where: { targetId: f.invoice.id, action: 'INVOICE_ALIAS_UPDATED' } })).toBe(2);
+});
+
+test('partial invoice search keeps legal names scoped, aliases searchable and hidden lines private', async () => {
+  const f = await fixture(sales);
+  const original = f.invoice.invNo;
+  const hidden = id();
+  const publicAlias = 'BLUE-' + id();
+  const otherName = 'PRIVATE-' + id();
+  const visibleName = 'VISIBLE-' + id();
+  await db.customer.update({ where: { id: f.order.customerId! }, data: { name: visibleName } });
+  await db.orderAlias.create({ data: { orderId: f.order.id, aliasNo: publicAlias } });
+  const foreign = await fixture(outsider);
+  await db.customer.update({ where: { id: foreign.order.customerId! }, data: { name: otherName } });
+  await db.order.create({ data: { invoiceId: f.invoice.id, orderNo: hidden, billingKey: id(), createdBy: outsider.id, amount: 210 } });
+  await db.order.create({ data: { invoiceId: f.invoice.id, orderNo: id(), customerId: foreign.order.customerId, createdBy: sales.id, amount: 300 } });
+  const body = { invoiceId: f.invoice.id, expectedInvNo: original, expectedAlias: null, alias: 'Blue Boat' };
+  expect((await aliasRequest(body, admin)).status).toBe(200);
+  expect((await PUT(request({ action: 'renameInvoice', ...body, invNo: id() }, admin))).status).toBe(403);
+  const search = async (term: string) => {
+    const result = await GET(new NextRequest('http://localhost/api/invoice?search=' + encodeURIComponent(term), {
+      headers: { cookie: `${getSessionCookieName()}=${createSessionToken(sales.id)}` },
+    }));
+    expect(result.status).toBe(200);
+    return (await result.json()).data;
+  };
+  for (const term of [publicAlias.toLowerCase(), 'BLUE BOA', visibleName.toLowerCase()]) {
+    const rows = await search(term);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ invNo: original, canRename: false, invAmount: 5300 });
+    expect(rows[0].orders).toHaveLength(2);
+    expect(JSON.stringify(rows)).not.toContain(visibleName);
+  }
+  expect(await search(hidden)).toHaveLength(0);
+  expect(await search(otherName)).toHaveLength(0);
+  expect(await search('%')).toHaveLength(0);
+});
+
+test('combined edit permits repeated aliases without changing invoice identity', async () => {
+  const f = await fixture(); const second = await fixture();
+  const alias = 'Duplicate display label';
+  const invNo = id();
+  const update = { invoiceId: f.invoice.id, expectedInvNo: f.invoice.invNo, expectedAlias: null, alias };
+  expect((await PUT(request({ action: 'renameInvoice', ...update, invNo }, admin))).status).toBe(200);
+  expect((await aliasRequest({ ...update, invoiceId: second.invoice.id, expectedInvNo: second.invoice.invNo }, admin)).status).toBe(200);
+  expect(await db.invoice.findUnique({ where: { id: f.invoice.id } })).toMatchObject({ alias, invNo });
+  expect(await db.receipt.findUnique({ where: { id: f.receipt.id } })).toMatchObject({ invNo, usd: f.receipt.usd });
 });

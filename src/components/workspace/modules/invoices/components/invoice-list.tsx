@@ -95,11 +95,13 @@ function InvoiceControls({ invoice, isAdmin, isManager, tx, onSourceChanged, onO
       <ListMore label={tx('更多操作', 'More actions') + ' ' + invoice.invNo} title={invoice.invNo}
         description={invoice.depositPool ? tx('定金池', 'Deposit pool') : tx('总金额', 'Total') + ' · ' + formatUsdAmount(invoice.invAmount)}>
         <MoreFields fields={[
+          ...(invoice.alias ? [[tx('别称', 'Alias'), invoice.alias] as [string, string]] : []),
           [tx('发货日期', 'Ship date'), formatAppDate(invoice.shipDate)],
           [tx('放单日期', 'Release date'), formatAppDate(invoice.releaseDate)],
           [invoice.depositPool ? tx('可用余额', 'Available') : tx('未收金额', 'Outstanding'), formatUsdAmount(invoice.depositPool?.availableTotal ?? invoice.invBalance)],
           ...(invoice.source ? [
             [tx('预计到港', 'ETA'), formatAppDate(invoice.estimatedArrivalDate)],
+            ...(invoice.source.containerNo ? [[tx('集装箱号', 'Container No.'), invoice.source.containerNo]] : []),
             [tx('信保', 'Credit insurance'), invoice.source.creditInsurance || '-'],
           ] as [string, string][] : []),
         ]} />
@@ -237,10 +239,13 @@ export function InvoiceList({
             <div className={styles.invoiceGrid + " flex items-center justify-between gap-1"}>
               <div className="min-w-0">
                   <CardTitle className="flex flex-wrap items-center gap-1 text-sm sm:text-base">
-                    <button type="button" className="flex min-h-10 min-w-0 flex-1 items-center gap-1 text-left"
+                    <button type="button" className={(invoice.alias ? styles.aliasTitle : '') + " flex min-h-10 min-w-0 flex-1 items-center gap-1 text-left"}
                       aria-expanded={expandedInvoices.has(invoice.id)} onClick={() => onToggleInvoice(invoice.id)}>
                       {expandedInvoices.has(invoice.id) ? <ChevronDown className="size-4 shrink-0" /> : <ChevronRight className="size-4 shrink-0" />}
-                      <span className="min-w-0">{invoice.invNo}</span>
+                      <span className="flex min-w-0 items-baseline @min-[1120px]/workspace:block">
+                        <span className="max-w-full shrink-0">{invoice.invNo}</span>
+                        {invoice.alias && <span className="min-w-0 truncate font-normal @min-[1120px]/workspace:whitespace-normal" title={invoice.alias}>（{invoice.alias}）</span>}
+                      </span>
                       <span className={styles.sourceTag + " text-xs font-normal text-muted-foreground"}>{invoice.source ? 'MuCont' : invoice.depositPool ? tx('定金池', 'Pool') : null}</span>
                       <span className={styles.entries}>{entryCount(invoice, tx)}</span>
                     </button>
@@ -284,6 +289,7 @@ export function InvoiceList({
                           <span>{tx('放单', 'Release')} {formatAppDate(invoice.releaseDate)}</span>
                           {invoice.source && <>
                             <span className={styles.desktop}>{tx('预计到港', 'ETA')}: {formatAppDate(invoice.estimatedArrivalDate)}</span>
+                            {invoice.source.containerNo && <span className={styles.desktop}>{tx('集装箱号', 'Container No.')}: {invoice.source.containerNo}</span>}
                             {invoice.source.creditInsurance && <span className={styles.desktop}>{tx('信保', 'Credit insurance')}: {invoice.source.creditInsurance}</span>}
                             {invoice.source.metadataStale && <span role="status">{tx('来源资料暂未更新，显示上次成功内容', 'Source unavailable; showing last successful data')}</span>}
                           </>}

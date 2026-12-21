@@ -7,9 +7,9 @@ jest.mock('@/hooks/use-toast', () => ({ toast: jest.fn() }));
 const invoice = { id: 'invoice', invNo: 'OLD' } as Invoice;
 const tx = (_zh: string, en: string) => en;
 beforeEach(() => jest.clearAllMocks());
-test('only admins see the compact rename action; pools never show it', () => {
+test('all viewers can edit aliases except on pools', () => {
   const { rerender } = render(<InvoiceRenameAction invoice={invoice} isAdmin={false} tx={tx} />);
-  expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Edit alias' })).toBeInTheDocument();
   rerender(<InvoiceRenameAction invoice={{ ...invoice, invNo: 'DEPOSIT_POOL' }} isAdmin tx={tx} />);
   expect(screen.queryByRole('button')).not.toBeInTheDocument();
 });
@@ -40,4 +40,32 @@ test('failed save keeps the draft open and does not refresh', async () => {
   await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).not.toBeDisabled());
   expect(screen.getByRole('dialog')).toBeInTheDocument();
   expect(changed).not.toHaveBeenCalled();
+});
+
+test.each([true, false])('partial access only allows editing the alias (admin=%s)', async isAdmin => {
+  (apiCall as jest.Mock).mockResolvedValue({ success: true });
+  render(<InvoiceRenameAction invoice={{ ...invoice, alias: 'Existing', canRename: false }} isAdmin={isAdmin} tx={tx} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Edit alias' }));
+  expect(screen.getByLabelText('INV NO')).toHaveAttribute('readonly');
+  expect(screen.getByLabelText('Alias')).toHaveAttribute('maxlength', '100');
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Alias'), { target: { value: ' ' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(apiCall).toHaveBeenCalledWith('invoice/alias', { method: 'POST', body: JSON.stringify({
+    invoiceId: 'invoice', expectedInvNo: 'OLD', alias: '', expectedAlias: 'Existing',
+  }) });
+});
+test('sends both admin edits in a single operation', async () => {
+  (apiCall as jest.Mock).mockResolvedValue({ success: true });
+  render(<InvoiceRenameAction invoice={invoice} isAdmin tx={tx} />);
+  fireEvent.click(screen.getByRole('button'));
+  fireEvent.change(screen.getByLabelText('INV NO'), { target: { value: 'NEW' } });
+  fireEvent.change(screen.getByLabelText('Alias'), { target: { value: ' June ' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(apiCall).toHaveBeenCalledTimes(1);
+  expect(apiCall).toHaveBeenCalledWith('invoice', { method: 'PUT', body: JSON.stringify({
+    action: 'renameInvoice', invoiceId: 'invoice', expectedInvNo: 'OLD', invNo: 'NEW', alias: 'June', expectedAlias: null,
+  }) });
 });

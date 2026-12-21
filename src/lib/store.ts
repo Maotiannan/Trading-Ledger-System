@@ -57,6 +57,8 @@ export interface Order {
 }
 
 export interface Invoice {
+  alias?: string | null;
+  canRename?: boolean;
   deleteRevision?: string;
   depositPool?: DepositPool;
   id: string;
@@ -69,7 +71,7 @@ export interface Invoice {
   source?: {
     provider: 'MUCONT'; generationId: string | null; publicationSequence: number; appliedAt: string | null;
     revision: string | null; canResync: boolean; canDownloadBillOfLading: boolean;
-    metadataStale: boolean; metadataAvailability: string; metadataReadAt: string | null; creditInsurance?: string;
+    metadataStale: boolean; metadataAvailability: string; metadataReadAt: string | null; creditInsurance?: string; containerNo?: string;
   };
   orders: Order[];
   createdAt: string;

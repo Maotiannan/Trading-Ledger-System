@@ -11,7 +11,8 @@ const rows = Array.from({length: 12}, (_, i) => {
   return {
     orders: order,
     invoice: {id:order.id,invNo:'INV-'+suffix, invAmount:12500, invBalance:7500, orders:[order], deleteRevision:i%2 ? undefined : 'fixture',
-      source:i%2 ? {metadataStale:i===9, canDownloadBillOfLading:true, canResync:true} : null, shipDate:date, releaseDate:date},
+      alias:i===1?'Jet':null, estimatedArrivalDate:date,
+      source:i%2 ? {containerNo:i===1?'BOXU1234567':null,metadataStale:i===9, canDownloadBillOfLading:true, canResync:true} : null, shipDate:date, releaseDate:date},
     receipt: {id:order.id,receiptNo:'00100'+suffix, orderNo:order.orderNo, customerMark:order.customerMark, usd:12500,
       balanceAfter:7500, payer:'Barry '+suffix, createdAt:date, status:'SR_Received', needsCustomerFix:i===8,
       imageUrl:'/upload/images/synthetic.jpg'},
@@ -103,12 +104,32 @@ for (const language of ['zh','en']) for (const section of ['invoice','orders','r
         await expect(controls.locator('svg:visible')).toHaveCount(3);
       }
       if (section==='invoice' && width>=1280) {
+        const meta = records.nth(1);
+        await expect(meta.getByText('（Jet）')).toBeVisible();
+        const dateRow = await meta.locator('[data-slot=card-description] span:visible').evaluateAll(nodes =>
+          nodes.map(node => ({ text: node.textContent, y: node.getBoundingClientRect().top })));
+        const dates = dateRow.filter(r => r.text?.includes('2026') || r.text?.includes('BOXU1234567'));
+        expect(dates).toHaveLength(4);
+        expect(dates[2].text).toMatch(/ETA|预计到港/);
+        expect(dates[3].text).toContain('BOXU1234567');
+        expect(new Set(dates.map(r => r.y)).size).toBe(1);
         await expect(first.locator('[data-more]')).toBeHidden();
         await expect(first.getByRole('button',{name:/删除整张账单 INV-10|Delete entire invoice INV-10/})).toBeVisible();
       }
       if (section!=='invoice') expect.soft(await first.evaluate(el=>getComputedStyle(el).display)).toBe(width>=1280?'table-row':'grid');
     }
     expect(requests).toBe(count);
+    if (section === 'invoice') {
+      const second = records.nth(1);
+      await expect(second.getByText('（Jet）')).toBeVisible();
+      await expect(second.getByText(/BOXU1234567/)).toBeHidden();
+      await second.locator('[data-more]').click();
+      const sheet = page.getByRole('dialog');
+      await expect(sheet.getByText('Jet', { exact: true })).toBeVisible();
+      await expect(sheet.getByText('BOXU1234567', { exact: true })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(sheet).toBeHidden();
+    }
     const primary = await first.innerText();
     for (const field of section==='invoice' ? ['INV-10','7,500','2026'] : section==='orders' ? ['PPM-10','MK10','5,000','2026'] : ['0010010','PPM-10','7,500','2026']) {
       expect(primary).toContain(field);

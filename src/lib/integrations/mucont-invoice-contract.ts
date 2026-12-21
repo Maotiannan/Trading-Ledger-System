@@ -63,6 +63,7 @@ const available = z.strictObject({
   invoiceBatchId: id, availability: z.literal('available'), metadataVersion: z.number().int().positive(),
   sourceUpdatedAt: z.iso.datetime({ offset: true }),
   departureDate: date, estimatedArrivalDate: date, releaseDate: date,
+  containerNo: z.string().trim().max(128).nullable().optional(),
   creditInsurance: z.strictObject({ creditRecordId: z.string().nullable(), companyName: z.string(), sourceVersion: z.string().nullable() }).nullable(),
   billOfLading: z.strictObject({ versionId: id, fileName: z.string().min(1), contentType: z.string().min(1), byteSize: z.number().int().positive(), sha256: z.string().regex(/^[0-9a-f]{64}$/) }).nullable(),
 });

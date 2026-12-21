@@ -27,6 +27,12 @@ const exactMessages: Record<string, LocalizedMessage> = {
   'Invoice number is already occupied.': {
     zh: '此 INV NO 已被其他发票使用。', en: 'Invoice number is already occupied.',
   },
+  'Invalid invoice alias.': {
+    zh: '别称不能超过 100 个字符或包含控制字符。', en: 'Use up to 100 characters without control characters for the alias.',
+  },
+  'Invoice number or alias has changed. Refresh before editing.': {
+    zh: '发票号或别称已被修改，请刷新后重新编辑。', en: 'Invoice number or alias has changed. Refresh before editing.',
+  },
   'Invoice number has changed. Refresh before editing.': {
     zh: 'INV NO 已被修改，请刷新后重新编辑。', en: 'Invoice number has changed. Refresh before editing.',
   },

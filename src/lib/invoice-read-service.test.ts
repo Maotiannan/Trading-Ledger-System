@@ -40,6 +40,8 @@ jest.mock('@/lib/audit', () => ({
   recordAuditEvent: jest.fn(),
 }));
 
+jest.mock('@/lib/customer-scope', () => ({ customerAccessWhere: jest.fn().mockResolvedValue({ ownerId: { in: ['sales-1'] } }) }));
+
 jest.mock('@/lib/user-hierarchy', () => ({
   getHierarchyScope: jest.fn(),
 }));
@@ -725,6 +727,18 @@ describe('invoice-read-service', () => {
     expect(data[0]).toMatchObject({ id: hasPool ? 'existing-pool' : 'deposit-pool-view', depositPool: pool });
   });
 
+  it.each([['buyer', 1], ['old-ord', 1], ['8765', 0], ['internal-credit', 0]] as const)(
+    'searches retained deposits by visible order and customer, not amounts or keys: %s', async (term, count) => {
+      (loadDepositPool as jest.Mock).mockResolvedValueOnce({
+        rows: [{ id: 'internal-credit', orderNo: 'OLD-ORDER', customerLabel: 'Buyer A' }], availableTotal: '8765.00',
+      });
+      mockDb.invoice.findMany.mockResolvedValueOnce([]);
+      const { data } = await listInvoiceRecords(makeUser() as never, term);
+      expect(data).toHaveLength(count);
+      if (count) expect(data[0].invNo).toBe('DEPOSIT_POOL');
+    },
+  );
+
   it('sorts DEPOSIT_POOL before normal invoices', async () => {
     mockDb.invoice.findMany.mockResolvedValueOnce([
       {
@@ -750,6 +764,36 @@ describe('invoice-read-service', () => {
       action: 'INVOICE_LIST_VIEW',
       metadata: expect.objectContaining({ count: 2 }),
     }));
+  });
+
+  it('matches only invoice search fields and keeps all visible lines without exposing legal names or alias rows', async () => {
+    const invoice = {
+      id: 'internal-id', invNo: 'INV-881', alias: 'Autumn', createdAt: new Date('2026-05-28'),
+      mucontSource: { generationId: 'private-generation', publicationSequence: 2 }, _count: { orders: 3 },
+      orders: [
+        { id: 'one', orderNo: 'ZED-123', customerId: 'buyer', customerMark: 'MARK-Q', aliases: [{ aliasNo: 'LEGACY-2' }], amount: 8547, receipts: [] },
+        { id: 'two', orderNo: 'JAY-1', amount: 12, receipts: [] },
+        { id: 'old', orderNo: 'CANCELLED', canceledAt: new Date(), amount: 11, receipts: [] },
+      ],
+    };
+    for (const search of ['881', 'autUM', 'zEd', 'legacY', 'maRK-Q', 'legal', 't EsT 765', '8547', '8559', '2026-05', 'private-generation', 'internal-id', 'cancelled']) {
+      mockDb.invoice.findMany.mockResolvedValueOnce([invoice]);
+      mockDb.customer.findMany.mockResolvedValueOnce(search === 'legal' ? [{ id: 'buyer' }] : []);
+      jest.mocked(readInvoiceSourceMetadata).mockResolvedValueOnce(new Map([['internal-id', {
+        availability: 'available', stale: false, readAt: new Date(), metadata: { containerNo: 'TEST 765' } as never,
+      }]]));
+      const { data } = await listInvoiceRecords(makeUser() as never, search);
+      if (['8547', '8559', '2026-05', 'private-generation', 'internal-id', 'cancelled'].includes(search)) {
+        expect(data).toHaveLength(0);
+      } else {
+        expect(data[0]).toMatchObject({ alias: 'Autumn', canRename: false, source: { containerNo: 'TEST 765' }, invAmount: 8559 });
+        expect(data[0].orders.map(o => o.id)).toEqual(['one', 'two']);
+        expect(data[0].orders[0]).not.toHaveProperty('aliases');
+      }
+    }
+    expect(mockDb.customer.findMany).toHaveBeenCalledWith({
+      where: { ownerId: { in: ['sales-1'] }, id: { in: ['buyer'] }, name: { contains: 'legal' } }, select: { id: true },
+    });
   });
 
   it('filters invoices by search term before returning list', async () => {

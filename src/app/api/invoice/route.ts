@@ -319,6 +319,7 @@ export const PUT = withRole(UserRole.ADMIN, async (request: NextRequest, current
     if (action === 'renameInvoice') {
       return createApiSuccessResponse(await renameInvoiceRecord(currentUser, {
         invoiceId: body.invoiceId, expectedInvNo: body.expectedInvNo, invNo: body.invNo,
+        ...('alias' in body ? { aliasEdit: { alias: body.alias, expectedAlias: body.expectedAlias } } : {}),
       }), request);
     }
 

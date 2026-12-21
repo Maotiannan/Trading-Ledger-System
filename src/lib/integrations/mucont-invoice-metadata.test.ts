@@ -103,3 +103,23 @@ it('measures a batch of 100 identical already projected versions', async () => {
   expect(db.mucontInvoiceSource.updateMany).toHaveBeenCalledTimes(1);
   expect([db.$transaction, db.mucontInvoiceSource.update, db.invoice.update].map(fn => (fn as jest.Mock).mock.calls.length)).toEqual([1, 0, 0]);
 });
+
+it('enriches a legacy snapshot once, survives an old server and rejects conflicting same-version container numbers', async () => {
+  const enriched = { ...metadata, containerNo: 'TEST 123' };
+  const reply = (item: typeof metadata & { containerNo?: string | null }) =>
+    jest.mocked(invoiceSourceFetch).mockResolvedValueOnce(new Response(JSON.stringify({ schemaVersion: 1, items: [item] })));
+  reply(enriched);
+  expect((await readInvoiceSourceMetadata(['invoice'])).get('invoice')).toMatchObject({ stale: false, metadata: enriched });
+  expect(invoiceSourceFetch).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+    headers: { 'X-MuLedger-Invoice-Fields': 'containerNo' },
+  }));
+  expect(db.mucontInvoiceSource.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ metadata: enriched }) }));
+  (db.mucontInvoiceSource.findMany as jest.Mock).mockResolvedValue([{ ...source, metadata: enriched }]);
+  reply(metadata);
+  expect((await readInvoiceSourceMetadata(['invoice'])).get('invoice')).toMatchObject({ stale: false, metadata: enriched });
+  reply({ ...metadata, containerNo: 'DIFFERENT' });
+  expect((await readInvoiceSourceMetadata(['invoice'])).get('invoice')).toMatchObject({ stale: true, metadata: enriched });
+  expect(db.mucontInvoiceSource.update).toHaveBeenCalledTimes(1);
+  reply({ ...metadata, metadataVersion: 3, containerNo: null });
+  expect((await readInvoiceSourceMetadata(['invoice'])).get('invoice')).toMatchObject({ stale: false, metadata: { containerNo: null } });
+});

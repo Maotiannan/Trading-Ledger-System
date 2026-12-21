@@ -1,0 +1,1 @@
+ALTER TABLE `Invoice` ADD COLUMN `alias` VARCHAR(100) NULL;

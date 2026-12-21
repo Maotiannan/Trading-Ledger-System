@@ -21,7 +21,8 @@ export async function readInvoiceSourceMetadata(invoiceIds: string[], options: {
     const ids = batch.map((row) => row.invoiceBatchId);
     try {
       const response = await invoiceSourceFetch('/integrations/muledger/invoices/metadata-query', {
-        method: 'POST', body: JSON.stringify({ invoiceBatchIds: ids }), ...(options.signal ? { signal: options.signal } : {}),
+        method: 'POST', headers: { 'X-MuLedger-Invoice-Fields': 'containerNo' },
+        body: JSON.stringify({ invoiceBatchIds: ids }), ...(options.signal ? { signal: options.signal } : {}),
       });
       const parsed = metadataSchema.parse(await response.json());
       if (parsed.items.length !== ids.length || new Set(parsed.items.map((row) => row.invoiceBatchId)).size !== ids.length
@@ -48,10 +49,17 @@ export async function readInvoiceSourceMetadata(invoiceIds: string[], options: {
             continue;
           }
           if (cached.metadataVersion > item.metadataVersion) continue;
-          if (cached.metadataVersion === item.metadataVersion && cached.metadata) {
-            // Do not certify a conflicting same-version payload or undo a concurrent tombstone.
-            if (!isDeepStrictEqual(item, cached.metadata) || (cached.metadataAvailability !== 'available'
+          const previous = history.metadata;
+          const sameVersion = cached.metadataVersion === item.metadataVersion && previous;
+          // Old responses omit containerNo. Only enrich that missing key at the same revision.
+          const enrich = sameVersion && previous.containerNo === undefined && item.containerNo !== undefined;
+          if (sameVersion) {
+            if (item.containerNo === undefined && previous.containerNo !== undefined) item.containerNo = previous.containerNo;
+            const expected = enrich ? { ...previous, containerNo: item.containerNo } : previous;
+            if (!isDeepStrictEqual(item, expected) || (cached.metadataAvailability !== 'available'
               && cached.metadataAvailability !== source.metadataAvailability)) continue;
+          }
+          if (sameVersion && !enrich) {
             unchanged.push(item.invoiceBatchId);
           } else {
             await tx.mucontInvoiceSource.update({ where: { invoiceBatchId: item.invoiceBatchId }, data: {

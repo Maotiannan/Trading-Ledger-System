@@ -67,6 +67,12 @@ export const apiCatalog: ApiModule[] = [
     ],
   },
   {
+    endpoint: '/api/invoice/alias',
+    description: 'Edit the shared display alias on a visible business invoice, without renumbering it',
+    actions: [{ action: 'save', method: 'POST', description: 'Set or clear an alias after checking the current invoice number and alias',
+      bodyExample: { invoiceId: 'invoice-id', expectedInvNo: 'L25MH900001', expectedAlias: null, alias: 'June shipment' } }],
+  },
+  {
     endpoint: '/api/invoice',
     description: 'Invoice and order management',
     actions: [

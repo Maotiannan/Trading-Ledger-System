@@ -158,6 +158,10 @@ mode, including rejection of reverse calls from the caller network. Restore
 the caller configuration only after the original CA, scopes and upstream DNS
 have been verified. This transport changes neither database nor upload scope.
 
+## Invoice alias recovery
+
+The full database dump covers the nullable `Invoice.alias` column, `INVOICE_ALIAS_UPDATED` entries in `AuditLog`, and optional `containerNo` in `MucontInvoiceSource.metadata`. No upload or external storage paths change. Before upgrading, verify a consistent database/upload snapshot in isolation. Apply the additive alias migration before starting the new app; existing rows should have null aliases. Compare invoice numbers, orders, receipt totals and source links before and after. On restore, verify alias counts and checksums, alias audit history and source metadata against the captured database. If rolling back the app, retain the column and audits; the older app ignores the alias. The upstream metadata response omits container numbers unless the caller opts in.
+
 ## Whole-invoice cancellation recovery
 
 No new database, migration or media path. The full database snapshot must retain

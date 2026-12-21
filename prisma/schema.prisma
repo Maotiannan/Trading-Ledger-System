@@ -346,6 +346,7 @@ model Invoice {
   @@index([managedById])
   id        String   @id @default(cuid())
   invNo     String   @unique // INV NO 账单号
+  alias     String?  @db.VarChar(100)
   createdBy String
   shipDate  DateTime?
   releaseDate DateTime?

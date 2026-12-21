@@ -26,7 +26,8 @@ export function InvoiceSearchCard({ search, tx, onSearchChange, onSearchSubmit, 
     <Card className="py-0">
       <CardContent className="grid grid-cols-[1fr_auto] gap-1 p-1.5 sm:p-3">
         <Input
-          placeholder={tx('搜索 INV NO / ORDER', 'Search INV NO / ORDER')}
+          placeholder={tx('发票 / 别称 / 订单 / 柜号 / 客户', 'INV / Alias / Order / Container / Customer')}
+          aria-label={tx('搜索发票号、别称、订单号、柜号、客户', 'Search INV NO, alias, order, container or customer')}
           value={search}
           onChange={(e) => onSearchChange(e.target.value)}
           onKeyDown={(event) => submitSearchOnEnter(event, (value) => onSearchSubmit?.(value))}

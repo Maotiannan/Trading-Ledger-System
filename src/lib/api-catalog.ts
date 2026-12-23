@@ -13,6 +13,14 @@ export type ApiModule = {
 
 export const apiCatalog: ApiModule[] = [
   {
+    endpoint: "/api/integrations/mucont/v1/staff/{action}",
+    description: "Private staff service. Delegated access only for introspect, customers and customerDetail.",
+    actions: [
+      { action: "delegationCreate", method: "POST", description: "Create an expiring read delegation for the current staff session owner" },
+      { action: "delegationRevoke", method: "POST", description: "Revoke a delegation as its owner or a level-1 administrator" },
+    ],
+  },
+  {
     endpoint: "/api/integrations/mucont/v1/invoice-cancellations/{action}",
     description: "Private delivery credential and live staff session; full invoice management only",
     actions: [

@@ -6,7 +6,7 @@ import { db } from '@/lib/db';
 import { hashPassword } from '@/lib/auth';
 import { getCurrentUser } from '@/lib/request-auth';
 import { createSessionToken } from '@/lib/session';
-import { authorizeCode } from '@/lib/staff/session';
+import { authorizeCode, delegationId, delegationKind } from '@/lib/staff/session';
 import { resetRateLimitStore } from '@/lib/rate-limit';
 import fixture from '../fixtures/staff-v1.json';
 
@@ -26,7 +26,7 @@ beforeAll(async () => {
       process.env.MULEDGER_RELIABILITY_ISOLATED !== 'true') throw Error('Isolated database required');
   process.env.MUCONT_STAFF_SERVICE_TOKEN = service;
   const password = await hashPassword(secret);
-  await db.user.create({data:{...user(root),role:'ADMIN',level:1,password}});
+  await db.user.create({data:{...user(root),role:'ADMIN',level:1,password,contAccess:true}});
   for (const who of [dual,cont,local]) {
     await db.user.create({data:{...who,role:'SALES',level:3,parentId:root,password,
       ledgerAccess:who!==cont,contAccess:who!==local}});
@@ -124,4 +124,108 @@ test('one password change revokes both sites, competing calls have one winner an
   await db.user.update({where:{id:dual.id},data:{contAccess:false,sessionVersion:{increment:1}}});
   await call('password',change,401,fresh.session);
   await call('login',credentials(dual.email,next),403);
+});
+
+function grant() {
+  const proof = randomBytes(32).toString('base64url');
+  const keyId = randomBytes(16).toString('hex');
+  const expiresAt = new Date(Date.now()+30*86400000).toISOString().slice(0,19)+'Z';
+  return {
+    request: { keyId, proofHash:createHash('sha256').update(proof).digest('hex'), expiresAt },
+    headers: { 'X-Staff-Delegation': keyId+'.'+proof },
+  };
+}
+
+async function employee(contOnly = false, role:'ADMIN'|'SALES'|'USER'='ADMIN') {
+  const person = user(randomUUID());
+  await db.user.create({data:{
+    ...person, role, level:{ADMIN:2,SALES:3,USER:4}[role], parentId:root, contAccess:true, ledgerAccess:!contOnly,
+    password:await hashPassword(secret),
+  }});
+  const session = (await call('login',credentials(person.email),200)).session;
+  return { ...person, session };
+}
+
+test.each(['SALES','USER'] as const)('%s self-issues without admin grants and cannot exceed current access',async role=>{
+  const person = await employee(true,role);
+  const {request,headers}=grant();
+  const created=await call('delegationCreate',request,200,person.session);
+  expect(created.userId).toBe(person.id);
+  await call('logout',{},200,person.session);
+  const current=await call('introspect',{},200,undefined,headers);
+  expect(current).toMatchObject({userId:person.id,role,ledgerAccess:false,contAccess:true});
+  expect(current.features.some((name:string)=>name.startsWith('finance.'))).toBe(false);
+  await db.user.update({where:{id:person.id},data:{staffPolicy:{features:[]}}});
+  expect((await call('introspect',{},200,undefined,headers)).features).toEqual([]);
+  expect((await call('customers',{search:''},200,undefined,headers)).customers).toEqual([]);
+});
+
+test('self service, concurrent replay and revocation, live ownership, no write grant or renewal', async()=>{
+  const a = await employee(), b = await employee(true);
+  const requestRoot = (await call('login',credentials(user(root).email),200)).session;
+  const {request, headers} = grant();
+  const {keyId} = request;
+  const create = () => call('delegationCreate',request,200,a.session);
+  const expected = {keyId,userId:a.id,sessionVersion:0,expiresAt:request.expiresAt};
+  expect(await Promise.all([create(),create()])).toEqual([expected,expected]);
+  await call('delegationCreate',request,403,b.session);
+  await call('delegationCreate',{...request,proofHash:grant().request.proofHash},403,a.session);
+  await call('delegationCreate',{...request,expiresAt:new Date(Date.now()+900000).toISOString().slice(0,19)+'Z'},403,a.session);
+  const orderName = randomUUID();
+  const buyer = await db.customer.create({data:{
+    name:'Sample', mark:orderName, normalizedMark:orderName, orderName, phone:'',city:'',ownerId:a.id,createdBy:a.id,
+  }});
+  const detail = {customerId:buyer.id};
+  expect((await call('customerDetail',detail,200,a.session)).customer.canWriteCredit).toBe(true);
+  expect((await call('customerDetail',detail,200,undefined,headers)).customer.canWriteCredit).toBe(false);
+  await call('logout',{},200,a.session);
+  await call('delegationRevoke',{keyId},403,a.session);
+  expect((await call('introspect',{},200,undefined,headers)).userId).toBe(a.id);
+  const other = grant();
+  await call('delegationCreate',other.request,200,b.session);
+  await call('customerDetail',detail,403,undefined,other.headers);
+  await db.customer.update({where:{id:buyer.id},data:{ownerId:b.id}});
+  await call('customerDetail',detail,403,undefined,headers);
+  expect((await call('customers',{customerIds:[buyer.id]},200,undefined,headers)).customers).toEqual([]);
+  expect((await call('customerDetail',detail,200,undefined,other.headers)).customer.ownerUserId).toBe(b.id);
+  await call('delegationRevoke',{keyId},403,b.session);
+  const revoke = () => call('delegationRevoke',{keyId},200,requestRoot);
+  expect(await Promise.all([revoke(),revoke()])).toEqual([{revoked:true},{revoked:true}]);
+  await call('introspect',{},403,undefined,headers);
+  const fresh = (await call('login',credentials(a.email),200)).session;
+  await call('delegationCreate',request,403,fresh);
+  await call('delegationRevoke',{keyId},200,fresh);
+  const targetId = delegationId(keyId);
+  const events = await db.auditLog.findMany({where:{targetId}});
+  expect(events.map(r=>r.action).sort()).toEqual(['staff.delegation.created','staff.delegation.revoked']);
+  const persisted = await db.mutationIntent.findUniqueOrThrow({where:{id:targetId}});
+  expect(persisted).toMatchObject({actorId:a.id,kind:delegationKind,completed:true});
+  expect(JSON.stringify([persisted,events]).includes(headers['X-Staff-Delegation'].split('.')[1])).toBe(false);
+  expect(JSON.stringify(events).includes(request.proofHash)).toBe(false);
+  await call('delegationRevoke',{keyId:other.request.keyId},200,b.session);
+  await call('introspect',{},403,undefined,other.headers);
+});
+
+test('strict input and validity, real password change, disable and permission changes invalidate old proofs',async()=>{
+  const staff = await employee(true);
+  const created = grant();
+  for(const fields of [{userId:root},{expiresAt:'2020-01-01T00:00:00Z'},{expiresAt:'2100-01-01T00:00:00Z'},
+    {expiresAt:created.request.expiresAt.replace('Z','.000Z')},{proofHash:'bad'},{keyId:'A'.repeat(32)}]) {
+    await call('delegationCreate',{...created.request,...fields},400,staff.session);
+  }
+  await call('delegationCreate',created.request,403);
+  await call('delegationCreate',created.request,403,staff.session,{Cookie:'synthetic=only'});
+  await call('delegationCreate',created.request,200,staff.session);
+  await call('password',change,200,staff.session);
+  await call('introspect',{},403,undefined,created.headers);
+  const login = async () => (await call('login',credentials(staff.email,next),200)).session;
+  await call('delegationCreate',created.request,403,await login());
+  for (const change of [{disabledAt:new Date()},{contAccess:false}]) {
+    const current=grant();
+    await call('delegationCreate',current.request,200,await login());
+    await db.user.update({where:{id:staff.id},data:{...change,sessionVersion:{increment:1}}});
+    await call('introspect',{},403,undefined,current.headers);
+    await db.user.update({where:{id:staff.id},data:{disabledAt:null,contAccess:true}});
+    await call('introspect',{},403,undefined,current.headers);
+  }
 });

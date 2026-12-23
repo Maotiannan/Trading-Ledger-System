@@ -125,6 +125,26 @@ export function compareLinkConfigs(current, next, sourceRoot, direction) {
   return [...linkKeys, pinKey].map(k => 'app.environment.' + k).concat('app.volumes.' + caTarget);
 }
 
+const collaborationKey = 'COLLABORATION_STAFF_SERVICE_TOKEN';
+function checkCollaboration(app) {
+  const env = app.environment;
+  const token = env[collaborationKey];
+  insist(typeof token === 'string' && /^[a-f0-9]{64}$/.test(token) &&
+    Object.values(env).filter(value => value === token).length === 1,
+    'Expected one independent collaboration service credential');
+}
+
+export function compareCollaborationConfigs(current, next, sourceRoot, direction) {
+  insist(['collaboration-enable','collaboration-disable'].includes(direction), 'Invalid collaboration direction');
+  const plain = direction === 'collaboration-enable' ? current : next;
+  const enabled = structuredClone(direction === 'collaboration-enable' ? next : current);
+  insist(!Object.hasOwn(plain.services.app.environment, collaborationKey), 'Collaboration already configured');
+  checkCollaboration(enabled.services.app);
+  delete enabled.services.app.environment[collaborationKey];
+  insist(compareReleaseConfigs(plain, enabled, sourceRoot).length === 0, 'Collaboration requires identical release');
+  return ['app.environment.' + collaborationKey];
+}
+
 function check(envFile, override, direction) {
   const ids = docker(['ps', '-q', '--filter', 'label=com.docker.compose.project=' + project, '--filter', 'label=com.docker.compose.service=app']).split(/\s+/);
   insist(ids.length === 1 && ids[0], 'Expected one running app');
@@ -135,12 +155,15 @@ function check(envFile, override, direction) {
   const render = (dir, list) => docker(['compose', '--project-directory', dir, '--env-file', realpathSync(envFile),
     '-p', project, ...list.flatMap(f => ['-f', f]), 'config', '--format', 'json'], true);
   const current = render(cwd, files), next = render(root, [path.join(root, 'docker-compose.yml'), realpathSync(override)]);
-  if (!direction && path.basename(override) === 'site.link.override.json') checkLink(next.services.app, root);
-  const compare = direction?.startsWith('link-') ? compareLinkConfigs : compareStaffConfigs;
+  const isLinked = file => ['site.link.override.json','site.collaboration.override.json'].includes(path.basename(file));
+  if (isLinked(override)) checkLink(next.services.app, root);
+  if (path.basename(override) === 'site.collaboration.override.json') checkCollaboration(next.services.app);
+  if (path.basename(files.at(-1)) === 'site.collaboration.override.json') checkCollaboration(current.services.app);
+  const compare = direction?.startsWith('collaboration-') ? compareCollaborationConfigs : direction?.startsWith('link-') ? compareLinkConfigs : compareStaffConfigs;
   const changed = direction ? compare(current, next, root, direction) : compareReleaseConfigs(current, next, root);
   const evidence = direction ? { direction, approvalSha256: digest([direction, running.Id, files, override, current, next]) } : {};
   const app = current.services.app;
-  if (path.basename(files.at(-1)) === 'site.link.override.json') {
+  if (isLinked(files.at(-1))) {
     checkLink(app, root);
     const observed = docker(['exec', running.Id, 'node', '-e',
       "console.log(require('node:crypto').createHash('sha256').update(require('node:fs').readFileSync(process.argv[1])).digest('hex'))", caTarget]);
@@ -155,7 +178,7 @@ function check(envFile, override, direction) {
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    insist(process.argv.length === 4 || (process.argv.length === 5 && ['enable','disable','link-enable','link-disable'].includes(process.argv[4])), 'Usage: node scripts/check-site-compose.mjs ENV_FILE SITE_OVERRIDE [enable|disable|link-enable|link-disable]');
+    insist(process.argv.length === 4 || (process.argv.length === 5 && ['enable','disable','link-enable','link-disable','collaboration-enable','collaboration-disable'].includes(process.argv[4])), 'Usage: node scripts/check-site-compose.mjs ENV_FILE SITE_OVERRIDE [enable|disable|link-enable|link-disable|collaboration-enable|collaboration-disable]');
     console.log(JSON.stringify(check(process.argv[2], process.argv[3], process.argv[4]), null, 2));
   } catch (err) { console.error('[site-preflight] ' + err.message); process.exitCode = 1; }
 }

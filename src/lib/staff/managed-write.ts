@@ -7,7 +7,9 @@ import type { DbTransactionClient } from '@/lib/transaction';
 export async function lockManagedAccount(tx: DbTransactionClient, actor: CurrentUser, targetId: string, allowSelf = false) {
   const rows = await tx.$queryRaw<Array<Pick<CurrentUser,'id'|'parentId'|'level'|'role'> & {
     disabledAt: Date | null; ledgerAccess: boolean; contAccess: boolean; sessionVersion: number
-  }>>`SELECT id, parentId, level, role, disabledAt, ledgerAccess, contAccess, sessionVersion FROM User ORDER BY id FOR UPDATE`;
+    collaborationExplicit: boolean; collaborationFactory: boolean
+  }>>`SELECT id, parentId, level, role, disabledAt, ledgerAccess, contAccess, sessionVersion,
+    collaborationExplicit, collaborationFactory FROM User ORDER BY id FOR UPDATE`;
   const byId = new Map(rows.map(row => [row.id, row]));
   const manager = byId.get(actor.id), target = byId.get(targetId);
   let node = target;

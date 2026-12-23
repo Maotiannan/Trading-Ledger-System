@@ -6,22 +6,29 @@ import { runInTransaction } from '@/lib/transaction';
 import { allowsRead, directory, policySchema, resources, roleFeatures, scopes, sharedResources, staffSelect, staffSnapshot, type Staff } from './policy';
 
 const settings = z.strictObject({
-  ledgerAccess:z.boolean(), contAccess:z.boolean(), parentId:z.string().min(1).nullable(), policy:policySchema,
+  ledgerAccess:z.boolean(), contAccess:z.boolean(), collaborationExplicit:z.boolean().optional(),
+  parentId:z.string().min(1).nullable(), policy:policySchema,
 });
 const denied = () => createApiError({code:'FORBIDDEN',status:403,message:'无权调整该账号或权限范围'});
 const changed = () => createApiError({code:'CONFLICT',status:409,message:'人员目录已变化，请重新打开并预览'});
 
-export function accessDraft(users: Staff[], actorId:string, targetId:string, input?:unknown) {
+type SiteStaff = Staff & {collaborationExplicit?:boolean; collaborationFactory?:boolean};
+export function accessDraft(users: SiteStaff[], actorId:string, targetId:string, input?:unknown) {
   const {byId,ancestors,revision}=directory(users);
-  const actor=byId.get(actorId), target=byId.get(targetId);
+  const actor=users.find(u=>u.id===actorId), target=users.find(u=>u.id===targetId);
   const self=actorId===targetId;
   if (!actor || !target || actor.disabledAt || !actor.ledgerAccess || actor.role!=='ADMIN'
     || !ancestors.has(actorId) || (!self && !ancestors.get(targetId)?.includes(actorId))) throw denied();
   const policy=policySchema.parse(target.staffPolicy ?? {});
-  const current={ledgerAccess:target.ledgerAccess,contAccess:target.contAccess,parentId:target.parentId,policy};
+  const current={ledgerAccess:target.ledgerAccess,contAccess:target.contAccess,
+    collaborationExplicit:target.collaborationExplicit??false,parentId:target.parentId,policy};
   const parsed=settings.safeParse(input ?? current);
   if (!parsed.success) throw denied();
-  const next=parsed.data;
+  // A pre-upgrade browser omits this field. Do not revoke independent access on its behalf.
+  const next={...parsed.data,collaborationExplicit:parsed.data.collaborationExplicit??current.collaborationExplicit};
+  const canGrantCollaboration=actor.level===1 || !!actor.collaborationExplicit || actor.contAccess;
+  if (current.collaborationExplicit!==next.collaborationExplicit && (self || !canGrantCollaboration)) throw denied();
+  if (target.collaborationFactory && (next.ledgerAccess || next.contAccess || !next.collaborationExplicit)) throw denied();
   const canEditScope=self && actor.level<=2;
   if (self && (next.parentId!==target.parentId || next.ledgerAccess!==target.ledgerAccess ||
     next.contAccess!==target.contAccess || JSON.stringify(next.policy.features)!==JSON.stringify(policy.features))) throw denied();
@@ -31,7 +38,7 @@ export function accessDraft(users: Staff[], actorId:string, targetId:string, inp
     if (!parent || parent.level>=target.level || parent.role==='USER' ||
       (parent.disabledAt && next.parentId!==target.parentId) ||
       (parent.id!==actorId && !ancestors.get(parent.id)?.includes(actorId))) throw denied();
-    if (!next.ledgerAccess && !next.contAccess) throw denied();
+    if (!next.ledgerAccess && !next.contAccess && !next.collaborationExplicit) throw denied();
     if (actor.level!==1) {
       const grants=policySchema.parse(actor.staffPolicy??{}).features ?? roleFeatures(actor.role);
       if ((!actor.contAccess && next.contAccess!==target.contAccess) ||
@@ -69,7 +76,8 @@ export function accessDraft(users: Staff[], actorId:string, targetId:string, inp
       if (changed) impact[key].employees++;
     }
   }
-  return {revision,settings:next,canEditScope,canEditAccount:!self,resources,scopes,defaults,choices,impact,
+  return {revision,settings:next,canEditScope,canEditAccount:!self,canGrantCollaboration,
+    factory:!!target.collaborationFactory,resources,scopes,defaults,choices,impact,
     template:roleFeatures(target.role),visibleOwnerCounts:Object.fromEntries(resources.map(key=>[key,
       view ? owners.filter(u=>allowsRead(view,key,u.id)).length : 0]))};
 }
@@ -78,7 +86,7 @@ export async function manageAccess(actor:CurrentUser,targetId:string,action:stri
   return runInTransaction(async tx=>{
     const save=action==='staff-save';
     if (save) await tx.$queryRaw`SELECT id FROM User ORDER BY id FOR UPDATE`;
-    const users=await tx.user.findMany({select:staffSelect});
+    const users=await tx.user.findMany({select:{...staffSelect,collaborationExplicit:true,collaborationFactory:true}});
     if (actor.sessionVersion!==undefined && users.find(u=>u.id===actor.id)?.sessionVersion!==actor.sessionVersion) throw denied();
     const before=accessDraft(users,actor.id,targetId);
     if (action==='staff-read') return before;

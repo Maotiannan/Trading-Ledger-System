@@ -203,3 +203,25 @@ its inverse on that restore. Verify the original audits, other customers, docume
 ownership, amounts and attachment references remain unchanged. Abort on drift.
 Record corrective audits atomically; rollback must match the original receipt
 and unchanged post-state, not replace the live database. No new storage scope.
+
+### Collaboration identity
+
+The complete MySQL snapshot must retain User.collaborationExplicit,
+collaborationFactory, collaborationLegacyId and collaborationLogin (including
+both unique indexes), the management hierarchy, status and sessionVersion.
+Include collaboration.session.v1, collaboration.create.v1 and
+collaboration.mapping.v1 in MutationIntent together with AuditLog. No new
+upload path. Keep the independent service secret in the protected deployment
+configuration, never in the mapping or in a test fixture.
+
+Before cutover, capture a consistent full DB and uploads point; verify checksums
+and restore into an isolated empty database and file tree. Compare pre-existing
+column digests, financial totals and file references before and after the
+additive migration. Check defaults false/false/null/null, old access unchanged,
+factory restrictions, uniqueness, disabled states, actor mappings, receipts
+and retained revocations. Compare the counterpart's history, authors, modules,
+factory bindings and attachment counts by verified IDs, not display names.
+Use synthetic identities only for login drills. Stop on unexplained differences.
+After a restore invalidate sessions issued after the recovery point and reconcile
+newer revocations before opening either caller. For staged rollback see the
+[collaboration identity runbook](../integrations/collaboration-staff.md).

@@ -32,6 +32,13 @@
 https://ledger-link:8443 {
 	tls internal
 	header Cache-Control no-store
+	@wrong_collaboration_path {
+		header X-Collaboration-Session *
+		not path /api/integrations/mucont/v1/staff/collaborationIntrospect
+	}
+	handle @wrong_collaboration_path {
+		respond 403
+	}
 	@wrong_delegation_path {
 		header X-Staff-Delegation *
 		not path /api/integrations/mucont/v1/staff/introspect /api/integrations/mucont/v1/staff/customers /api/integrations/mucont/v1/staff/customerDetail
@@ -45,7 +52,7 @@ https://ledger-link:8443 {
 		header !Cookie
 		header !Origin
 		header !Sec-Fetch-Site
-		expression (method('POST') && {http.request.orig_uri}.matches('^/api/integrations/(mucont/v1/staff/(login|password|delegationCreate|delegationRevoke|introspect|logout|directory|customers|customerDetail|orderConflicts|prepaymentPreview|handoverAuthority)|mucont/v1/invoice-cancellations/(preview|commit|receipt)|mucont/v[123]/invoice-generations|mucont/v[23]/(prepayments/preview|prepayment-plans(/[A-Za-z0-9_-]+/release)?)|collaboration/v2/credit-records/[A-Za-z0-9_-]+/writeback)$')) || (method('GET') && {http.request.orig_uri}.matches('^/api/integrations/(collaboration/v2/credit-records/[A-Za-z0-9_-]+|mucont/v[23]/prepayment-plans(/[A-Za-z0-9_-]+|[?]requestId=([A-Za-z0-9._~-]|%[A-Fa-f0-9]{2})+))$'))
+		expression (method('POST') && {http.request.orig_uri}.matches('^/api/integrations/(mucont/v1/staff/(login|password|delegationCreate|delegationRevoke|introspect|logout|directory|customers|customerDetail|orderConflicts|prepaymentPreview|handoverAuthority|collaborationIntrospect)|mucont/v1/invoice-cancellations/(preview|commit|receipt)|mucont/v[123]/invoice-generations|mucont/v[23]/(prepayments/preview|prepayment-plans(/[A-Za-z0-9_-]+/release)?)|collaboration/v2/credit-records/[A-Za-z0-9_-]+/writeback)$')) || (method('GET') && {http.request.orig_uri}.matches('^/api/integrations/(collaboration/v2/credit-records/[A-Za-z0-9_-]+|mucont/v[23]/prepayment-plans(/[A-Za-z0-9_-]+|[?]requestId=([A-Za-z0-9._~-]|%[A-Fa-f0-9]{2})+))$'))
 	}
 	handle @allowed {
 		import restricted_proxy app:3000

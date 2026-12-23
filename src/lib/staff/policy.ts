@@ -14,9 +14,10 @@ export const policySchema = z.object({
 
 export const staffSelect = {
   id:true, name:true, role:true, level:true, parentId:true, disabledAt:true,
-  ledgerAccess:true, contAccess:true, sessionVersion:true, staffPolicy:true,
+  ledgerAccess:true, contAccess:true, sessionVersion:true, staffPolicy:true, collaborationFactory:true,
 } satisfies Prisma.UserSelect;
-export type Staff = Prisma.UserGetPayload<{select:typeof staffSelect}>;
+type StaffRow = Prisma.UserGetPayload<{select:typeof staffSelect}>;
+export type Staff = Omit<StaffRow,'collaborationFactory'> & {collaborationFactory?:boolean};
 export function roleFeatures(role: UserRole) {
   return resources.flatMap(key => {
     const actions = ['read'];
@@ -49,7 +50,8 @@ export function directory(users: Staff[]) {
 }
 
 export function staffSnapshot(users: Staff[], userId: string) {
-  return siteSnapshot(users, userId, 'contAccess');
+  // Factory identities are centrally managed, never employees or business owners in Cont.
+  return siteSnapshot(users.filter(u=>!u.collaborationFactory), userId, 'contAccess');
 }
 
 export function ledgerSnapshot(users: Staff[], userId: string) {
@@ -114,7 +116,7 @@ export function directoryOptions(users: Staff[], viewer: StaffSnapshot, search: 
   if (managedOwnerId && !viewer.ownerVisibleIds.includes(managedOwnerId)) return null;
   const { ancestors } = directory(users);
   const term = search.trim().toLowerCase();
-  return users.filter(u => !managedOwnerId || ancestors.get(u.id)?.includes(managedOwnerId))
+  return users.filter(u => !u.collaborationFactory && (!managedOwnerId || ancestors.get(u.id)?.includes(managedOwnerId)))
     .map(u => ({ userId: u.id, displayName: u.name || u.id,
       eligible: u.contAccess && !u.disabledAt && ancestors.has(u.id) }))
     .filter(u => u.displayName.toLowerCase().includes(term));

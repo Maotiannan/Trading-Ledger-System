@@ -13,9 +13,23 @@ export type ApiModule = {
 
 export const apiCatalog: ApiModule[] = [
   {
+    endpoint: "/api/integrations/collaboration/v1/staff/{action}",
+    description: "Separate server credential and current collaboration session. No browser or financial access.",
+    actions: [
+      { action: "login", method: "POST", description: "Sign in by central login or verified legacy username" },
+      { action: "introspect", method: "POST", description: "Read live collaboration identity and scope" },
+      { action: "logout", method: "POST", description: "Revoke only this collaboration session" },
+      { action: "password", method: "POST", description: "Change own password and revoke all sessions" },
+      { action: "create", method: "POST", description: "Create collaboration-only subordinate" },
+      { action: "directory", method: "POST", description: "List managed collaboration users" },
+      { action: "handoverAuthority", method: "POST", description: "Validate hierarchy for a local handover" },
+    ],
+  },
+  {
     endpoint: "/api/integrations/mucont/v1/staff/{action}",
     description: "Private staff service. Delegated access only for introspect, customers and customerDetail.",
     actions: [
+      { action: "collaborationIntrospect", method: "POST", description: "Verify collaboration identity and existing Cont customer scope without issuing a staff session" },
       { action: "delegationCreate", method: "POST", description: "Create an expiring read delegation for the current staff session owner" },
       { action: "delegationRevoke", method: "POST", description: "Revoke a delegation as its owner or a level-1 administrator" },
     ],

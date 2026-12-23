@@ -1,3 +1,4 @@
+import { confirmCollaboration } from '@/lib/staff/collaboration';
 import { buyerListFields, buyerListSelect, buyerProfile, buyerProfileSelect } from '@/lib/integrations/mucont-customer-service';
 import { normalizeOrderIdentifier } from '@/lib/order-name-kernel';
 import { isApiError } from '@/lib/api-error';
@@ -28,6 +29,8 @@ const headers = {'Cache-Control':'no-store'};
 
 async function handle(request: NextRequest, action:string) {
   authenticateService(request.headers.get('authorization'));
+  if (action==='collaborationIntrospect') return confirmCollaboration(request);
+  if (request.headers.has('x-collaboration-session')) throw new StaffDenied();
   const delegation = request.headers.get('x-staff-delegation');
   const session = request.headers.get('x-staff-session');
   if (delegation !== null || action === 'delegationCreate' || action === 'delegationRevoke') {

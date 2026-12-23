@@ -8,6 +8,7 @@ https://ledger-link:8444 {
 		header !Cookie
 		header !Origin
 		header !Sec-Fetch-Site
+		header !X-Collaboration-Session
 		header !X-Staff-Session
 		header !X-Staff-Delegation
 		header !X-Staff-Owner-Id

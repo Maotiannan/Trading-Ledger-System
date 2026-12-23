@@ -63,7 +63,7 @@ export function LoginPage() {
               <Input
                 id="ledger-login-email-field"
                 name="ledger-login-email-field"
-                type="email"
+                type="text" autoCapitalize="none" spellCheck={false}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder=""

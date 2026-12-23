@@ -42,7 +42,7 @@ export function UserList({
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>{tx('邮箱', 'Email')}</TableHead>
+              <TableHead>{tx('邮箱或用户名', 'Email or username')}</TableHead>
               <TableHead>{tx('姓名', 'Name')}</TableHead>
               <TableHead>{tx('角色', 'Role')}</TableHead>
               <TableHead>{tx('层级', 'Level')}</TableHead>
@@ -61,7 +61,7 @@ export function UserList({
                     <select
                       className="border rounded-md px-2 py-1 text-sm"
                       value={row.role}
-                      disabled={isProtectedPrimaryAdmin(row) || !canManageTarget(row)}
+                      disabled={row.collaborationFactory || isProtectedPrimaryAdmin(row) || !canManageTarget(row)}
                       onChange={(e) => onChangeRole(row.id, e.target.value as 'USER' | 'SALES' | 'ADMIN')}
                     >
                       <option value="ADMIN">ADMIN</option>
@@ -82,7 +82,7 @@ export function UserList({
                 <TableCell>{formatAppDate(row.createdAt)}</TableCell>
                 <TableCell>
                   {isAdmin && onAccess && row.ledgerAccess !== undefined && <Button size="sm" variant="outline" onClick={()=>onAccess(row)}>
-                    {tx('权限','Access')} · {[row.ledgerAccess!==false?'Ledger':'',row.contAccess?'Cont':''].filter(Boolean).join(' / ')}
+                    {tx('权限','Access')} · {[row.ledgerAccess!==false?'Ledger':'',row.contAccess?'Cont':'',row.collaborationFactory?tx('协作 · 工厂','Collab · Factory'):row.collaborationExplicit?tx('协作','Collab'):row.contAccess?tx('协作 · 随附','Collab · Included'):''].filter(Boolean).join(' / ')}
                   </Button>}
                   <Button size="sm" variant="ghost" onClick={() => onResetPassword(row.id)} title={tx('重置密码', 'Reset password')} disabled={!canManageTarget(row)}>
                     <Key className="h-4 w-4" />

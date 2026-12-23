@@ -1,0 +1,690 @@
+{
+  "snapshots": [
+    {
+      "userId": "staff-a",
+      "username": "staff-a",
+      "displayName": "staff-a",
+      "role": "USER",
+      "level": 4,
+      "parentId": "manager",
+      "principalType": "INTERNAL",
+      "legacyUserId": null,
+      "active": true,
+      "version": "collaboration.staff.v1",
+      "ledgerAccess": false,
+      "contAccess": true,
+      "collaborationExplicit": false,
+      "collaborationAccess": true,
+      "sessionVersion": 1,
+      "directoryRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "ownerVisibleIds": [
+        "staff-a"
+      ]
+    },
+    {
+      "userId": "staff-b",
+      "username": "staff-b",
+      "displayName": "staff-b",
+      "role": "USER",
+      "level": 4,
+      "parentId": "manager",
+      "principalType": "INTERNAL",
+      "legacyUserId": null,
+      "active": true,
+      "version": "collaboration.staff.v1",
+      "ledgerAccess": false,
+      "contAccess": true,
+      "collaborationExplicit": false,
+      "collaborationAccess": true,
+      "sessionVersion": 1,
+      "directoryRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "ownerVisibleIds": [
+        "staff-b"
+      ]
+    },
+    {
+      "userId": "documents",
+      "username": "documents",
+      "displayName": "documents",
+      "role": "USER",
+      "level": 4,
+      "parentId": "manager",
+      "principalType": "INTERNAL",
+      "legacyUserId": "legacy-documents",
+      "active": true,
+      "version": "collaboration.staff.v1",
+      "ledgerAccess": false,
+      "contAccess": false,
+      "collaborationExplicit": true,
+      "collaborationAccess": true,
+      "sessionVersion": 1,
+      "directoryRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "ownerVisibleIds": [
+        "documents"
+      ]
+    },
+    {
+      "userId": "factory",
+      "username": "factory",
+      "displayName": "factory",
+      "role": "USER",
+      "level": 4,
+      "parentId": "manager",
+      "principalType": "FACTORY",
+      "legacyUserId": "legacy-factory",
+      "active": true,
+      "version": "collaboration.staff.v1",
+      "ledgerAccess": false,
+      "contAccess": false,
+      "collaborationExplicit": true,
+      "collaborationAccess": true,
+      "sessionVersion": 1,
+      "directoryRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "ownerVisibleIds": []
+    },
+    {
+      "userId": "manager",
+      "username": "manager",
+      "displayName": "manager",
+      "role": "ADMIN",
+      "level": 2,
+      "parentId": "root",
+      "principalType": "INTERNAL",
+      "legacyUserId": "legacy-manager",
+      "active": true,
+      "version": "collaboration.staff.v1",
+      "ledgerAccess": true,
+      "contAccess": true,
+      "collaborationExplicit": false,
+      "collaborationAccess": true,
+      "sessionVersion": 1,
+      "directoryRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "ownerVisibleIds": [
+        "staff-a",
+        "staff-b",
+        "documents",
+        "manager"
+      ]
+    }
+  ],
+  "contIntrospection": [
+    {
+      "userId": "staff-a",
+      "username": "staff-a",
+      "displayName": "staff-a",
+      "role": "USER",
+      "level": 4,
+      "parentId": "manager",
+      "principalType": "INTERNAL",
+      "legacyUserId": null,
+      "active": true,
+      "version": "collaboration.staff.v1",
+      "ledgerAccess": false,
+      "contAccess": true,
+      "collaborationExplicit": false,
+      "collaborationAccess": true,
+      "sessionVersion": 1,
+      "directoryRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "ownerVisibleIds": [
+        "staff-a"
+      ],
+      "contStaff": {
+        "version": "staff.v1",
+        "userId": "staff-a",
+        "displayName": "staff-a",
+        "role": "USER",
+        "level": 4,
+        "parentId": "manager",
+        "sessionVersion": 1,
+        "ledgerAccess": false,
+        "contAccess": true,
+        "ownerVisibleIds": [
+          "staff-a"
+        ],
+        "directoryRevision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "features": [
+          "productCategory.read",
+          "factory.read",
+          "piTemplate.read",
+          "contractTemplate.read",
+          "packingTemplate.read",
+          "letterhead.read",
+          "seal.read",
+          "product.read",
+          "customer.read",
+          "pi.read",
+          "contract.read",
+          "packing.read",
+          "worklist.read",
+          "shipment.read",
+          "invoice.read",
+          "billOfLading.read"
+        ],
+        "visibility": {
+          "productCategory": {
+            "global": "ALL",
+            "branches": {}
+          },
+          "factory": {
+            "global": "ALL",
+            "branches": {}
+          },
+          "piTemplate": {
+            "global": "ALL",
+            "branches": {}
+          },
+          "contractTemplate": {
+            "global": "ALL",
+            "branches": {}
+          },
+          "packingTemplate": {
+            "global": "ALL",
+            "branches": {}
+          },
+          "letterhead": {
+            "global": "ALL",
+            "branches": {}
+          },
+          "seal": {
+            "global": "ALL",
+            "branches": {}
+          },
+          "product": {
+            "global": "OWNER_UP",
+            "branches": {}
+          },
+          "customer": {
+            "global": "OWNER_UP",
+            "branches": {}
+          },
+          "pi": {
+            "global": "OWNER_UP",
+            "branches": {}
+          },
+          "contract": {
+            "global": "OWNER_UP",
+            "branches": {}
+          },
+          "packing": {
+            "global": "OWNER_UP",
+            "branches": {}
+          },
+          "worklist": {
+            "global": "OWNER_UP",
+            "branches": {}
+          },
+          "shipment": {
+            "global": "OWNER_UP",
+            "branches": {}
+          },
+          "invoice": {
+            "global": "OWNER_UP",
+            "branches": {}
+          },
+          "billOfLading": {
+            "global": "OWNER_UP",
+            "branches": {}
+          },
+          "finance": {
+            "global": "OWNER_UP",
+            "branches": {}
+          }
+        },
+        "ancestorIds": [
+          "manager",
+          "root"
+        ],
+        "branchId": "manager",
+        "branchIdsByOwner": {
+          "staff-a": "manager",
+          "staff-b": "manager",
+          "documents": "manager",
+          "manager": "manager",
+          "root": "root"
+        }
+      },
+      "customerIds": [
+        "customer-a"
+      ]
+    },
+    {
+      "userId": "staff-b",
+      "username": "staff-b",
+      "displayName": "staff-b",
+      "role": "USER",
+      "level": 4,
+      "parentId": "manager",
+      "principalType": "INTERNAL",
+      "legacyUserId": null,
+      "active": true,
+      "version": "collaboration.staff.v1",
+      "ledgerAccess": false,
+      "contAccess": true,
+      "collaborationExplicit": false,
+      "collaborationAccess": true,
+      "sessionVersion": 1,
+      "directoryRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "ownerVisibleIds": [
+        "staff-b"
+      ],
+      "contStaff": {
+        "version": "staff.v1",
+        "userId": "staff-b",
+        "displayName": "staff-b",
+        "role": "USER",
+        "level": 4,
+        "parentId": "manager",
+        "sessionVersion": 1,
+        "ledgerAccess": false,
+        "contAccess": true,
+        "ownerVisibleIds": [
+          "staff-b"
+        ],
+        "directoryRevision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "features": [
+          "productCategory.read",
+          "factory.read",
+          "piTemplate.read",
+          "contractTemplate.read",
+          "packingTemplate.read",
+          "letterhead.read",
+          "seal.read",
+          "product.read",
+          "customer.read",
+          "pi.read",
+          "contract.read",
+          "packing.read",
+          "worklist.read",
+          "shipment.read",
+          "invoice.read",
+          "billOfLading.read"
+        ],
+        "visibility": {
+          "productCategory": {
+            "global": "ALL",
+            "branches": {}
+          },
+          "factory": {
+            "global": "ALL",
+            "branches": {}
+          },
+          "piTemplate": {
+            "global": "ALL",
+            "branches": {}
+          },
+          "contractTemplate": {
+            "global": "ALL",
+            "branches": {}
+          },
+          "packingTemplate": {
+            "global": "ALL",
+            "branches": {}
+          },
+          "letterhead": {
+            "global": "ALL",
+            "branches": {}
+          },
+          "seal": {
+            "global": "ALL",
+            "branches": {}
+          },
+          "product": {
+            "global": "OWNER_UP",
+            "branches": {}
+          },
+          "customer": {
+            "global": "OWNER_UP",
+            "branches": {}
+          },
+          "pi": {
+            "global": "OWNER_UP",
+            "branches": {}
+          },
+          "contract": {
+            "global": "OWNER_UP",
+            "branches": {}
+          },
+          "packing": {
+            "global": "OWNER_UP",
+            "branches": {}
+          },
+          "worklist": {
+            "global": "OWNER_UP",
+            "branches": {}
+          },
+          "shipment": {
+            "global": "OWNER_UP",
+            "branches": {}
+          },
+          "invoice": {
+            "global": "OWNER_UP",
+            "branches": {}
+          },
+          "billOfLading": {
+            "global": "OWNER_UP",
+            "branches": {}
+          },
+          "finance": {
+            "global": "OWNER_UP",
+            "branches": {}
+          }
+        },
+        "ancestorIds": [
+          "manager",
+          "root"
+        ],
+        "branchId": "manager",
+        "branchIdsByOwner": {
+          "staff-a": "manager",
+          "staff-b": "manager",
+          "documents": "manager",
+          "manager": "manager",
+          "root": "root"
+        }
+      },
+      "customerIds": [
+        "customer-b"
+      ]
+    },
+    {
+      "userId": "documents",
+      "username": "documents",
+      "displayName": "documents",
+      "role": "USER",
+      "level": 4,
+      "parentId": "manager",
+      "principalType": "INTERNAL",
+      "legacyUserId": "legacy-documents",
+      "active": true,
+      "version": "collaboration.staff.v1",
+      "ledgerAccess": false,
+      "contAccess": false,
+      "collaborationExplicit": true,
+      "collaborationAccess": true,
+      "sessionVersion": 1,
+      "directoryRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "ownerVisibleIds": [
+        "documents"
+      ],
+      "contStaff": null,
+      "customerIds": []
+    },
+    {
+      "userId": "factory",
+      "username": "factory",
+      "displayName": "factory",
+      "role": "USER",
+      "level": 4,
+      "parentId": "manager",
+      "principalType": "FACTORY",
+      "legacyUserId": "legacy-factory",
+      "active": true,
+      "version": "collaboration.staff.v1",
+      "ledgerAccess": false,
+      "contAccess": false,
+      "collaborationExplicit": true,
+      "collaborationAccess": true,
+      "sessionVersion": 1,
+      "directoryRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "ownerVisibleIds": [],
+      "contStaff": null,
+      "customerIds": []
+    },
+    {
+      "userId": "manager",
+      "username": "manager",
+      "displayName": "manager",
+      "role": "ADMIN",
+      "level": 2,
+      "parentId": "root",
+      "principalType": "INTERNAL",
+      "legacyUserId": "legacy-manager",
+      "active": true,
+      "version": "collaboration.staff.v1",
+      "ledgerAccess": true,
+      "contAccess": true,
+      "collaborationExplicit": false,
+      "collaborationAccess": true,
+      "sessionVersion": 1,
+      "directoryRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "ownerVisibleIds": [
+        "staff-a",
+        "staff-b",
+        "documents",
+        "manager"
+      ],
+      "contStaff": {
+        "version": "staff.v1",
+        "userId": "manager",
+        "displayName": "manager",
+        "role": "ADMIN",
+        "level": 2,
+        "parentId": "root",
+        "sessionVersion": 1,
+        "ledgerAccess": true,
+        "contAccess": true,
+        "ownerVisibleIds": [
+          "staff-a",
+          "staff-b",
+          "documents",
+          "manager"
+        ],
+        "directoryRevision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "features": [
+          "productCategory.read",
+          "productCategory.write",
+          "productCategory.issue",
+          "factory.read",
+          "factory.write",
+          "factory.issue",
+          "piTemplate.read",
+          "piTemplate.write",
+          "piTemplate.issue",
+          "contractTemplate.read",
+          "contractTemplate.write",
+          "contractTemplate.issue",
+          "packingTemplate.read",
+          "packingTemplate.write",
+          "packingTemplate.issue",
+          "letterhead.read",
+          "letterhead.write",
+          "letterhead.issue",
+          "seal.read",
+          "seal.write",
+          "seal.issue",
+          "product.read",
+          "product.write",
+          "product.issue",
+          "customer.read",
+          "customer.write",
+          "customer.issue",
+          "pi.read",
+          "pi.write",
+          "pi.issue",
+          "contract.read",
+          "contract.write",
+          "contract.issue",
+          "packing.read",
+          "packing.write",
+          "packing.issue",
+          "worklist.read",
+          "worklist.write",
+          "worklist.issue",
+          "shipment.read",
+          "shipment.write",
+          "shipment.issue",
+          "invoice.read",
+          "invoice.write",
+          "invoice.issue",
+          "billOfLading.read",
+          "billOfLading.write",
+          "billOfLading.issue",
+          "finance.read",
+          "finance.write",
+          "finance.issue"
+        ],
+        "visibility": {
+          "productCategory": {
+            "global": "ALL",
+            "branches": {}
+          },
+          "factory": {
+            "global": "ALL",
+            "branches": {}
+          },
+          "piTemplate": {
+            "global": "ALL",
+            "branches": {}
+          },
+          "contractTemplate": {
+            "global": "ALL",
+            "branches": {}
+          },
+          "packingTemplate": {
+            "global": "ALL",
+            "branches": {}
+          },
+          "letterhead": {
+            "global": "ALL",
+            "branches": {}
+          },
+          "seal": {
+            "global": "ALL",
+            "branches": {}
+          },
+          "product": {
+            "global": "OWNER_UP",
+            "branches": {}
+          },
+          "customer": {
+            "global": "OWNER_UP",
+            "branches": {}
+          },
+          "pi": {
+            "global": "OWNER_UP",
+            "branches": {}
+          },
+          "contract": {
+            "global": "OWNER_UP",
+            "branches": {}
+          },
+          "packing": {
+            "global": "OWNER_UP",
+            "branches": {}
+          },
+          "worklist": {
+            "global": "OWNER_UP",
+            "branches": {}
+          },
+          "shipment": {
+            "global": "OWNER_UP",
+            "branches": {}
+          },
+          "invoice": {
+            "global": "OWNER_UP",
+            "branches": {}
+          },
+          "billOfLading": {
+            "global": "OWNER_UP",
+            "branches": {}
+          },
+          "finance": {
+            "global": "OWNER_UP",
+            "branches": {}
+          }
+        },
+        "ancestorIds": [
+          "root"
+        ],
+        "branchId": "manager",
+        "branchIdsByOwner": {
+          "staff-a": "manager",
+          "staff-b": "manager",
+          "documents": "manager",
+          "manager": "manager",
+          "root": "root"
+        }
+      },
+      "customerIds": [
+        "customer-a",
+        "customer-b"
+      ]
+    }
+  ],
+  "directory": {
+    "directoryRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "users": [
+      {
+        "userId": "staff-a",
+        "username": "staff-a",
+        "displayName": "staff-a",
+        "role": "USER",
+        "level": 4,
+        "parentId": "manager",
+        "principalType": "INTERNAL",
+        "legacyUserId": null,
+        "active": true
+      },
+      {
+        "userId": "staff-b",
+        "username": "staff-b",
+        "displayName": "staff-b",
+        "role": "USER",
+        "level": 4,
+        "parentId": "manager",
+        "principalType": "INTERNAL",
+        "legacyUserId": null,
+        "active": true
+      },
+      {
+        "userId": "documents",
+        "username": "documents",
+        "displayName": "documents",
+        "role": "USER",
+        "level": 4,
+        "parentId": "manager",
+        "principalType": "INTERNAL",
+        "legacyUserId": "legacy-documents",
+        "active": true
+      },
+      {
+        "userId": "factory",
+        "username": "factory",
+        "displayName": "factory",
+        "role": "USER",
+        "level": 4,
+        "parentId": "manager",
+        "principalType": "FACTORY",
+        "legacyUserId": "legacy-factory",
+        "active": true
+      },
+      {
+        "userId": "manager",
+        "username": "manager",
+        "displayName": "manager",
+        "role": "ADMIN",
+        "level": 2,
+        "parentId": "root",
+        "principalType": "INTERNAL",
+        "legacyUserId": "legacy-manager",
+        "active": true
+      }
+    ]
+  },
+  "handoverAuthority": {
+    "fromUserId": "staff-a",
+    "toUserId": "staff-b"
+  },
+  "login": {
+    "username": "staff-a",
+    "password": "<synthetic>"
+  },
+  "create": {
+    "username": "new-user",
+    "password": "<synthetic>",
+    "role": "USER",
+    "principalType": "FACTORY",
+    "displayName": "Example",
+    "requestId": "example-0001"
+  }
+}

@@ -51,7 +51,10 @@ export function AccessDialog({target,users,tx,close,reload}:{target:User;users:U
       {error && <p role="alert">{error}</p>}
       {draft && settings && <fieldset disabled={busy} className="space-y-3">
         {draft.canEditAccount && <div className="flex flex-wrap gap-4">
-          {(['ledgerAccess','contAccess'] as const).map(site=><label key={site}><input type="checkbox" checked={settings[site]} onChange={e=>change({[site]:e.target.checked})}/> {site==='ledgerAccess'?'MuLedger':'MuCont'}</label>)}
+          {(['ledgerAccess','contAccess','collaborationExplicit'] as const).map(site=><label key={site}><input type="checkbox" disabled={draft.factory || (site==='collaborationExplicit' && !draft.canGrantCollaboration)} checked={settings[site]} onChange={e=>change({[site]:e.target.checked})}/> {site==='collaborationExplicit'?tx('独立协作权限','Independent collaboration'):site==='ledgerAccess'?'MuLedger':'MuCont'}</label>)}
+          <p className="w-full text-sm">{draft.factory?tx('外部工厂仅可使用协作系统','Factory: collaboration only'):
+            settings.contAccess?tx('随 MuCont 开通协作。独立授权在撤销 MuCont 后保留。','MuCont includes collaboration. Independent access survives revocation of MuCont.'):
+            settings.collaborationExplicit?tx('协作已独立开通','Independent collaboration access'):tx('协作未开通','No collaboration access')}</p>
           <label>{tx('上级','Manager')} <select value={settings.parentId??''} onChange={e=>change({parentId:e.target.value})}>
             {users.filter(u=>!u.disabledAt && (u.level??4)<(target.level??4)).map(u=><option key={u.id} value={u.id}>{u.name||u.email}</option>)}
           </select></label>
@@ -77,7 +80,7 @@ export function AccessDialog({target,users,tx,close,reload}:{target:User;users:U
         </div>)}
       </fieldset>}
       <DialogFooter><Button variant="outline" disabled={busy} onClick={close}>{tx('取消','Cancel')}</Button>
-        <Button disabled={!draft||busy} onClick={submit}>{ready?tx('确认保存','Confirm save'):tx('预览','Preview')}</Button></DialogFooter>
+        <Button disabled={!draft||busy||(!settings?.ledgerAccess && !settings?.contAccess && !settings?.collaborationExplicit)} onClick={submit}>{ready?tx('确认保存','Confirm save'):tx('预览','Preview')}</Button></DialogFooter>
     </DialogContent>
   </Dialog>
 }

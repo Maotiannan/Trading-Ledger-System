@@ -89,7 +89,7 @@ export async function listManagedUsers(currentUser: CurrentUser) {
       parentId: true,
       createdAt: true,
       createdById: true,
-      disabledAt: true, ledgerAccess: true, contAccess: true, sessionVersion: true,
+      disabledAt: true, ledgerAccess: true, contAccess: true, collaborationExplicit:true, collaborationFactory:true, sessionVersion: true,
     },
     orderBy: { createdAt: 'desc' },
   });
@@ -105,7 +105,7 @@ export async function listManagedUsers(currentUser: CurrentUser) {
     },
   });
 
-  const data = users.map(({ ledgerAccess, contAccess, sessionVersion, ...user }) =>
-    scope.ownerVisibleIds.has(user.id) ? { ...user, ledgerAccess, contAccess, sessionVersion } : user);
+  const data = users.map(({ ledgerAccess, contAccess, collaborationExplicit, collaborationFactory, sessionVersion, ...user }) =>
+    scope.ownerVisibleIds.has(user.id) ? { ...user, ledgerAccess, contAccess, collaborationExplicit, collaborationFactory, sessionVersion } : user);
   return { data, message: `用户列表已加载，共 ${users.length} 个账号` };
 }

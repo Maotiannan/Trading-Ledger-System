@@ -11,7 +11,7 @@
   "login": {
     "title": "收汇管理系统",
     "subtitle": "请登录以继续",
-    "email": "邮箱",
+    "email": "邮箱或用户名",
     "password": "密码",
     "submit": "登录",
     "loginFailed": "登录失败",

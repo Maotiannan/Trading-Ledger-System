@@ -91,6 +91,7 @@ type DashboardReleasedInvoice = {
   outstanding: number;
   orders: Array<{
     orderId: string;
+    pendingDue?:number;
     orderNo: string;
     amount: number;
     outstanding: number;
@@ -959,7 +960,7 @@ function DashboardContent() {
                 <TableBody>
                   {(selectedReleasedInvoice?.orders ?? []).map((order) => (
                     <TableRow key={order.orderId}>
-                      <TableCell className="font-medium">{formatOrderNameDisplay(order.orderNo)}</TableCell>
+                      <TableCell className="font-medium">{formatOrderNameDisplay(order.orderNo)}{order.pendingDue ? <span className="block text-xs text-amber-900 dark:text-amber-300">{tx('转移审批中','Pending approval')} · {formatUsdAmount(order.pendingDue)}</span>:null}</TableCell>
                       <TableCell>{formatUsdAmount(order.amount)}</TableCell>
                       <TableCell className="font-medium text-red-600">{formatUsdAmount(order.outstanding)}</TableCell>
                     </TableRow>

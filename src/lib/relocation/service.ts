@@ -23,6 +23,7 @@ import {
   zero,
   type Book,
 } from './book';
+import { adjustPayments, approvedBy, reviewContext, type Review } from './review';
 import { distribute } from './portions';
 
 const id = z.string().min(1).max(191);
@@ -39,16 +40,26 @@ const change = z.object({ orderId: id, proposal, note: z.string().trim().max(500
 const input = z.discriminatedUnion('action', [
   change.extend({ action: z.literal('preview') }),
   change.extend({ action: z.literal('submit'), requestId: z.string().uuid(), revision: id }),
-  z.object({ action: z.enum(['approve', 'reject']), requestId: id }),
+  z.object({
+    action: z.enum(['approve', 'reject']),
+    requestId: id,
+    reviewRevision: id.optional(),
+    assignments: z.record(id, id).default({}),
+  }),
 ]);
 type Plan = z.infer<typeof proposal>;
-type Stored = { proposal: Plan; note: string };
+export type Stored = {
+  proposal: Plan;
+  note: string;
+  baseline?: { receipts: string[]; originalId: string; invoiceId: string; orderNo: string; postRevision?: string };
+};
 
 async function check(tx: Tx, user: CurrentUser, book: Book, plan: Plan) {
   const { order, shares, payments, customer, view } = book;
   if (view.blocked) conflict('存在待签、审批、冻结或转款 / Pending signatures, review, holds or transfers');
   const original = shares[0];
   const undo = plan.kind === 'REVOKE' ? order.relocations.find((m) => m.id === plan.moveId) : null;
+  if (undo?.pendingMode) conflict('请先处理待审批申请 / Review the pending request first');
   const match =
     plan.kind === 'MATCH'
       ? order.attributedPayments.find((p) => p.id === plan.partId && !p.relocationId && p.kind !== 'ORIGINAL')
@@ -56,26 +67,42 @@ async function check(tx: Tx, user: CurrentUser, book: Book, plan: Plan) {
   const customerId = plan.kind === 'REVOKE' ? undo?.customerId : plan.customerId;
   if (!customerId || (customerId === customer.id && !match)) conflict();
   const recipient = await tx.customer.findFirst({
-    where: { id: customerId, ...await customerAccessWhere(user, tx) },
+    where: { id: customerId, ...(await customerAccessWhere(user, tx)) },
     select: profile,
   });
   if (!recipient) denied();
   const eligible = new Set(view.receipts.filter((p) => p.eligible).map((p) => p.id));
   const selected = payments.filter(
-    (p) => eligible.has(p.r.id) && (plan.kind === 'ALL' || (plan.kind === 'PAID' && plan.receiptIds.includes(p.r.id))),
+    (p) =>
+      eligible.has(p.r.id) && (plan.kind === 'ALL' || (plan.kind === 'PAID' && plan.receiptIds.includes(p.r.id))),
   );
   if (plan.kind === 'PAID' && selected.length !== plan.receiptIds.length) conflict();
   let paid = addMoney(selected.map((p) => p.original));
   if (plan.kind === 'ALL' && !paid.eq(original.paid))
     conflict('有部分付款已经改变归属，请先撤销相关转移 / Revoke existing payment relocations first');
   let due =
-    plan.kind === 'PART' ? toDecimal(plan.amount) : plan.kind === 'UNPAID' || plan.kind === 'ALL' ? original.due : zero;
+    plan.kind === 'PART'
+      ? toDecimal(plan.amount)
+      : plan.kind === 'UNPAID' || plan.kind === 'ALL'
+        ? original.due
+        : zero;
   let returned = zero;
   if (undo) {
     paid = addMoney(undo.payments.map((p) => p.amount));
     returned = addMoney(undo.payments.filter((p) => p.kind !== 'INHERITED').map((p) => p.amount));
     due = undo.amount.minus(paid);
   } else if (match) {
+    if (
+      customerId !== customer.id &&
+      distribute(
+        order.relocations.filter((m) => !m.pendingMode),
+        customerId,
+        match.amount,
+      ).remainder.gt(0)
+    )
+      conflict('待审批份额不能匹配旧款 / Approve the relocation before matching funds');
+    if ((match.allocationId || match.kind === 'PENDING_RETURN') && match.customerId !== customerId)
+      conflict('只能匹配原付款客户 / Match only to the original payer');
     const share = shares.find((s) => s.customerId === customerId);
     if (match.kind === 'EXCESS' && match.customerId !== customerId)
       conflict('多付只能抵扣付款人欠款 / Surplus belongs to the payer');
@@ -109,7 +136,8 @@ async function check(tx: Tx, user: CurrentUser, book: Book, plan: Plan) {
     targetAfter: (undo ? targetDue.minus(due) : match ? targetDue.minus(paid) : targetDue.plus(due)).toFixed(2),
     receipts: payments
       .filter(
-        (p) => selected.includes(p) || p.attribution.some((a) => a.id === match?.id || a.relocationId === undo?.id),
+        (p) =>
+          selected.includes(p) || p.attribution.some((a) => a.id === match?.id || a.relocationId === undo?.id),
       )
       .map((p) => p.r.receiptNo),
   };
@@ -130,6 +158,7 @@ async function apply(
   checked: Awaited<ReturnType<typeof check>>,
   requestId: string,
   actorId: string,
+  pendingMode?: string,
 ) {
   const { order, customer } = book;
   const orderId = order.id;
@@ -140,6 +169,10 @@ async function apply(
     for (const p of order.attributedPayments.filter((p) => p.relocationId === undo.id)) {
       await tx.orderPaymentAttribution.update({ where: { id: p.id, closedAt: null }, data: { closedAt: now } });
       if (p.kind === 'INHERITED') continue;
+      if (p.kind === 'LEGACY_PAYMENT') {
+        await parkPayment(tx, book, p, customerId);
+        continue;
+      }
       if (p.allocationId) {
         const a = order.paymentAllocations.find((a) => a.id === p.allocationId);
         if (!a || !a.amount.eq(p.amount) || a.planId) conflict();
@@ -161,21 +194,95 @@ async function apply(
     }
   } else if (match) {
     await tx.orderPaymentAttribution.update({ where: { id: match.id, closedAt: null }, data: { closedAt: now } });
-    if (customerId === customer.id) {
+    if (match.allocationId) {
+      const a = await tx.prepaymentAllocation.findUnique({
+        where: { id: match.allocationId },
+        include: { funding: true, credit: true },
+      });
+      if (
+        !a ||
+        a.orderId ||
+        a.planId ||
+        a.state !== 'RESERVED' ||
+        !a.funding.active ||
+        a.funding.receiptId !== match.receiptId ||
+        (a.credit.customerId !== customerId &&
+          !(
+            match.kind === 'PENDING_RETURN' &&
+            !a.credit.sourceId &&
+            a.funding.originalOrderId === orderId &&
+            a.funding.originalCustomerId === a.credit.customerId
+          )) ||
+        !a.amount.eq(amount)
+      )
+        conflict();
+      const split = distribute(
+        order.relocations.filter((m) => !m.pendingMode),
+        customerId,
+        amount,
+      );
+      if (split.remainder.gt(0)) conflict();
+      await tx.prepaymentAllocation.update({
+        where: { id: a.id, state: 'RESERVED' },
+        data: { state: 'RELEASED', releasedAt: now },
+      });
+      for (const item of split.rows) {
+        const allocation = await tx.prepaymentAllocation.create({
+          data: {
+            orderId,
+            creditId: a.creditId,
+            fundingId: a.fundingId,
+            amount: item.amount,
+            state: 'APPLIED',
+            appliedAt: now,
+            invoiceBatchId: order.mucontGroup?.invoiceBatchId,
+            billingGroupId: order.mucontGroup?.billingGroupId,
+          },
+        });
+        await tx.orderPaymentAttribution.create({
+          data: {
+            ...item,
+            orderId,
+            customerId,
+            receiptId: match.receiptId,
+            allocationId: allocation.id,
+            kind: match.kind === 'PENDING_RETURN' ? 'LEGACY_PAYMENT' : 'MATCHED',
+          },
+        });
+      }
+    } else if (customerId === customer.id) {
       await tx.orderPaymentAttribution.create({
         data: { orderId, customerId, receiptId: match.receiptId, amount, kind: 'ORIGINAL' },
       });
     } else {
-      const split = distribute(order.relocations, customerId, amount);
+      const split = distribute(
+        order.relocations.filter((m) => !m.pendingMode),
+        customerId,
+        amount,
+      );
       if (!split.remainder.eq(0)) conflict();
       for (const row of split.rows)
         await tx.orderPaymentAttribution.create({
-          data: { ...row, orderId, customerId, receiptId: match.receiptId, kind: 'MATCHED' },
+          data: {
+            ...row,
+            orderId,
+            customerId,
+            receiptId: match.receiptId,
+            kind: match.kind === 'PENDING_RETURN' ? 'LEGACY_PAYMENT' : 'MATCHED',
+          },
         });
     }
   } else {
     const move = await tx.orderRelocation.create({
-      data: { orderId, originalOrderId: orderId, originalCustomerId: customer.id, customerId, amount, requestId },
+      data: {
+        pendingMode,
+        orderId,
+        originalOrderId: orderId,
+        originalCustomerId: customer.id,
+        customerId,
+        amount,
+        requestId,
+      },
     });
     for (const p of selected)
       await tx.orderPaymentAttribution.create({
@@ -194,11 +301,10 @@ async function apply(
   await refreshInvoiceNotificationsInTransaction(tx, { actorId, invoiceId: order.invoiceId });
 }
 
-const approvedBy = (u: CurrentUser) => u.role === 'ADMIN' && [1, 2].includes(u.level);
 function response(r: OrderRelocationRequest) {
   return { requestId: r.id, status: r.status, preview: r.preview };
 }
-async function audit(tx: Tx, r: OrderRelocationRequest, user: CurrentUser) {
+async function audit(tx: Tx, r: OrderRelocationRequest, user: CurrentUser, decision?: object) {
   await recordAuditEventInTransaction(tx, {
     actorId: user.id,
     action: 'ORDER_RELOCATION',
@@ -211,11 +317,12 @@ async function audit(tx: Tx, r: OrderRelocationRequest, user: CurrentUser) {
       proposal: r.proposal,
       preview: r.preview,
       revision: r.revision,
+      decision,
     },
   });
   return response(r);
 }
-export async function decideRelocation(current: CurrentUser, raw: unknown) {
+export async function decideRelocation(actor: CurrentUser, raw: unknown) {
   const parsed = input.safeParse(raw);
   if (!parsed.success) conflict('请核对转移内容 / Invalid relocation request');
   const command = parsed.data;
@@ -223,8 +330,12 @@ export async function decideRelocation(current: CurrentUser, raw: unknown) {
     const orderId =
       'orderId' in command
         ? command.orderId
-        : (await tx.orderRelocationRequest.findUnique({ where: { id: command.requestId }, select: { orderId: true } }))
-            ?.orderId;
+        : (
+            await tx.orderRelocationRequest.findUnique({
+              where: { id: command.requestId },
+              select: { orderId: true },
+            })
+          )?.orderId;
     if (!orderId) denied();
     await lockOrderBalances(tx, [orderId]);
     // Re-read after waiting on the order: a concurrent submit/review may already have committed.
@@ -236,11 +347,11 @@ export async function decideRelocation(current: CurrentUser, raw: unknown) {
     await lockParticipants(
       tx,
       orderId,
-      [current.id, ...(prior ? [prior.requesterId] : [])],
+      [actor.id, ...(prior ? [prior.requesterId] : [])],
       plan && 'customerId' in plan ? plan.customerId : undefined,
     );
-    const user = await ledgerUser(tx, current.id);
-    if (current.sessionVersion !== undefined && current.sessionVersion !== user.sessionVersion) denied();
+    const user = await ledgerUser(tx, actor.id);
+    if (actor.sessionVersion !== undefined && actor.sessionVersion !== user.sessionVersion) denied();
     if ('orderId' in command) {
       const { orderId, proposal, note } = command;
 
@@ -250,7 +361,8 @@ export async function decideRelocation(current: CurrentUser, raw: unknown) {
           prior.orderId !== orderId ||
           prior.requesterId !== user.id ||
           prior.revision !== command.revision ||
-          fingerprint(prior.proposal) !== fingerprint({ proposal, note })
+          fingerprint([(prior.proposal as Stored).proposal, (prior.proposal as Stored).note]) !==
+            fingerprint([proposal, note])
         )
           conflict();
         return response(prior);
@@ -261,13 +373,20 @@ export async function decideRelocation(current: CurrentUser, raw: unknown) {
         return { status: 'PREVIEW', revision: checked.revision, preview: checked.preview };
       if (command.revision !== checked.revision) conflict();
       const direct = user.role === 'ADMIN' && user.level === 1;
+      const reserve = !direct && ['PART', 'ALL', 'UNPAID'].includes(proposal.kind);
+      const baseline = {
+        receipts: book.payments.map((p) => p.r.id),
+        originalId: book.customer.id,
+        invoiceId: book.order.invoiceId,
+        orderNo: book.order.orderNo,
+      };
       const row = await tx.orderRelocationRequest.create({
         data: {
           id: command.requestId,
           orderId,
           revision: command.revision,
           requesterId: user.id,
-          proposal: { proposal, note },
+          proposal: { proposal, note, baseline },
           preview: checked.preview,
           status: direct ? 'APPLIED' : 'PENDING',
           reviewerId: direct ? user.id : null,
@@ -275,27 +394,65 @@ export async function decideRelocation(current: CurrentUser, raw: unknown) {
         },
       });
       if (direct) await apply(tx, book, checked, row.id, user.id);
+      else {
+        if (reserve)
+          await apply(
+            tx,
+            book,
+            checked,
+            row.id,
+            user.id,
+            proposal.kind === 'PART' && toDecimal(proposal.amount).lt(book.shares[0].due) ? 'PART' : 'FULL',
+          );
+        const { current } = await reviewContext(tx, user, row);
+        row.proposal = { proposal, note, baseline: { ...baseline, postRevision: current.reviewRevision } };
+        await tx.orderRelocationRequest.update({ where: { id: row.id }, data: { proposal: row.proposal } });
+      }
       return audit(tx, row, user);
     }
-    if (!prior || !approvedBy(user) || !(await getHierarchyScope(user, tx)).ownerVisibleIds.has(prior.requesterId))
-      denied();
-
+    if (!prior || !approvedBy(user)) denied();
     const status = command.action === 'approve' ? 'APPLIED' : 'REJECTED';
     if (prior.status !== 'PENDING') {
-      if (prior.status === status && prior.reviewerId === user.id) return response(prior);
+      if (prior.status === status && prior.reviewerId === user.id) {
+        await readBook(tx, user, orderId);
+        return response(prior);
+      }
       conflict();
     }
-    if (status === 'APPLIED') {
-      const book = await readBook(tx, user, prior.orderId);
-      const requester = await ledgerUser(tx, prior.requesterId);
-      const stored = prior.proposal as Stored;
-      const original = await readBook(tx, requester, prior.orderId);
-      await check(tx, user, book, stored.proposal);
-      const checked = await check(tx, requester, original, stored.proposal);
-      if (fingerprint([checked.revision, stored.note]) !== prior.revision || book.revision !== original.revision)
-        conflict();
+    const ctx = await reviewContext(tx, user, prior, true);
+    const { current, book, move, stored } = ctx;
+    if (!current.canReview) denied();
+    if (
+      command.reviewRevision
+        ? command.reviewRevision !== current.reviewRevision
+        : current.changed && (status === 'APPLIED' || toDecimal(current.returned).gt(0))
+    )
+      conflict();
+    if (current.hold && (status === 'APPLIED' || ((move || current.legacy) && current.hold !== 'INSUFFICIENT')))
+      conflict();
+    const choices = command.assignments;
+    if (status === 'REJECTED') {
+      if (move) await reversePending(tx, ctx);
+      else if (current.legacy) await decideLegacy(tx, ctx, prior, choices, true);
+    } else if (move) {
+      await adjustPayments(tx, ctx, choices);
+      await tx.orderRelocation.update({
+        where: { id: move.id, pendingMode: move.pendingMode, revokedAt: null },
+        data: { pendingMode: null },
+      });
+    } else if (current.legacy) {
+      await decideLegacy(tx, ctx, prior, choices, false);
+    } else {
+      const checked = await check(tx, user, book, stored.proposal);
+      if (checked.preview.amount !== (prior.preview as { amount: string }).amount) conflict();
       await apply(tx, book, checked, prior.id, user.id);
     }
+    if (move || current.legacy) {
+      await updateOrderBalance(orderId, tx);
+      await refreshPendingPaymentNotifications(tx, [orderId], user.id);
+      await refreshInvoiceNotificationsInTransaction(tx, { actorId: user.id, invoiceId: book.order.invoiceId });
+    }
+    const after = await readBook(tx, user, orderId);
     return audit(
       tx,
       await tx.orderRelocationRequest.update({
@@ -303,50 +460,166 @@ export async function decideRelocation(current: CurrentUser, raw: unknown) {
         data: { status, reviewerId: user.id, decidedAt: new Date() },
       }),
       user,
+      {
+        review: current,
+        after: after.view.shares,
+        responsibleId: ctx.owner.id,
+        assignments: status === 'APPLIED' || current.legacy ? choices : {},
+      },
     );
   });
 }
+
 export async function relocationInbox(user: CurrentUser) {
-  const owners = [...(await getHierarchyScope(user)).ownerVisibleIds];
   const rows = await db.orderRelocationRequest.findMany({
-    where: { status: 'PENDING', requesterId: { in: approvedBy(user) ? owners : [user.id] } },
+    where: { status: 'PENDING' },
     orderBy: { createdAt: 'asc' },
   });
-  if (!rows.length) return [];
-  const staff = await db.user.findMany({
-    where: { id: { in: rows.map((r) => r.requesterId) } },
-    select: { id: true, name: true },
-  });
   const inbox = [];
-  for (const r of rows) {
-    const stored = r.proposal as Stored;
+  for (const row of rows) {
     try {
-      const book = await readBook(db, user, r.orderId);
-      const targetId = 'customerId' in stored.proposal ? stored.proposal.customerId : null;
-      if (
-        targetId &&
-        !(await db.customer.findFirst({ where: { id: targetId, ...await customerAccessWhere(user) }, select: { id: true } }))
-      )
-        continue;
-      let changed = true;
-      try {
-        changed = fingerprint([(await check(db, user, book, stored.proposal)).revision, stored.note]) !== r.revision;
-      } catch (e) {
-        if (!isApiError(e) || e.status !== 409) throw e;
-      }
+      const { current, stored, book } = await reviewContext(db, user, row);
+      const execution =
+        stored.proposal.kind === 'REVOKE' && !current.hold
+          ? (await check(db, user, book, stored.proposal)).preview
+          : undefined;
+      const original = await db.user.findUnique({ where: { id: row.requesterId }, select: { name: true } });
       inbox.push({
-        ...response(r),
-        requester: staff.find((u) => u.id === r.requesterId)?.name,
-        orderId: r.orderId,
-        createdAt: r.createdAt,
+        ...response(row),
+        ...current,
+        execution,
+        requester: original?.name,
+        orderId: row.orderId,
+        createdAt: row.createdAt,
         note: stored.note,
-        canReview: approvedBy(user),
-        currentDue: book.view.due,
-        changed,
       });
     } catch (e) {
       if (!isApiError(e) || ![403, 409].includes(e.status)) throw e;
     }
   }
   return inbox;
+}
+
+async function reversePending(tx: Tx, { move, book }: Review) {
+  if (!move) conflict();
+  const now = new Date();
+  await tx.orderRelocation.update({
+    where: { id: move.id, revokedAt: null, pendingMode: move.pendingMode },
+    data: { revokedAt: now, pendingMode: null },
+  });
+  for (const p of book.order.attributedPayments.filter((p) => p.relocationId === move.id)) {
+    await tx.orderPaymentAttribution.update({ where: { id: p.id, closedAt: null }, data: { closedAt: now } });
+    if (p.kind === 'INHERITED') continue;
+    if (p.kind !== 'PAYMENT' || !p.receiptId) conflict();
+    await parkPayment(tx, book, p, move.customerId);
+  }
+}
+
+async function parkPayment(
+  tx: Tx,
+  book: Book,
+  p: { receiptId: string | null; allocationId?: string | null; amount: typeof zero },
+  buyer: string,
+) {
+  if (!p.receiptId) conflict();
+  // Hold allocated receipts outside all orders and funding plans until explicitly matched.
+  if (p.allocationId) {
+    const a = book.order.paymentAllocations.find((a) => a.id === p.allocationId);
+    if (
+      !a ||
+      a.planId ||
+      !a.amount.eq(p.amount) ||
+      a.funding.receiptId !== p.receiptId ||
+      (a.credit.customerId !== buyer &&
+        (a.credit.sourceId ||
+          a.funding.originalOrderId !== book.order.id ||
+          a.credit.customerId !== a.funding.originalCustomerId))
+    )
+      conflict();
+    await tx.prepaymentAllocation.update({
+      where: { id: a.id, state: 'APPLIED' },
+      data: {
+        orderId: null,
+        state: 'RESERVED',
+        invoiceBatchId: null,
+        billingGroupId: null,
+        appliedAt: null,
+      },
+    });
+  }
+  await tx.orderPaymentAttribution.create({
+    data: {
+      orderId: book.order.id,
+      receiptId: p.receiptId,
+      allocationId: p.allocationId,
+      customerId: buyer,
+      amount: p.amount,
+      kind: 'PENDING_RETURN',
+    },
+  });
+}
+
+// Old requests have no reserved portion or receipt baseline. Require a human decision
+// for ambiguous rows, and apply only independently verifiable, still available amounts.
+async function decideLegacy(
+  tx: Tx,
+  ctx: Review,
+  row: OrderRelocationRequest,
+  choices: Record<string, string>,
+  reject: boolean,
+) {
+  const { book, stored, current: c } = ctx;
+  const p = stored.proposal;
+  if (p.kind !== 'ALL' && p.kind !== 'UNPAID' && p.kind !== 'PART') conflict();
+  if (Object.keys(choices).some((id) => !c.entries.some((e) => e.id === id && e.editable))) conflict();
+  const take = new Set<string>();
+  for (const entry of c.entries) {
+    if (entry.uncertain && entry.editable && !choices[entry.id])
+      conflict('请逐笔确认历史付款 / Confirm each historical receipt');
+    const to = choices[entry.id] || entry.defaultId;
+    if (![c.targetId, c.originalId].includes(to)) conflict();
+    if (to === c.targetId) take.add(entry.id);
+  }
+  const selected = book.payments.filter((r) => take.has(r.r.id) && r.original.gt(0));
+  if (selected.length !== take.size) conflict();
+  const later = new Set(c.entries.filter((e) => e.laterPayment).map((e) => e.id));
+  if (reject) {
+    for (const item of selected)
+      if (later.has(item.r.id)) {
+        await parkPayment(
+          tx,
+          book,
+          { receiptId: item.r.id, allocationId: item.uses[0]?.id, amount: item.original },
+          c.targetId,
+        );
+      }
+    return;
+  }
+  const paid = addMoney(selected.map((r) => r.original));
+  const amount = c.full ? book.shares[0].due.plus(paid) : toDecimal(c.amount);
+  if (amount.lte(0) || paid.gt(amount) || amount.minus(paid).gt(book.shares[0].due)) conflict();
+  const orderId = row.orderId,
+    customerId = c.targetId;
+  const move = await tx.orderRelocation.create({
+    data: {
+      orderId,
+      originalOrderId: orderId,
+      originalCustomerId: book.customer.id,
+      customerId,
+      requestId: row.id,
+      amount,
+    },
+  });
+  for (const item of selected)
+    await tx.orderPaymentAttribution.create({
+      data: {
+        orderId,
+        customerId,
+        relocationId: move.id,
+        amount: item.original,
+        receiptId: item.r.id,
+        allocationId: later.has(item.r.id) ? item.uses[0]?.id : null,
+        kind: later.has(item.r.id) ? 'LEGACY_PAYMENT' : 'INHERITED',
+      },
+    });
 }

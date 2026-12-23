@@ -62,9 +62,9 @@ export async function loadOrderPaymentRecords(orderId: string, ownerIds: string[
   }, select: { id: true, receiptNo: true, orderId: true, usd: true, status: true, date: true, createdAt: true,
     payer: true, invNo: true, orderNo: true, imageUrl: true, imageName: true, funding: { select: { id: true } }, ...receiptHistoryTransferSelect } });
   const moves=await db.orderRelocation?.findMany({where:{orderId,revokedAt:null,customer:await customerAccessWhere(user)},
-    select:{customer:{select:{mark:true}},payments:{where:{closedAt:null},select:{receiptId:true,amount:true}}}});
+    select:{pendingMode:true,customer:{select:{mark:true}},payments:{where:{closedAt:null},select:{receiptId:true,amount:true}}}});
   return projectOrderPaymentRecords(orderId, receipts, allocations, ownerIds).map(row=>{
-    const assigned=(moves||[]).flatMap(m=>m.payments.filter(p=>p.receiptId===row.id).map(p=>({mark:m.customer.mark,amount:p.amount.toFixed(2)})));
+    const assigned=(moves||[]).flatMap(m=>m.payments.filter(p=>p.receiptId===row.id).map(p=>({pending:!!m.pendingMode,mark:m.customer.mark,amount:p.amount.toFixed(2)})));
     return assigned.length?{...row,assigned}:row;
   });
 }

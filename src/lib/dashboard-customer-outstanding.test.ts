@@ -31,6 +31,16 @@ const invoice = (
 });
 
 describe('buildDashboardOutstandingSnapshot', () => {
+  it('excludes only pending residuals for reminders, not dashboards or approved shares',()=>{
+    const item={...order('pending','KEEP-01','a',3000,[receipt(500,'RECEIVED')]),relocations:[
+     {customerId:'b',customer:{mark:'B'},amount:800,payments:[]},
+     {customerId:'b',customer:{mark:'B'},amount:1200,pendingMode:'PART',payments:[{amount:500}]}]};
+    const invoices=[invoice('INV','2026-10-01',[item])];
+    const all=buildDashboardOutstandingSnapshot(invoices);
+    expect(all.customerOutstanding.find(c=>c.customerId==='b')?.orders[0]).toMatchObject({outstanding:1500,pendingDue:700});
+    const sendable=buildDashboardOutstandingSnapshot(invoices,Date.now(),undefined,true);
+    expect(sendable.customerOutstanding.map(c=>[c.customerId,c.totalOutstanding])).toEqual([['a',1000],['b',800]]);
+  });
   it('splits outstanding once and retains the release date, not the relocation date',()=>{
     const row={...order('o','ORIGINAL-1','a',3000,[receipt(500,'RECEIVED')]),relocations:[
       {customerId:'b',customer:{mark:'B',ownerId:'other'},amount:2000,createdAt:new Date('2026-12-01'),payments:[{amount:500}]}
@@ -40,6 +50,8 @@ describe('buildDashboardOutstandingSnapshot', () => {
     expect(result.customerOutstanding.map(c=>[c.customerId,c.totalOutstanding,c.orders[0].daysSinceRelease])).toEqual([['b',1500,77],['a',1000,77]]);
     expect(result.releasedInvoices[0].orders).toHaveLength(1);
     for (const date of [null, '2026-10-01']) {
+      const admin = buildDashboardOutstandingSnapshot([invoice('INV',date,[row])],Date.now(),{id:'branch',role:'ADMIN',readIds:['branch']});
+      expect(admin.customerOutstanding.some(c=>c.customerId==='b')).toBe(false);
       const restricted = buildDashboardOutstandingSnapshot([invoice('INV',date,[row])],Date.now(),{id:'sales',role:'SALES'});
       expect(restricted.customerOutstanding.map(c=>c.customerId)).toEqual(['a']);
       expect(restricted.outstandingTotals[date?'released':'inTransit']).toBe(2500);

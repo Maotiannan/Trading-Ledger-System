@@ -1,3 +1,7 @@
+import { activeMoves,distribute } from '../relocation/portions';
+import { lockParticipants,ledgerUser,readBook,denied } from '../relocation/book';
+import { lockOrderBalances } from '../order-balance-lock';
+import { buildOrderVisibilityWhere } from '../resource-visibility';
 import { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { runFinancialTransaction, type DbTransactionClient } from '@/lib/transaction';
@@ -78,9 +82,14 @@ export async function searchTransferTargets(user: CurrentUser, search: string) {
   if (!term) return { targets: [] };
   const customers = await db.customer.findMany({ where: { ownerId: { in: owners } }, select: { id: true, mark: true, orderName: true } });
   const ids = customers.map(row => row.id); const labels = new Map(customers.map(row => [row.id, row.mark || row.orderName]));
-  const orders = await db.order.findMany({ where: { canceledAt: null, customerId: { in: ids }, orderNo: { contains: term } }, include: { invoice: { select: { invNo: true } } }, take: 30, orderBy: { orderNo: 'asc' } });
+  const orders = await db.order.findMany({ where: { canceledAt: null, customerId: { in: ids }, orderNo: { contains: term } }, include: { invoice: { select: { invNo: true } },relocations:activeMoves }, take: 30, orderBy: { orderNo: 'asc' } });
   const trackers = await db.orderTracker.findMany({ where: { customerId: { in: ids }, archivedAt: null, orderNo: { contains: term } }, take: 30, orderBy: { orderNo: 'asc' } });
+  const eligible=orders.filter(o=>o.relocations?.some(m=>!m.pendingMode&&ids.includes(m.customerId)));
+  const visible=eligible.length?await db.order.findMany({where:{id:{in:eligible.map(o=>o.id)},...buildOrderVisibilityWhere(owners)},select:{id:true}}):[];
   return { targets: [
+    ...eligible.filter(o=>visible.some(row=>row.id===o.id)).flatMap(o=>[...new Set(o.relocations.filter(m=>!m.pendingMode&&ids.includes(m.customerId)).map(m=>m.customerId))].map(customerId=>({
+      binding:{type:'LEDGER_ORDER',id:o.id},customerId,customerLabel:labels.get(customerId),orderNo:o.orderNo,invoiceNo:o.invoice.invNo
+    }))),
     ...orders.map(row => ({ binding: { type: 'LEDGER_ORDER', id: row.id }, customerId: row.customerId!, customerLabel: labels.get(row.customerId!), orderNo: row.orderNo, invoiceNo: row.invoice.invNo })),
     ...trackers.filter(row => !orders.some(order => order.id === row.financeOrderId)).map(row => ({ binding: { type: 'LEDGER_TRACKER', id: row.id }, customerId: row.customerId!, customerLabel: labels.get(row.customerId!), orderNo: row.orderNo, invoiceNo: null })),
   ] };
@@ -103,6 +112,40 @@ export async function transferPrepayment(user: CurrentUser, input: unknown) {
     if (frozen || !credit.funding.active || !credit.funding.receipt || credit.funding.receipt.status === 'SIGNING_PENDING') conflict('This receipt cannot be used while invalid or pending deletion.');
     if (available(credit).lt(body.amount)) conflict('Only unused and unreserved credit may be transferred.');
     const binding = body.targetBinding;
+    if(binding.type==='LEDGER_ORDER'&&await tx.orderRelocation?.findFirst({where:{orderId:binding.id,revokedAt:null}})){
+      // Only a buyer's own funds may pay a confirmed share. Never rebind the original ORDER source.
+      await lockOrderBalances(tx,[binding.id]);
+      await lockParticipants(tx,binding.id,[user.id]);
+      const current=await ledgerUser(tx,user.id);
+      if(current.role!=='ADMIN'||user.sessionVersion!==undefined&&current.sessionVersion!==user.sessionVersion)denied();
+      await requireCustomer(current,tx,body.targetCustomerId);
+      const book=await readBook(tx,current,binding.id);
+      if(book.view.blocked||credit.customerId!==body.targetCustomerId||credit.funding.originalCustomerId!==body.targetCustomerId)
+        conflict('Only the buyer’s own available credit can settle an approved share.');
+      const order=book.order;
+      const customerId=body.targetCustomerId;
+      if(order.customerId!==customerId){
+        const split=distribute(order.relocations.filter(m=>!m.pendingMode),customerId,body.amount);
+        if(split.remainder.gt(0))conflict('待审批份额不可抵扣，已批准余额不足 / Insufficient approved share. Pending transfers cannot use credit.');
+        const destination=await tx.prepaymentCredit.create({data:{fundingId:credit.fundingId,customerId,amount:body.amount}});
+        await tx.prepaymentCredit.update({where:{id:credit.id},data:{amount:{decrement:body.amount}}});
+        const transfer=await tx.prepaymentTransfer.create({data:{requestId:body.requestId,requestHash:hash,fromCreditId:credit.id,
+          toCreditId:destination.id,amount:body.amount,actorId:user.id,reason:body.reason}});
+        for(const part of split.rows){
+          const allocation=await tx.prepaymentAllocation.create({data:{fundingId:credit.fundingId,creditId:destination.id,
+            invoiceBatchId:order.mucontGroup?.invoiceBatchId,billingGroupId:order.mucontGroup?.billingGroupId,
+            orderId:order.id,amount:part.amount,state:'APPLIED',appliedAt:new Date()}});
+          await tx.orderPaymentAttribution.create({data:{...part,orderId:order.id,receiptId:credit.funding.originalReceiptId,customerId,
+            kind:'PREPAYMENT',allocationId:allocation.id}});
+        }
+        await updateOrderBalance(order.id,tx,{actorId:user.id,source:'PREPAYMENT_ADMIN_TRANSFER'});
+        await readBook(tx,current,order.id);
+        await refreshPendingPaymentNotifications(tx,[order.id],user.id);
+        await recordAuditEventInTransaction(tx,{action:'PREPAYMENT_TRANSFER',actorId:user.id,targetType:'PREPAYMENT_TRANSFER',targetId:transfer.id,
+          metadata:{from:credit.id,to:destination.id,orderId:order.id,customerId,shares:split.rows.map(r=>({...r,amount:r.amount.toFixed(2)})),reason:body.reason}});
+        return {transferId:transfer.id,amount:transfer.amount.toFixed(2),reversed:false};
+      }
+    }
     let orderNo = ''; let targetOrderId: string | null = null;
     if (binding.type === 'LEDGER_ORDER') {
       const row = await tx.order.findUnique({ where: { id: binding.id } });

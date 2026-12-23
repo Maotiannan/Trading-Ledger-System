@@ -54,7 +54,7 @@ export async function resolveWhatsAppSource(tx: DbTransactionClient, source: Ema
     orders: { where: {canceledAt:null,...buyerWhere([source.customerId])}, include: {customer:{select:customerSelect},relocations:activeMoves} },
   } });
   const invoice = invoiceRow && !invoiceRow.canceledAt ? resolveInvoiceDateProjection(invoiceRow) : null;
-  const orders=invoice?.orders.filter(o=>!o.relocations?.length||attributedOrders(o,0).some(s=>s.customerId===source.customerId))||[];
+  const orders=invoice?.orders.filter(o=>!o.relocations?.length||attributedOrders(o,0).some(s=>s.customerId===source.customerId&&(o.customerId===s.customerId||o.relocations.some(m=>m.customerId===s.customerId&&!m.pendingMode))))||[];
   const customer=orders.length?await tx.customer.findUnique({where:{id:source.customerId},select:customerSelect}):null;
   const date = source.type === 'SHIPMENT' ? invoice?.shipDate : invoice?.releaseDate;
   if (!invoice || !customer || !date) return null;

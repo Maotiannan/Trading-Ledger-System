@@ -7,6 +7,8 @@ export const activeMoves = {
   orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
   select: {
     id: true,
+    pendingMode: true,
+    requestId: true,
     customerId: true,
     amount: true,
     createdAt: true,
@@ -67,13 +69,25 @@ export function attributedOrders<
     relocations?: Move[];
     customer?: { mark?: string | null } | null;
   },
->(row: T, balance: MoneyInput) {
-  if (!row.relocations?.length) return [{ ...row, outstanding: Number(balance) }];
+>(row: T, balance: MoneyInput, includeOrigin = false) {
+  if (!row.relocations?.length) return [{ ...row, outstanding: Number(balance), pendingDue: 0, pending: false }];
   return portions(row, balance)
-    .filter((s) => s.amount.gt(0))
+    .filter((s) => s.amount.gt(0) || (includeOrigin && s.customerId === row.customerId))
     .map((s) => {
       const customer = row.relocations?.find((m) => m.customerId === s.customerId)?.customer || row.customer;
-      return { ...row, customerId: s.customerId, customer, amount: s.amount, outstanding: s.due.toNumber() };
+      const pending = row.relocations!.filter((m) => m.customerId === s.customerId && m.pendingMode);
+      const pendingDue = addMoney(
+        pending.map((m) => toDecimal(m.amount).minus(addMoney(m.payments.map((p) => p.amount)))),
+      );
+      return {
+        ...row,
+        customerId: s.customerId,
+        customer,
+        amount: s.amount,
+        outstanding: s.due.toNumber(),
+        pending: pending.length > 0,
+        pendingDue: pendingDue.toNumber(),
+      };
     });
 }
 

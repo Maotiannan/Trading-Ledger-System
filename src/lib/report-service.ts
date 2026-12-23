@@ -1,3 +1,4 @@
+import { customerAccessWhere } from '@/lib/customer-scope';
 import {activeMoves,attributedOrders,type Move} from './relocation/portions';
 import ExcelJS from 'exceljs';
 import { PDFDocument, StandardFonts, rgb, type PDFFont } from 'pdf-lib';
@@ -108,10 +109,10 @@ async function exportExcel(currentUser: CurrentUser) {
     invoiceSheet.addRow([invoice.invNo, invoice.orders.length, amount, received, amount - received]);
   }
 
-  const relocated=relocationRows(currentUser,invoices.flatMap(inv=>inv.orders.map(o=>({...o,invoice:inv}))));
+  const relocated=await relocationRows(currentUser,invoices.flatMap(inv=>inv.orders.map(o=>({...o,invoice:inv}))));
   if(relocated.length){
     const sheet=workbook.addWorksheet('Order Relocation');
-    sheet.addRow(['Invoice','Order','Current MARK','Amount USD','Paid USD','Due USD']);
+    sheet.addRow(['Invoice','Order','Current MARK','Amount USD','Paid USD','Due USD','Pending due USD','Approval']);
     for(const line of relocated)sheet.addRow(line);
     sheet.columns.forEach(c=>{c.width=24});
   }
@@ -159,10 +160,13 @@ function fitPdfText(value: string, font: PDFFont, charset: Set<number>, size: nu
   return text.slice(0, end).join('') + '...';
 }
 
-function relocationRows(user:CurrentUser,orders:Array<Parameters<typeof computeOrderBalanceFromReceipts>[0]&{
+async function relocationRows(user:CurrentUser,orders:Array<Parameters<typeof computeOrderBalanceFromReceipts>[0]&{
  invoice:{invNo:string};customerId?:string|null;customerMark?:string|null;customer?:{mark:string|null}|null;orderNo:string;relocations?:Move[]}>){
- return orders.flatMap(o=>!o.relocations?.length?[]:attributedOrders(o,computeOrderBalanceFromReceipts(o)).map(p=>[
-  o.invoice.invNo,o.orderNo,p.customerId!==o.customerId&&user.role!=='ADMIN'&&o.relocations?.find(m=>m.customerId===p.customerId)?.customer.ownerId!==user.id?'-':p.customer?.mark||o.customerMark||'-',Number(p.amount),moneyToNumber(addMoney([p.amount,-p.outstanding])),p.outstanding
+ const owners = orders.some(o => o.relocations?.length) ? (await customerAccessWhere(user)).ownerId.in : [];
+ return orders.flatMap(o=>!o.relocations?.length?[]:attributedOrders(o,computeOrderBalanceFromReceipts(o))
+  .filter(p => p.customerId === o.customerId || o.relocations?.some(m => m.customerId === p.customerId && owners.includes(m.customer.ownerId)))
+  .map(p=>[
+  o.invoice.invNo,o.orderNo,p.customer?.mark||o.customerMark||'-',Number(p.amount),moneyToNumber(addMoney([p.amount,-p.outstanding])),p.outstanding,p.pendingDue,p.pending?'Pending':'Confirmed'
  ]));
 }
 async function exportPdf(currentUser: CurrentUser) {
@@ -238,12 +242,12 @@ async function exportPdf(currentUser: CurrentUser) {
     const orders=await db.order.findMany({where:{...buildOrderVisibilityWhere(ownerIds),relocations:{some:{revokedAt:null}}},
       include:{invoice:{select:{invNo:true}},customer:{select:{mark:true}},relocations:activeMoves,receipts:{where:buildReceiptVisibilityWhere(ownerIds),select:receiptBalanceSelect},paymentAllocations:paymentAllocationsSelect}});
     let current=page;
-    for(const [i,line] of relocationRows(currentUser,orders).entries()){
+    for(const [i,line] of (await relocationRows(currentUser,orders)).entries()){
       if(i%28===0){
         current=pdfDoc.addPage([842,595]);y=555;
-        current.drawText('Order Relocation  /  Invoice, Order, Current MARK, Amount, Paid, Due (USD)',{x:40,y,font:bold,size:14});y-=28;
+        current.drawText('Order Relocation  /  Invoice, Order, Current MARK, Amount, Paid, Due, Pending due (USD), Approval',{x:40,y,font:bold,size:14});y-=28;
       }
-      line.forEach((v,j)=>current.drawText(fitPdfText(typeof v==='number'?v.toFixed(2):v,font,charset,10,j<3?135:98),{x:[40,180,320,460,575,690][j],y,font,size:10}));
+      line.forEach((v,j)=>current.drawText(fitPdfText(typeof v==='number'?v.toFixed(2):v,font,charset,10,j<3?105:95),{x:[30,140,250,360,460,560,660,760][j],y,font,size:10}));
       y-=17;
     }
   }

@@ -192,7 +192,7 @@ export function ReceiptList({
               );
               return (
               <TableRow data-record={receipt.id} key={receipt.id} className={receipt.needsCustomerFix ? 'bg-red-50 dark:bg-red-950/40' : ''}>
-                <TableCell className={styles.number}>{receipt.receiptNo || '-'}</TableCell>
+                <TableCell className={styles.number}>{receipt.receiptNo || '-'}{receipt.pendingRelocation&&<span className="block text-xs font-medium text-amber-900 dark:text-amber-300">{tx('转移审批中','Pending approval')}</span>}</TableCell>
                 <TableCell className={styles.order}>
                   {formatOrderNameDisplay(receipt.orderNo)}
                   {receipt.needsCustomerFix && <div className="text-xs text-red-500">{tx('请修复客户信息', 'Please fix customer information')}</div>}

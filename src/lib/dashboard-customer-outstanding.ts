@@ -42,6 +42,7 @@ export type DashboardReleasedInvoice = {
 };
 
 export type DashboardCustomerOutstandingOrder = {
+  pendingDue?:number;
   orderId: string;
   orderNo: string;
   invNo: string;
@@ -100,7 +101,8 @@ export function dashboardOutstandingInvoiceSelect(orderWhere: Prisma.OrderWhereI
 export function buildDashboardOutstandingSnapshot(
   invoices: DashboardOutstandingInvoiceInput[],
   nowMs = Date.now(),
-  viewer?: { id: string; role: string },
+  viewer?: { id: string; role: string; readIds?: string[] },
+  collectibleOnly = false,
 ): DashboardOutstandingSnapshot {
   const orderBalances = new Map<string, number>();
   for (const invoice of invoices) {
@@ -125,13 +127,13 @@ export function buildDashboardOutstandingSnapshot(
     const positiveBalances: number[] = [];
 
     for (const row of invoice.orders) for(const order of attributedOrders(row,balanceFor(row.id))){
-      const outstanding = Math.max(order.outstanding, 0);
+      const outstanding = Math.max(moneyToNumber(addMoney([order.outstanding,collectibleOnly?-order.pendingDue:0])), 0);
       if (outstanding <= 0) continue;
       positiveBalances.push(outstanding);
       if (!invoice.releaseDate) inTransitBalances.push(outstanding);
       // The invoice total is visible, but that does not grant access to its new buyers.
       const recipient = row.relocations?.find(m => m.customerId === order.customerId);
-      if (recipient && viewer && viewer.role !== 'ADMIN' && recipient.customer.ownerId !== viewer.id) continue;
+      if (recipient && viewer && !viewer.readIds?.includes(recipient.customer.ownerId)) continue;
 
       const customerLabel = customerBusinessLabel(order.customer, order.customerMark || order.orderNo);
       const customerKey = order.customerId ? `customer:${order.customerId}` : `order:${order.id}`;
@@ -150,6 +152,7 @@ export function buildDashboardOutstandingSnapshot(
       } satisfies DashboardCustomerOutstanding;
 
       entry.orders.push({
+        ...(order.pendingDue&&!collectibleOnly?{pendingDue:order.pendingDue}:{}),
         orderId: order.id,
         orderNo: formatOrderNameDisplay(order.orderNo),
         invNo: invoice.invNo,

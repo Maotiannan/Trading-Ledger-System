@@ -406,7 +406,7 @@ export function InvoiceList({
                           <div className="text-xs text-red-700">{tx('请修复客户信息', 'Please fix customer information')}</div>
                         )}
                       </TableCell>
-                      <TableCell>{order.customerMark || '-'}{!!order.relocationMarks?.length&&<span className="ml-1 text-teal-800">→ {order.relocationMarks.join(' / ')}</span>}</TableCell>
+                      <TableCell>{order.customerMark || '-'}{!!order.relocationMarks?.length&&<span className="ml-1 text-teal-800">→ {order.relocationMarks.join(' / ')}</span>}{order.pendingRelocation&&<span className="block text-xs font-medium text-amber-900 dark:text-amber-300">{tx('转移审批中','Pending approval')}</span>}</TableCell>
                       <TableCell className={styles.money}>{formatUsdAmount(order.amount)}</TableCell>
                       <TableCell data-label={tx('未收', 'Due')} className={order.orderBalance > 0 ? 'text-red-700' : 'text-green-700'}>
                         {formatUsdAmount(Math.abs(order.orderBalance))}

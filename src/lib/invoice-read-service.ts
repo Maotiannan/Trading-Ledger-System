@@ -425,7 +425,7 @@ export async function listInvoiceRecords(currentUser: CurrentUser, search: strin
           customer: { select: customerBusinessSelect },
           aliases: needle ? { select: { aliasNo: true } } : false,
           relocations:activeMoves,
-          attributedPayments:{where:{closedAt:null,kind:'UNMATCHED',receipt:buildReceiptVisibilityWhere(ownerIds)},select:{amount:true}},
+          attributedPayments:{where:{closedAt:null,kind:{in:['UNMATCHED','PENDING_RETURN']},receipt:buildReceiptVisibilityWhere(ownerIds)},select:{amount:true}},
           paymentAllocations: paymentAllocationsSelect,
           receipts: {
             where: {
@@ -446,6 +446,8 @@ export async function listInvoiceRecords(currentUser: CurrentUser, search: strin
     { signal: AbortSignal.timeout(INTERACTIVE_INVOICE_DATE_BUDGET_MS) });
   // An order/customer may make an invoice visible outside its managing branch.
   // Authorize by invoice before looking up titles, including when two invoices share one title.
+  const readableBuyers = invoices.some(i => i.orders.some(o => o.relocations?.length))
+    ? (await customerAccessWhere(currentUser)).ownerId.in : [];
   const creditIdByInvoice = new Map<string, string>();
   if (currentUser.role === 'ADMIN') {
     for (const invoice of invoices) {
@@ -487,7 +489,7 @@ export async function listInvoiceRecords(currentUser: CurrentUser, search: strin
       matchingInvoices.add(invoice.id);
     }
     const orders = activeOrders.map(({ aliases: _aliases, paymentAllocations, receipts,relocations,attributedPayments,...order }) => ({
-      ...order,...(attributedPayments?.length?{returnedUnmatched:addMoney(attributedPayments.map(p=>p.amount)).toFixed(2)}:{}), relocationMarks:[...new Set((relocations||[]).map(m=>currentUser.role==='ADMIN'||m.customer.ownerId===currentUser.id?m.customer.mark:'…'))], receipts: receipts?.map(({ funding: _funding, ...receipt }) => receipt),
+      ...order,...(attributedPayments?.length?{returnedUnmatched:addMoney(attributedPayments.map(p=>p.amount)).toFixed(2)}:{}), pendingRelocation:relocations?.some(m=>!!m.pendingMode), relocationMarks:[...new Set((relocations||[]).map(m=>readableBuyers.includes(m.customer.ownerId)?m.customer.mark:'…'))], receipts: receipts?.map(({ funding: _funding, ...receipt }) => receipt),
       customerMark: order.customer?.mark ?? order.customerMark,
       customerName: order.customer ? customerOrderName(order.customer, order.customerName) : order.customerName,
       orderBalance: computeOrderBalanceFromReceipts({ ...order, receipts, paymentAllocations }),

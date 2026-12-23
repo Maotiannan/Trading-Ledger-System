@@ -27,9 +27,10 @@ async function resolveReminder(tx: DbTransactionClient, customerId: string, test
     ...dashboardOutstandingInvoiceSelect({ ...buyerWhere([customerId]), canceledAt: null }), mucontSource: { select: { metadata: true, metadataAvailability: true, metadataReadAt: true } },
   } });
   const invoices = invoiceRows.map(resolveInvoiceDateProjection);
-  const outstanding = buildDashboardOutstandingSnapshot(invoices, now.getTime()).customerOutstanding.find(item => item.customerId === customerId);
+  const outstanding = buildDashboardOutstandingSnapshot(invoices, now.getTime(), undefined, true).customerOutstanding.find(item => item.customerId === customerId);
   const episodeKey = `whatsapp.reminder.episode.${customerId}.${testMode ? 'test' : 'live'}`;
   if (!outstanding?.orders.some(order => order.statusGroup === 'RELEASED' && order.outstanding > OUTSTANDING_REMINDER_POLICY.minimumBalance)) {
+    if (invoiceRows.some(i=>i.orders.some(o=>o.relocations?.some(m=>m.pendingMode&&(m.customerId===customerId||o.customerId===customerId))))) return null;
     await tx.systemSetting.upsert({ where: { key: episodeKey }, create: { key: episodeKey, value: now.toISOString() }, update: { value: now.toISOString() } });
     return null;
   }
@@ -72,7 +73,12 @@ function renderReminder(live: NonNullable<Awaited<ReturnType<typeof resolveRemin
   return { templateName: template.name, languageCode: 'fr', parameters, testMode };
 }
 
-export async function refreshOutstandingReminder(tx: DbTransactionClient, delivery: WhatsAppDelivery, templates: TemplateVersion[]) {
+export async function refreshOutstandingReminder(tx: DbTransactionClient, delivery: WhatsAppDelivery, templates: TemplateVersion[], finalCheck = false) {
+  if (finalCheck) {
+    const claimed = await tx.whatsAppDelivery.findUnique({ where: { id: delivery.id } });
+    if (!claimed || claimed.status !== 'SENDING' || !delivery.claimToken || claimed.claimToken !== delivery.claimToken
+      || !isDeepStrictEqual(claimed.businessSnapshot, delivery.businessSnapshot)) return null;
+  }
   const row = await tx.systemSetting.findUnique({ where: { key: WHATSAPP_SETTINGS_KEY } });
   const settings = parseWhatsAppSettings(row ? JSON.parse(row.value) : {});
   const where = { id: delivery.id, status: delivery.status, updatedAt: delivery.updatedAt, claimToken: null };
@@ -85,12 +91,14 @@ export async function refreshOutstandingReminder(tx: DbTransactionClient, delive
     where: { customerId, optedInAt: { not: null }, optedOutAt: null }, orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
   }) : null;
   if (!live || !contact) {
+    if (finalCheck) return null;
     await tx.whatsAppDelivery.updateMany({ where, data: { status: 'CANCELLED', failureCode: 'REMINDER_NO_LONGER_ELIGIBLE' } });
     return null;
   }
   const rendered = renderReminder(live, templates, delivery.testMode);
   const intendedTo = normalizeWhatsAppCustomerPhone(live.customer.phone);
   if (!rendered || !intendedTo) {
+    if (finalCheck) return null;
     await tx.whatsAppDelivery.updateMany({ where, data: { status: 'PAUSED', failureCode: !rendered ? 'REMINDER_TEMPLATE_REQUIRED' : 'INVALID_CUSTOMER_PHONE', approvedAt: null, approvedBy: null } });
     return null;
   }
@@ -98,6 +106,8 @@ export async function refreshOutstandingReminder(tx: DbTransactionClient, delive
   const changed = !isDeepStrictEqual(live.snapshot, delivery.businessSnapshot)
     || !isDeepStrictEqual(rendered.parameters, delivery.parameters) || rendered.templateName !== delivery.templateName
     || contact.id !== delivery.contactId || intendedTo !== delivery.intendedTo || actualTo !== delivery.actualTo;
+  if (finalCheck) return !changed && !live.paused && settings.outboundEnabled &&
+    rendered.languageCode === delivery.languageCode ? delivery : null;
   const state = pendingDeliveryUpdate({ paused: live.paused, wasPaused: delivery.status === 'PAUSED', changed, requiresApproval: delivery.testMode });
   if (!changed && !Object.keys(state).length) return delivery;
   const result = await tx.whatsAppDelivery.updateMany({ where, data: { ...state, ...rendered, contactId: contact.id, intendedTo, actualTo,

@@ -1,3 +1,4 @@
+import { customerAccessWhere } from '@/lib/customer-scope';
 import { DetailEditRequestStatus, DetailStatus, DeletionStatus, ReceiptEditRequestStatus, SwiftEditRequestStatus } from '@prisma/client';
 import { db } from '@/lib/db';
 import { refreshSourceInvoiceDateRows } from '@/lib/integrations/mucont-invoice-metadata';
@@ -131,7 +132,10 @@ export async function getDashboardSummary(currentUser: CurrentUser): Promise<Das
   ]);
 
   const withDates = await refreshSourceInvoiceDateRows(visibleInvoices);
-  const outstandingSnapshot = buildDashboardOutstandingSnapshot(withDates, Date.now(), currentUser);
+  const outstandingSnapshot = buildDashboardOutstandingSnapshot(withDates, Date.now(), {
+    ...currentUser, readIds: withDates.some(i => i.orders.some(o => o.relocations?.length))
+      ? (await customerAccessWhere(currentUser)).ownerId.in : [],
+  });
 
   for (const invoice of visibleInvoices) {
     for (const order of invoice.orders) {

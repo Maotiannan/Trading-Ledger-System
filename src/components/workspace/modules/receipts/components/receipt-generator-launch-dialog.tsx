@@ -220,10 +220,11 @@ export function ReceiptGeneratorLaunchDialog({
             </select>
           </div>
 
+          {buyers.length===1&&chosen?.pending&&<p>{tx('付款客户','Paying customer')} · {chosen.mark} · {tx('转移审批中','Pending approval')}</p>}
           {buyers.length>1&&<label className="block">{tx('付款客户','Paying customer')}
           <select className="min-h-11 w-full rounded border px-2" value={chosen?.id||''} onChange={e=>onBuyer?.(e.target.value)}>
            <option value="">{tx('请选择','Select buyer')}</option>
-           {buyers.map(c=><option key={c.id} value={c.id}>{c.mark} · ${c.balance}</option>)}
+           {buyers.map(c=><option key={c.id} value={c.id}>{c.mark} · ${c.balance}{c.pending&&tx(' · 转移审批中',' · Pending approval')}</option>)}
           </select></label>}
           <div className="rounded-lg border p-4 text-sm space-y-2">
             <div className="flex items-center justify-between">

@@ -13,6 +13,8 @@ import { Fragment } from 'react';
 
 export type CustomerOrderHistoryOrder = {
   id: string;
+  pending?:boolean;
+  transferredOut?:boolean;
   orderNo: string | null;
   invNo: string | null;
   amount: number;
@@ -22,6 +24,7 @@ export type CustomerOrderHistoryOrder = {
 export type CustomerOrderHistoryReceipt = {
   id: string;
   receiptNo: string | null;
+  pending?:boolean;
   orderNo: string | null;
   invNo: string | null;
   usd: number;
@@ -126,7 +129,7 @@ function HistoricalOrdersSection({
           <TableBody>
             {history.orders.map((order) => (
               <TableRow key={order.id}>
-                <TableCell data-testid="customer-order-history-order-value" className="min-w-[13ch] font-medium"><OrderNoText value={order.orderNo} /></TableCell>
+                <TableCell data-testid="customer-order-history-order-value" className="min-w-[13ch] font-medium"><OrderNoText value={order.orderNo} />{order.transferredOut && !order.pending && <span className="block text-xs">{tx('已转出','Transferred out')}</span>}{order.pending&&<span className="block text-xs font-medium text-amber-900 dark:text-amber-300">{tx('转移审批中','Pending approval')}</span>}</TableCell>
                 <TableCell className="whitespace-nowrap">{order.invNo || '-'}</TableCell>
                 <TableCell className="whitespace-nowrap">{money(order.amount)}</TableCell>
                 <TableCell className={order.outstanding > 0 ? 'whitespace-nowrap text-red-600' : 'whitespace-nowrap'}>{money(order.outstanding)}</TableCell>
@@ -197,7 +200,7 @@ function RecentReceiptsSection({
             {history.receipts.map((receipt) => (
               <TableRow key={receipt.id}>
                 <TableCell className="whitespace-nowrap">{formatAppDate(receipt.createdAt)}</TableCell>
-                <TableCell data-testid="customer-order-history-order-value" className="min-w-[13ch]"><OrderNoText value={receipt.orderNo} /></TableCell>
+                <TableCell data-testid="customer-order-history-order-value" className="min-w-[13ch]"><OrderNoText value={receipt.orderNo} />{receipt.pending&&<span className="block text-xs font-medium text-amber-900 dark:text-amber-300">{tx('转移审批中','Pending approval')}</span>}</TableCell>
                 <TableCell className="whitespace-nowrap">{formatReceiptHistoryAmount(receipt.originalReceiptAmount ?? receipt.usd)}</TableCell>
                 <TableCell className="whitespace-nowrap">{formatReceiptHistoryAmount(receipt.appliedToOrderAmount)}</TableCell>
                 <TableCell className="whitespace-nowrap">

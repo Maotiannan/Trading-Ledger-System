@@ -11,7 +11,8 @@ import { invalidateLedgerData } from '../../dashboard/ledger-data-revalidation';
 import type { Book } from '@/lib/relocation/book';
 
 import { toast } from '@/hooks/use-toast';
-import { formatAppDate } from '@/lib/app-time';
+import type { ReviewView } from '@/lib/relocation/review';
+import { formatAppDate, formatAppDateTime } from '@/lib/app-time';
 
 type Text = (zh: string, en: string) => string;
 type Preview = {
@@ -96,13 +97,14 @@ export function RelocationAction({
     <>
       <Button
         size="sm"
-        variant={mobile ? "outline" : "ghost"}
-        className={mobile ? "text-teal-700 dark:text-teal-300" : "size-10 p-0 text-teal-800"}
+        variant={mobile ? 'outline' : 'ghost'}
+        className={mobile ? 'text-teal-700 dark:text-teal-300' : 'size-10 p-0 text-teal-800'}
         title={label}
         aria-label={label}
         onClick={() => setOpen(true)}
       >
-        <ArrowLeftRight className="size-[18px]" />{mobile && tx('转移', 'Relocate')}
+        <ArrowLeftRight className="size-[18px]" />
+        {mobile && tx('转移', 'Relocate')}
       </Button>
       {open && (
         <Dialog open onOpenChange={setOpen}>
@@ -199,7 +201,8 @@ function Editor({ orderId, tx, finish }: { orderId: string; tx: Text; finish: ()
       if (!decision) review({ ...result, requestId: crypto.randomUUID() });
       else {
         toast({
-          title: result.status === 'APPLIED' ? tx('已生效', 'Applied') : tx('已提交审批', 'Submitted for approval'),
+          title:
+            result.status === 'APPLIED' ? tx('已生效', 'Applied') : tx('已提交审批', 'Submitted for approval'),
         });
         finish();
       }
@@ -236,6 +239,14 @@ function Editor({ orderId, tx, finish }: { orderId: string; tx: Text; finish: ()
       {action ? (
         <div className="space-y-3">
           <h3 className="font-semibold">{labels[action.kind]}</h3>
+          {!direct && decision && ['PART', 'UNPAID', 'ALL'].includes(action.kind) && (
+            <p className="text-sm">
+              {tx(
+                '提交后立即分摊并允许收款；批准前暂不自动催款或抵扣预付款。',
+                'Collection starts on submission. Reminders and credit use wait for approval.',
+              )}
+            </p>
+          )}
           {decision ? (
             <Summary p={decision.preview} tx={tx} />
           ) : (
@@ -279,8 +290,8 @@ function Editor({ orderId, tx, finish }: { orderId: string; tx: Text; finish: ()
                           .filter(
                             (s) =>
                               Number(s.due) > 0 &&
-                              (book.unassigned.find((p) => p.id === action.partId)?.kind !== 'EXCESS' ||
-                                book.unassigned.find((p) => p.id === action.partId)?.mark === s.mark),
+                              (book.unassigned.find((p) => p.id === action.partId)?.kind === 'UNMATCHED' ||
+                                book.unassigned.find((p) => p.id === action.partId)?.customerId === s.customerId),
                           )
                           .map((s) => (
                             <option key={s.customerId} value={s.customerId}>
@@ -341,7 +352,10 @@ function Editor({ orderId, tx, finish }: { orderId: string; tx: Text; finish: ()
             <b>{tx('客户分摊 · 总额 / 已付 / 未付', 'Shares · Total / Paid / Due')}</b>
             {book.shares.map((s) => (
               <div className="flex flex-wrap justify-between border-b py-2" key={s.customerId}>
-                <strong>{s.mark}</strong>
+                <strong>
+                  {s.mark}
+                  {s.pending && tx(' · 转移审批中', ' · Pending approval')}
+                </strong>
                 <span>
                   ${money(s.amount)} / ${s.paid} / ${s.due}
                 </span>
@@ -371,8 +385,12 @@ function Editor({ orderId, tx, finish }: { orderId: string; tx: Text; finish: ()
           </div>
           {book.unassigned.map((p) => (
             <div key={p.id}>
-              {p.kind === 'EXCESS' ? tx('多付', 'Surplus') : tx('转移撤销退回', 'Returned from Relocation')} · {p.no} ·{' '}
-              {p.mark} · ${money(p.amount)}{' '}
+              {p.kind === 'PENDING_RETURN'
+                ? tx('审批拒绝退回', 'Returned on rejection')
+                : p.kind === 'EXCESS'
+                  ? tx('多付', 'Surplus')
+                  : tx('转移撤销退回', 'Returned from Relocation')}{' '}
+              · {p.no} · {p.mark} · ${money(p.amount)}{' '}
               <Button variant="outline" onClick={() => start('MATCH', { partId: p.id })}>
                 {labels.MATCH}
               </Button>
@@ -383,9 +401,12 @@ function Editor({ orderId, tx, finish }: { orderId: string; tx: Text; finish: ()
             {book.history.map((m) => (
               <div key={m.id} className="flex flex-wrap items-center justify-between gap-2 border-b py-2">
                 {formatAppDate(m.createdAt)} · {m.requester}{' '}
-                {m.reviewer && m.reviewer !== m.requester ? ' / ' + m.reviewer : ''} · {m.mark} · ${money(m.amount)}
+                {m.reviewer && m.reviewer !== m.requester ? ' / ' + m.reviewer : ''} · {m.mark} · $
+                {money(m.amount)}
                 {m.note && <span>{m.note}</span>}
-                {m.revokedAt ? (
+                {m.pendingMode ? (
+                  tx('转移审批中', 'Pending approval')
+                ) : m.revokedAt ? (
                   tx('已撤销', 'Revoked')
                 ) : (
                   <Button variant="outline" onClick={() => start('REVOKE', { moveId: m.id })}>
@@ -400,89 +421,269 @@ function Editor({ orderId, tx, finish }: { orderId: string; tx: Text; finish: ()
     </div>
   );
 }
+
+type InboxRow = Decision &
+  ReviewView & { execution?: Preview; note: string; createdAt: string; requester: string };
+type Decide = (r: InboxRow, action: 'approve' | 'reject', assignments: Record<string, string>) => Promise<void>;
+const cents = (value: string) => Math.round(Number(value) * 100);
+const dollars = (n: number) => '$' + (n / 100).toFixed(2);
+function ReviewPanel({ r, tx, decide, busy }: { r: InboxRow; tx: Text; decide: Decide; busy: boolean }) {
+  const [choices, choose] = useState<Record<string, string>>({});
+  const reasons: Record<string, string> = {
+    SIGNATURE: tx('请先完成或取消关联收据的签名。', 'Complete or cancel the pending signature first.'),
+    REVIEW: tx('请先处理收据或明细的修改、删除申请。', 'Resolve pending edits or deletions first.'),
+    FROZEN: tx('资金已冻结，解除后可继续审批。', 'Resume after the funds are released.'),
+    TRANSFER: tx('请先核对关联的余额转移。', 'Review related balance transfers first.'),
+    IDENTITY: tx('需要核对原订单及付款客户身份。', 'Verify the order and payer identities.'),
+    SURPLUS: tx('历史多付或分配冲突，请先核对收据。', 'Review historical surplus or conflicting allocations.'),
+    REVOKED: tx('此份额已撤销。', 'This share has already been revoked.'),
+    OWNERSHIP: tx('请核对付款归属后继续。', 'Verify payment ownership before proceeding.'),
+    INSUFFICIENT: tx(
+      '当前可转额度不足，请拒绝后按新金额重新申请。',
+      'Insufficient share. Reject and apply again for the available amount.',
+    ),
+  };
+  const routes: Record<string, string> = {
+    HANDOVER: tx('业务交接', 'Handover'),
+    OWNER: tx('当前业务负责人', 'Current business owner'),
+    MANAGER: tx('管理上级接管', 'Reassigned to manager'),
+    ROOT: tx('一级管理员接管', 'Reassigned to primary administrator'),
+  };
+  const p = r.preview;
+  const entries = r.entries;
+  const delta = entries.reduce((total, e) => {
+    const to = choices[e.id] || e.defaultId;
+    return total + (to === e.from ? 0 : to === r.targetId ? cents(e.amount) : -cents(e.amount));
+  }, 0);
+  const targetPaid = delta + cents(r.applied);
+  const relocated = r.legacy && r.full ? cents(r.originalDue) + targetPaid : cents(r.amount);
+  const transfer = r.legacy ? relocated : 0;
+  const targetDue = cents(r.targetDue) + transfer - delta;
+  const originalDue = cents(r.originalDue) - transfer + delta;
+  const unconfirmed = entries.some((e) => e.uncertain && !choices[e.id]);
+  const overflow = r.financial && (originalDue < 0 || targetDue < 0 || targetPaid > relocated || targetPaid < 0);
+  const later = entries.filter((e) => e.laterPayment && (choices[e.id] || e.defaultId) === r.targetId);
+  const refundCents = r.legacy ? later.reduce((n, e) => n + cents(e.amount), 0) : cents(r.returned);
+  const reject = () => {
+    if (
+      refundCents > 0 &&
+      !window.confirm(
+        tx('确认拒绝本次订单转移？', 'Reject this relocation?') +
+          '\n' +
+          r.targetMark +
+          ' · ' +
+          (r.legacy ? later.length : r.returnCount) +
+          tx(' 笔收款', ' payment(s)') +
+          ' · $' +
+          (refundCents / 100).toFixed(2) +
+          '\n' +
+          tx('款项将进入未匹配池，原欠款恢复至 ', 'Payments will become unmatched. Debt returns to ') +
+          r.originalMark,
+      )
+    )
+      return;
+    void decide(r, 'reject', r.legacy ? choices : {});
+  };
+  return (
+    <div className="space-y-3 pb-5 text-sm tabular-nums">
+      <p>
+        {tx('原申请人', 'Requested by')} {r.requester} · {formatAppDateTime(r.createdAt)}
+        {r.note && ' · ' + r.note}
+      </p>
+      {r.route && (
+        <p>
+          {tx('当前负责人', 'Now assigned to')} {r.owner} · {routes[r.route]}
+          {r.routedAt && ' · ' + formatAppDateTime(r.routedAt)}
+        </p>
+      )}
+      {(!r.changed || !r.financial) && <Summary tx={tx} p={r.execution ?? p} />}
+      {r.changed && (
+        <div className="space-y-2">
+          <p role="status" className="font-medium text-amber-900 dark:text-amber-300">
+            {r.legacy
+              ? tx('历史申请，请核实下列付款归属', 'Earlier request. Verify payments below.')
+              : tx('账务或资料已更新，请核对后确认', 'Details changed. Review before approving.')}
+          </p>
+          <div className="grid grid-cols-[auto_1fr_1fr] gap-2 rounded-lg bg-muted p-3 text-right">
+            <span />
+            <b>{tx('申请时', 'Requested')}</b>
+            <b>{tx('当前', 'Now')}</b>
+            {[
+              [tx('订单总额', 'Total'), dollars(cents(p.previousDue) + cents(p.previousPaid)), r.orderAmount],
+              [tx('已付', 'Paid'), '$' + p.previousPaid, r.currentPaid],
+              [tx('未付', 'Due'), '$' + p.previousDue, r.currentDue],
+            ].map(([label, before, now]) => (
+              <div key={label} className="contents">
+                <span className="text-left">{label}</span>
+                <span>{before}</span>
+                <strong>${now}</strong>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {!!entries.length && (
+        <fieldset disabled={busy || !r.canReview} className="min-w-0">
+          <legend className="font-medium">
+            {r.legacy ? tx('相关收据', 'Related receipts') : tx('审批期间新增收据', 'Payments during review')} ·{' '}
+            {entries.length}
+          </legend>
+          {entries.map((e) => (
+            <div key={e.id} className="flex flex-wrap items-center justify-between gap-2 border-b py-2">
+              <span>
+                {e.no} · ${e.amount} ·{' '}
+                {(choices[e.id] || e.defaultId) === r.originalId ? r.originalMark : r.targetMark}
+              </span>
+              {e.editable && (
+                <select
+                  aria-label={tx('付款归属 ', 'Assign payment ') + e.no}
+                  className="min-h-11 max-w-full rounded-md border bg-background px-2"
+                  value={choices[e.id] ?? (e.uncertain ? '' : e.defaultId)}
+                  onChange={(ev) => choose({ ...choices, [e.id]: ev.target.value })}
+                >
+                  {e.uncertain && (
+                    <option value="" disabled>
+                      {tx('请确认归属', 'Confirm buyer')}
+                    </option>
+                  )}
+                  <option value={r.originalId}>{r.originalMark}</option>
+                  <option value={r.targetId}>{r.targetMark}</option>
+                </select>
+              )}
+            </div>
+          ))}
+          {entries.some((e) => e.editable) && (
+            <p className="mt-2 text-muted-foreground">
+              {tx('仅调整账务归属，不修改收据票面或签名。', 'Changes accounting only, not the signed receipt.')}
+            </p>
+          )}
+        </fieldset>
+      )}
+      {r.financial && (
+        <div className="space-y-1 rounded-lg border p-3">
+          <b>
+            {tx('批准后', 'After approval')} · {tx('转移金额', 'Share')} {dollars(relocated)}
+          </b>
+          <div>
+            {r.originalMark} · {tx('剩余欠款', 'Due')} {dollars(originalDue)}
+          </div>
+          <div>
+            {r.targetMark} · {tx('本次已付', 'Applied here')} {dollars(targetPaid)} · {tx('剩余欠款', 'Due')}{' '}
+            {dollars(targetDue)}
+          </div>
+        </div>
+      )}
+      {(r.hold || overflow) && (
+        <p role="alert" className="text-destructive">
+          {r.hold ? reasons[r.hold] : tx('分配金额超过可用份额', 'Payment exceeds available share')}
+        </p>
+      )}
+      {r.canReview && (
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button
+            className="min-h-11"
+            disabled={busy || (r.legacy && unconfirmed) || (!!r.hold && r.hold !== 'INSUFFICIENT' && r.financial)}
+            variant="outline"
+            onClick={reject}
+          >
+            {tx('拒绝', 'Reject')}
+          </Button>
+          <Button
+            className="min-h-11 h-auto whitespace-normal"
+            disabled={busy || !!r.hold || unconfirmed || overflow}
+            onClick={() => void decide(r, 'approve', choices)}
+          >
+            {r.changed ? tx('确认最新账务并批准', 'Confirm and approve') : tx('批准', 'Approve')}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function RelocationInbox({ tx }: { tx: Text }) {
-  const [rows, setRows] = useState<
-    (Decision & {
-      note: string;
-      createdAt: string;
-      requester: string;
-      canReview: boolean;
-      currentDue?: string;
-      changed: boolean;
-    })[] | null
-  >(null);
+  const [rows, setRows] = useState<InboxRow[] | null>(null);
   const [error, setError] = useState('');
   const [busy, wait] = useState(false);
+  const [version, reload] = useState(0);
   useEffect(() => {
     let live = true;
+    wait(true);
     void apiCall('order-relocation?action=inbox', { cache: 'no-store' })
       .then((r) => {
         if (!Array.isArray(r.data)) throw r;
         if (live) setRows(r.data);
       })
       .catch((e) => {
-        if (live) setError(getApiErrorMessage(e, '订单转移失败 / Relocation failed'));
+        if (live) {
+          setRows(null);
+          setError(getApiErrorMessage(e, '加载失败 / Failed to load'));
+        }
+      })
+      .finally(() => {
+        if (live) wait(false);
       });
     return () => {
       live = false;
     };
-  }, []);
-  async function decide(requestId: string, action: 'approve' | 'reject') {
+  }, [version]);
+  const decide: Decide = async (r, action, assignments) => {
     wait(true);
     setError('');
     try {
-      const result = await post({ action, requestId });
+      const result = await post({ action, requestId: r.requestId, reviewRevision: r.reviewRevision, assignments });
       if (result?.status !== (action === 'approve' ? 'APPLIED' : 'REJECTED')) throw result;
       invalidateLedgerData();
-      setRows(current => current?.filter(r => r.requestId !== requestId) ?? null);
+      setRows((current) => current?.filter((i) => i.requestId !== r.requestId) ?? null);
     } catch (e) {
-      setError(getApiErrorMessage(e, '订单转移失败 / Relocation failed'));
+      setError(getApiErrorMessage(e, tx('请核对刷新后的账务', 'Check the refreshed amounts')));
     } finally {
-      wait(false);
+      reload((n) => n + 1);
     }
-  }
+  };
   return (
-    <ApprovalSection title={tx('订单转移审批', 'Order relocations')} icon={ArrowLeftRight}
-      pending={rows?.length ?? null} alert={error}>
-      {!error && !rows?.length && (
-        <p className="p-5 text-sm text-muted-foreground">
-          {rows ? tx('暂无待审批的订单转移', 'No pending order relocations') : tx('加载中…', 'Loading…')}
-        </p>
-      )}
-      {rows?.map((r, index) => (
-        <details key={r.requestId} open={index === 0} className="group border-b px-4 last:border-b-0 sm:px-6 [overflow-wrap:anywhere]">
+    <ApprovalSection
+      title={tx('订单转移审批', 'Order relocations')}
+      icon={ArrowLeftRight}
+      pending={rows?.length ?? null}
+      alert={error}
+    >
+      <div className="flex items-center justify-between px-4">
+        <span className="text-sm text-muted-foreground">
+          {!rows
+            ? tx('加载中…', 'Loading…')
+            : !rows.length
+              ? tx('暂无待审批的订单转移', 'No pending order relocations')
+              : tx('转移审批中', 'Pending approval')}
+        </span>
+        <Button
+          disabled={busy}
+          variant="ghost"
+          onClick={() => {
+            setError('');
+            reload((n) => n + 1);
+          }}
+        >
+          {tx('刷新账务', 'Refresh amounts')}
+        </Button>
+      </div>
+      {rows?.map((r, i) => (
+        <details
+          key={r.requestId}
+          open={i === 0}
+          className="group border-b px-4 last:border-b-0 sm:px-6 [overflow-wrap:anywhere]"
+        >
           <summary className="flex cursor-pointer list-none items-center gap-3 py-4 focus-visible:outline-ring">
             <span className="min-w-0 flex-1">
               <strong>{r.preview.orderNo}</strong>
               <span className="mt-1 block text-sm text-muted-foreground">
-                {descriptions(tx)[r.preview.kind as Operation]} · {r.preview.originalMark} → {r.preview.targetMark}
+                {descriptions(tx)[r.preview.kind as Operation]} · {r.originalMark} → {r.targetMark}
               </span>
             </span>
-            <span className="font-semibold tabular-nums">${money(r.preview.amount)}</span>
+            <span className="font-semibold tabular-nums">${money(r.amount)}</span>
             <ChevronDown aria-hidden className="size-4 shrink-0 group-open:rotate-180" />
           </summary>
-          <div className="space-y-3 pb-5">
-            <p className="text-sm text-muted-foreground">
-              {tx('申请人', 'Requester')} {r.requester} · {formatAppDate(r.createdAt)}{r.note && ' · ' + r.note}
-            </p>
-            <Summary tx={tx} p={r.preview} />
-            {r.changed && (
-              <p role="alert" className="text-sm font-medium text-destructive">
-                {tx('账务已变化，请拒绝后重新申请。当前整单未付', 'Payments changed. Reject and resubmit. Current total due')}
-                : ${r.preview.previousDue} → ${r.currentDue ?? '—'}
-              </p>
-            )}
-            {r.canReview && (
-              <div className="grid grid-cols-2 gap-3 sm:ml-auto sm:max-w-xs">
-                <Button className="min-h-11" disabled={busy} variant="outline" onClick={() => void decide(r.requestId, 'reject')}>
-                  {tx('拒绝', 'Reject')}
-                </Button>
-                <Button className="min-h-11" disabled={busy || r.changed} onClick={() => void decide(r.requestId, 'approve')}>
-                  {tx('批准', 'Approve')}
-                </Button>
-              </div>
-            )}
-          </div>
+          <ReviewPanel key={r.reviewRevision} {...{ tx, r, busy, decide }} />
         </details>
       ))}
     </ApprovalSection>

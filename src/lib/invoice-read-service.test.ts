@@ -158,7 +158,7 @@ describe('invoice-read-service', () => {
     mockDb.invoice.findMany.mockResolvedValueOnce([{
       id: 'invoice', invNo: 'INV', createdBy: 'sales-1', createdAt: new Date(), _count: { orders: 2 },
       mucontSource: { generationId: 'gen', publicationSequence: 2 }, orders: [
-        { id: 'active', attributedPayments:[{amount:80},{amount:20.25}],relocations:[{customer:{mark:'NEW'}}],orderNo: 'A', customerId: 'a', amount: 100, createdBy: 'sales-1', canceledAt: null, receipts: [] },
+        { id: 'active', attributedPayments:[{amount:80},{amount:20.25}],relocations:[{customer:{mark:'NEW',ownerId:'sales-1'}},{customer:{mark:'hidden',ownerId:'other'}}],orderNo: 'A', customerId: 'a', amount: 100, createdBy: 'sales-1', canceledAt: null, receipts: [] },
         { id: 'canceled', orderNo: 'B', customerId: 'b', amount: 0, createdBy: 'sales-1', canceledAt: new Date(), receipts: [] },
       ],
     }]);
@@ -167,7 +167,7 @@ describe('invoice-read-service', () => {
     expect(result.data[0]).toMatchObject({ invAmount: 100, source: { canResync: true, revision: expect.any(String) } });
     expect(result.data[0].orders.map(row => row.id)).toEqual(['active']);
     expect(result.data[0].orders[0].returnedUnmatched).toBe('100.25');
-    expect(result.data[0].orders[0].relocationMarks).toEqual(['NEW']);
+    expect(result.data[0].orders[0].relocationMarks).toEqual(['NEW','…']);
   });
 
   it('returns direct order match candidate and records audit', async () => {

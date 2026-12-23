@@ -53,17 +53,35 @@ export async function ledgerUser(tx: Tx, id: string) {
 export async function lockParticipants(tx: Tx, orderId: string, actors: string[], target?: string) {
   const original = await tx.order.findUnique({ where: { id: orderId }, select: { customerId: true } });
   const moves = await tx.orderRelocation.findMany({ where: { orderId }, select: { customerId: true } });
-  const ids = [original?.customerId, target, ...moves.map((m) => m.customerId)].filter((v): v is string => !!v);
-  for (const id of [...new Set(actors)].sort()) await tx.$queryRaw`SELECT id FROM User WHERE id = ${id} FOR UPDATE`;
-  for (const id of [...new Set(ids)].sort()) await tx.$queryRaw`SELECT id FROM Customer WHERE id = ${id} FOR UPDATE`;
+  const unmatched = await tx.orderPaymentAttribution.findMany({
+    where: { orderId, closedAt: null, relocationId: null },
+    select: { customerId: true },
+  });
+  const ids = [
+    original?.customerId,
+    target,
+    ...moves.map((m) => m.customerId),
+    ...unmatched.map((p) => p.customerId),
+  ].filter((v): v is string => !!v);
+  for (const id of [...new Set(actors)].sort())
+    await tx.$queryRaw`SELECT id FROM User WHERE id = ${id} FOR UPDATE`;
+  for (const id of [...new Set(ids)].sort())
+    await tx.$queryRaw`SELECT id FROM Customer WHERE id = ${id} FOR UPDATE`;
 }
 
-export async function readBook(tx: Tx, user: CurrentUser, orderId: string) {
+export async function readBook(
+  tx: Tx,
+  user: CurrentUser,
+  orderId: string,
+  review = false,
+  legacyBuyer?: { id: string; since: Date },
+) {
   const owners = [...(await getHierarchyScope(user, tx)).ownerVisibleIds];
   const order = await tx.order.findFirst({
     where: {
       id: orderId,
       ...buildOrderVisibilityWhere(owners),
+      canceledAt: null,
       invoice: { canceledAt: null, invNo: { notIn: ['Un_Associated', 'DEPOSIT_POOL'] } },
     },
     include: {
@@ -86,7 +104,15 @@ export async function readBook(tx: Tx, user: CurrentUser, orderId: string) {
   const history = await tx.orderRelocation.findMany({
     where: { orderId },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    select: { id: true, customerId: true, amount: true, createdAt: true, revokedAt: true, requestId: true },
+    select: {
+      id: true,
+      customerId: true,
+      amount: true,
+      createdAt: true,
+      revokedAt: true,
+      requestId: true,
+      pendingMode: true,
+    },
   });
   const decisions = history.length
     ? await tx.orderRelocationRequest.findMany({
@@ -108,9 +134,17 @@ export async function readBook(tx: Tx, user: CurrentUser, orderId: string) {
       note: (r?.proposal as { note?: string } | undefined)?.note,
     };
   }
-  const customerIds = { in: [...new Set([customer.id, ...history.map((m) => m.customerId)])] };
+  const customerIds = {
+    in: [
+      ...new Set([
+        customer.id,
+        ...history.map((m) => m.customerId),
+        ...order.attributedPayments.map((p) => p.customerId),
+      ]),
+    ],
+  };
   const customers = await tx.customer.findMany({
-    where: { id: customerIds, ...await customerAccessWhere(user, tx) },
+    where: { id: customerIds, ...(await customerAccessWhere(user, tx)) },
     select: profile,
     orderBy: { id: 'asc' },
   });
@@ -144,74 +178,113 @@ export async function readBook(tx: Tx, user: CurrentUser, orderId: string) {
       (d) => d.detailId,
     ),
   };
-  const blocked =
-    linked.some(
-      (a) =>
-        a.state === 'APPLIED' &&
-        a.credit.customerId !== customer.id &&
-        !order.attributedPayments.some((p) => p.allocationId === a.id && p.customerId === a.credit.customerId),
-    ) ||
-    receipts.some(
-      (r) =>
-        r.status === 'SIGNING_PENDING' ||
-        r.status === 'TRANSFERRED' ||
-        r.generatedByBalanceTransfer ||
-        r.receiptNo?.startsWith('TRANSFER-'),
-    ) ||
-    linked.some(
-      (a) =>
-        a.state !== 'APPLIED' ||
-        !a.funding.active ||
-        !a.funding.receiptId ||
-        a.funding.receiptId !== a.funding.originalReceiptId,
-    ) ||
-    !!(
-      (await tx.balanceTransfer.count({
-        where: { OR: [{ fromOrderId: orderId }, { toOrderId: orderId }, { sourceReceiptId: ids }] },
-      })) ||
-      (await tx.receiptEditRequest.count({ where: { receiptId: ids, status: 'PENDING' } })) ||
-      (await tx.detailEditRequest.count({ where: { detailId: details, status: 'PENDING' } })) ||
-      (await tx.deletionRequest.count({
-        where: {
-          status: 'PENDING',
-          OR: [
-            { targetType: 'RECEIPT', targetId: ids },
-            { targetType: 'DETAIL', targetId: details },
-          ],
-        },
-      })) ||
-      (await tx.prepaymentAllocation.count({ where: { state: 'RESERVED', funding: { originalReceiptId: ids } } })) ||
-      (order.mucontGroup &&
-        (await tx.prepaymentPlan.count({
-          where: { state: 'RESERVED', invoiceBatchId: order.mucontGroup.invoiceBatchId },
-        })))
-    );
+  const ownershipConflict = linked.some(
+    (a) =>
+      a.state === 'APPLIED' &&
+      a.credit.customerId !== customer.id &&
+      !order.attributedPayments.some(
+        (p) => p.allocationId === a.id && (p.customerId === a.credit.customerId || p.kind === 'ORIGINAL'),
+      ),
+  );
+  const transferConflict = receipts.some(
+    (r) =>
+      r.status === 'SIGNING_PENDING' ||
+      r.status === 'TRANSFERRED' ||
+      r.generatedByBalanceTransfer ||
+      r.receiptNo?.startsWith('TRANSFER-'),
+  );
+  const frozen = linked.some(
+    (a) =>
+      a.state !== 'APPLIED' ||
+      !a.funding.active ||
+      !a.funding.receiptId ||
+      a.funding.receiptId !== a.funding.originalReceiptId,
+  );
+  const activeTransfer = !!(await tx.balanceTransfer.count({
+    where: {
+      state: { in: ['PENDING_SIGNATURE', 'COMPLETED', 'LEGACY'] },
+      OR: [{ fromOrderId: orderId }, { toOrderId: orderId }, { sourceReceiptId: ids }],
+    },
+  }));
+  const inReview = !!(
+    (await tx.receiptEditRequest.count({ where: { receiptId: ids, status: 'PENDING' } })) ||
+    (await tx.detailEditRequest.count({ where: { detailId: details, status: 'PENDING' } })) ||
+    (await tx.deletionRequest.count({
+      where: {
+        status: 'PENDING',
+        OR: [
+          { targetType: 'RECEIPT', targetId: ids },
+          { targetType: 'DETAIL', targetId: details },
+        ],
+      },
+    }))
+  );
+  const reserved = !!(
+    (await tx.prepaymentAllocation.count({
+      where: { state: 'RESERVED', planId: { not: null }, funding: { originalReceiptId: ids } },
+    })) ||
+    (order.mucontGroup &&
+      (await tx.prepaymentPlan.count({
+        where: { state: 'RESERVED', invoiceBatchId: order.mucontGroup.invoiceBatchId },
+      })))
+  );
+  let hold = receipts.some((r) => r.status === 'SIGNING_PENDING')
+    ? 'SIGNATURE'
+    : inReview
+      ? 'REVIEW'
+      : frozen || reserved
+        ? 'FROZEN'
+        : ownershipConflict
+          ? 'OWNERSHIP'
+          : activeTransfer || transferConflict
+            ? 'TRANSFER'
+            : null;
   const parts = order.attributedPayments;
   const payments = receipts.map((r) => {
     const uses = linked.filter((a) => a.funding.originalReceiptId === r.id && a.state === 'APPLIED');
     const attribution = parts.filter((p) => p.receiptId === r.id);
     const used = r.status === 'SIGNING_PENDING' ? zero : r.funding ? addMoney(uses.map((a) => a.amount)) : r.usd;
-    const excluded = addMoney(attribution.filter((p) => !p.relocationId && p.kind !== 'ORIGINAL').map((p) => p.amount));
-    const original = used.minus(addMoney(attribution.filter((p) => p.kind !== 'ORIGINAL').map((p) => p.amount)));
+    const effective = attribution.filter((p) => !(r.funding && p.kind === 'PENDING_RETURN' && p.allocationId));
+    const excluded = addMoney(
+      effective.filter((p) => !p.relocationId && p.kind !== 'ORIGINAL').map((p) => p.amount),
+    );
+    const original = used.minus(addMoney(effective.filter((p) => p.kind !== 'ORIGINAL').map((p) => p.amount)));
+    // Older applications did not create a share. Only a direct, intact ticket
+    // naming this exact proposed buyer can be reconciled without other evidence.
+    const legacyTicket =
+      !!legacyBuyer &&
+      r.customerId === legacyBuyer.id &&
+      r.createdAt >= legacyBuyer.since &&
+      r.orderId === orderId &&
+      !r.funding &&
+      !attribution.length &&
+      !r.isDeposit &&
+      original.gt(0);
     if (
       original.lt(0) ||
-      (!r.funding &&
+      (!legacyTicket &&
+        !r.funding &&
         original.gt(0) &&
         r.customerId !== customer.id &&
         !addMoney(attribution.filter((p) => p.kind === 'ORIGINAL').map((p) => p.amount)).eq(original))
-    )
-      conflict('付款归属待核实 / Verify payment ownership');
-    return { r, uses, attribution, used: used.minus(excluded), original };
+    ) {
+      if (!review) conflict('付款归属待核实 / Verify payment ownership');
+      hold ||= 'OWNERSHIP';
+    }
+    return { r, uses, attribution, used: used.minus(excluded), original, legacyTicket };
   });
   const paid = addMoney(payments.map((p) => p.used));
   const due = order.amount.minus(paid);
   const shares = portions(order, due);
-  if (shares.some((s) => s.amount.lt(0) || s.paid.lt(0) || s.due.lt(0)))
-    conflict('请先处理历史多付或归属冲突 / Resolve legacy surplus or conflicting payments first');
+  if (shares.some((s) => s.amount.lt(0) || s.paid.lt(0) || s.due.lt(0))) {
+    if (!review) conflict('请先处理历史多付或归属冲突 / Resolve legacy surplus or conflicting payments first');
+    hold ||= 'SURPLUS';
+  }
+  const blocked = !!hold;
   function mark(id: string) {
     return customers.find((c) => c.id === id)?.mark || denied();
   }
-  const revision = fingerprint({ order, customers, receipts, history, blocked });
+  const revision = fingerprint({ order, customers, receipts, history, hold });
   const view = {
     direct: user.level === 1 && user.role === 'ADMIN',
     revision,
@@ -223,9 +296,11 @@ export async function readBook(tx: Tx, user: CurrentUser, orderId: string) {
     paid: paid.toFixed(2),
     due: due.toFixed(2),
     blocked,
+    hold,
     shares: shares.map((s) => ({
       customerId: s.customerId,
       mark: mark(s.customerId),
+      pending: order.relocations.some((m) => m.customerId === s.customerId && m.pendingMode),
       amount: s.amount.toFixed(2),
       paid: s.paid.toFixed(2),
       due: s.due.toFixed(2),
@@ -236,7 +311,9 @@ export async function readBook(tx: Tx, user: CurrentUser, orderId: string) {
       amount: r.usd.toFixed(2),
       used: used.toFixed(2),
       eligible:
-        original.gt(0) && original.eq(used) && attribution.every((p) => p.kind === 'EXCESS' || p.kind === 'UNMATCHED'),
+        original.gt(0) &&
+        original.eq(used) &&
+        attribution.every((p) => p.kind === 'EXCESS' || p.kind === 'UNMATCHED' || p.kind === 'PENDING_RETURN'),
       marks: [
         ...(original.gt(0) ? [customer.mark] : []),
         ...new Set(attribution.filter((p) => p.relocationId).map((p) => mark(p.customerId))),
@@ -247,6 +324,7 @@ export async function readBook(tx: Tx, user: CurrentUser, orderId: string) {
       .map((p) => ({
         id: p.id,
         kind: p.kind,
+        customerId: p.customerId,
         no: receipts.find((r) => r.id === p.receiptId)?.receiptNo,
         amount: p.amount.toFixed(2),
         mark: mark(p.customerId),

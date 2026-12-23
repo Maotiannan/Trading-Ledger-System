@@ -1,3 +1,4 @@
+import {resizePending} from './relocation/resize';
 import { executeMutationIntent } from '@/lib/mutation-intent';
 import { invoicePayloadHash } from '@/lib/integrations/mucont-invoice-contract';
 import { refreshPendingPaymentNotifications } from '@/lib/prepayments/notifications';
@@ -280,6 +281,9 @@ export async function updateInvoiceOrder(currentUser: CurrentUser, payload: {
     : null;
 
   const updated = await runInTransaction(async (tx) => {
+    const repriced = await resizePending(tx,currentUser,{id:orderId,orderNo:incomingOrderNo,
+      customerId:customerData.customerId,invoiceId:order.invoiceId,invNo:requestedInvNo,amount:incomingAmount});
+    if(repriced)return repriced;
     let nextInvoiceId = order.invoiceId;
     let nextInvNo: string | null = null;
     if (requestedInvNo !== undefined) {

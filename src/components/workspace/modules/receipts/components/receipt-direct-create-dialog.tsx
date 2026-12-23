@@ -85,13 +85,14 @@ export function ReceiptDirectCreateDialog({
               </p>
             )}
           </div>
-          <Input placeholder={tx('客户MARK(必填)', 'Customer MARK (required)')} value={form.customerMark} onChange={(e) => onCustomerMarkChange(e.target.value)} />
+          <Input readOnly={customerCandidates[0]?.balance!==undefined} placeholder={tx('客户MARK(必填)', 'Customer MARK (required)')} value={form.customerMark} onChange={(e) => onCustomerMarkChange(e.target.value)} />
           <MoneyInput placeholder={tx('付款金额(USD)', 'Amount (USD)')} value={form.usd} onValueChange={(value) => onFormChange({ ...form, usd: value })} />
+          {customerCandidates[0]?.balance!==undefined&&<div className="text-sm md:col-span-2">{tx('付款客户','Paying customer')} · {customerCandidates.length===1?<strong>{customerCandidates[0].mark} · ${customerCandidates[0].balance}{customerCandidates[0].pending&&tx(' · 转移审批中',' · Pending approval')}</strong>:tx('请选择付款客户','Select a buyer')}</div>}
           {customerCandidates.length > 1 && (
-            <select className="w-full border rounded-md px-3 py-2 text-sm" value={form.customerId} onChange={(e) => onCustomerSelect(e.target.value)}>
+            <select aria-label={tx('付款客户','Paying customer')} className="w-full border rounded-md px-3 py-2 text-sm" value={form.customerId} onChange={(e) => onCustomerSelect(e.target.value)}>
               <option value="">{tx('请选择准确客户(MARK+ORDER_NAME)', 'Please select exact customer (MARK+ORDER_NAME)')}</option>
               {customerCandidates.map((candidate) => (
-                <option key={candidate.id} value={candidate.id}>{candidate.mark} / {formatOrderNameDisplay(candidate.orderName)}</option>
+                <option key={candidate.id} value={candidate.id}>{candidate.mark} / {formatOrderNameDisplay(candidate.orderName)}{candidate.balance!==undefined?' · USD '+candidate.balance:''}{candidate.pending&&tx(' · 转移审批中',' · Pending approval')}</option>
               ))}
             </select>
           )}

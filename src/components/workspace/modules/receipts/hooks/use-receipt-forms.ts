@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { fetchServerDate, lookupOrderContextByOrderNo, type CustomerCandidate } from '@/components/workspace/shared';
 import type { ReceiptEntryDestination } from '@/lib/payment-type-classifier';
 import type { ReceiptImagePreviewInfo } from '../components/receipt-image-preview-dialog';
@@ -50,6 +50,8 @@ export type LoadReceiptCustomerCandidates = (
 
 export function useReceiptForms(loadCustomerCandidates: LoadReceiptCustomerCandidates) {
   const [showUpload, setShowUpload] = useState(false);
+  const directBuyerOrder=useRef('');
+  const ocrBuyerOrder=useRef('');
   const [showDirectCreate, setShowDirectCreate] = useState(false);
   const [ocrResult, setOcrResult] = useState<Record<string, unknown> | null>(null);
   const [ocrCustomerMark, setOcrCustomerMark] = useState('');
@@ -90,6 +92,13 @@ export function useReceiptForms(loadCustomerCandidates: LoadReceiptCustomerCandi
   useEffect(() => {
     if (!showDirectCreate) return;
     const currentOrderNo = directForm.orderNo;
+    if(directBuyerOrder.current&&directBuyerOrder.current!==currentOrderNo.trim()){
+      directBuyerOrder.current='';
+      queueMicrotask(()=>{
+        setDirectCustomerCandidates([]);
+        setDirectForm(p=>({...p,customerId:'',customerMark:'',customerName:'',payer:'',tel:''}));
+      });
+    }
     if (!currentOrderNo.trim()) {
       queueMicrotask(() => {
         setDirectInvConflict(false);
@@ -123,8 +132,9 @@ export function useReceiptForms(loadCustomerCandidates: LoadReceiptCustomerCandi
 
         if(context.buyers?.length){
          const b=context.buyers.length===1?context.buyers[0]:null;
+         directBuyerOrder.current=currentOrderNo.trim();
          setDirectCustomerCandidates(context.buyers);
-         setDirectForm(p=>({...p,customerMark:b?.mark||'',customerName:b?.name||'',customerId:b?.id||'',tel:b?.phone||'',payer:b?.companyName||b?.name||''}));
+         setDirectForm(p=>({...p,customerMark:b?.mark||'',customerName:b?.name||'',customerId:b?.id||'',tel:b?.phone||'',payer:b?.displayName||b?.name||''}));
          return;
         }
         const matched = context.matchedCustomer;
@@ -153,6 +163,13 @@ export function useReceiptForms(loadCustomerCandidates: LoadReceiptCustomerCandi
   useEffect(() => {
     if (!showUpload) return;
     const currentOrderNo = ocrOrderNo;
+    if(ocrBuyerOrder.current&&ocrBuyerOrder.current!==currentOrderNo.trim()){
+      ocrBuyerOrder.current='';
+      queueMicrotask(()=>{
+        setOcrCustomerCandidates([]);setOcrCustomerName('');setOcrCustomerMark('');setOcrCustomerId('');
+        setOcrResult(p=>p?{...p,tel:'',payer:''}:p);
+      });
+    }
     if (!currentOrderNo.trim()) {
       queueMicrotask(() => {
         setOcrInvConflict(false);
@@ -185,8 +202,9 @@ export function useReceiptForms(loadCustomerCandidates: LoadReceiptCustomerCandi
 
         if(context.buyers?.length){
          const b=context.buyers.length===1?context.buyers[0]:null;
+         ocrBuyerOrder.current=currentOrderNo.trim();
          setOcrCustomerCandidates(context.buyers);setOcrCustomerId(b?.id||'');setOcrCustomerMark(b?.mark||'');setOcrCustomerName(b?.name||'');
-         setOcrResult(p=>p?{...p,tel:b?.phone||'',payer:b?.companyName||b?.name||''}:p);
+         setOcrResult(p=>p?{...p,tel:b?.phone||'',payer:b?.displayName||b?.name||''}:p);
          return;
         }
         const matched = context.matchedCustomer;
@@ -226,6 +244,7 @@ export function useReceiptForms(loadCustomerCandidates: LoadReceiptCustomerCandi
       setOcrCustomerMark('');
       setOcrCustomerName('');
       setOcrCustomerId('');
+      ocrBuyerOrder.current='';
       setOcrCustomerCandidates([]);
       setOcrInvConflict(false);
       setOcrInvConflictCount(0);
@@ -279,6 +298,7 @@ export function useReceiptForms(loadCustomerCandidates: LoadReceiptCustomerCandi
   };
 
   const resetDirectForm = () => {
+    directBuyerOrder.current='';
     setDirectForm({ ...EMPTY_RECEIPT_DIRECT_FORM });
     setDirectCustomerCandidates([]);
     setDirectSavedImagePath(null);

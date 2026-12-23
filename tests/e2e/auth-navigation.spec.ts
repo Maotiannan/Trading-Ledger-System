@@ -133,8 +133,10 @@ test('third site is independent of Cont, factories stay collaboration-only',asyn
   const created=await page.request.post('/api/auth',{data:{action:'create',role:'USER',email:username,name:username,
     password:uniqueSuffix('initial'),ledgerAccess:false,contAccess:true}});
   expect(created.ok()).toBeTruthy();
-  await page.goto('/users');
-  const row=page.getByRole('row').filter({hasText:username}).first();
+  await page.goto('/settings');
+  await page.getByRole('button', { name: /用户管理|User Management/ }).click();
+  const row=page.getByRole('row').filter({hasText:username});
+  await expect(row).toHaveCount(1);
   await row.getByRole('button',{name:/权限|Access/}).click();
   const dialog=page.getByRole('dialog');
   const explicit=dialog.getByRole('checkbox',{name:/独立协作权限|Independent collaboration/});

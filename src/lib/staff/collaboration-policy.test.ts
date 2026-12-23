@@ -34,9 +34,24 @@ test('Cont receives its original employee policy only for Cont-authorized employ
       expect(expected.customerIds).toEqual([]);
       continue;
     }
+    expect(expected.contStaff.directoryRevision).not.toBe(expected.directoryRevision);
+    expect(s).toMatchObject({userId:expected.userId,sessionVersion:expected.sessionVersion,contAccess:true});
     expect({...s,directoryRevision:expected.contStaff.directoryRevision,ownerVisibleIds:s.ownerVisibleIds.sort()})
       .toEqual({...expected.contStaff,ownerVisibleIds:[...expected.contStaff.ownerVisibleIds].sort()});
   }
+});
+test('a factory change revises the collaboration directory but not the Cont employee directory',()=>{
+  const changed=people.map(row=>row.collaborationFactory?{...row,sessionVersion:row.sessionVersion+1}:row);
+  const view=(rows:Person[])=>({
+    outer:collaborationScope(rows,'staff-a')!.snapshot,
+    inner:staffSnapshot(rows.map(representsStaff),'staff-a')!,
+  });
+  const before=view(people), after=view(changed);
+  expect(before.outer.directoryRevision).not.toBe(before.inner.directoryRevision);
+  expect(after.outer.directoryRevision).not.toBe(before.outer.directoryRevision);
+  expect(after.inner).toEqual(before.inner);
+  expect(after.outer.userId).toBe(after.inner.userId);
+  expect(after.outer.sessionVersion).toBe(after.inner.sessionVersion);
 });
 test('factory and orphan cannot inherit a broader site; no empty site combination',()=>{
   const f=people.at(-1)!;

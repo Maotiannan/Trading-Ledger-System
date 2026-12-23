@@ -36,6 +36,11 @@ rate limited, 503 unavailable. No fallback identities.
   in contStaff and all currently authorized customerIds; otherwise null and
   an empty array. Do not forward either field to the collaboration site.
   This proof does not issue an employee session or grant financial access.
+  The outer directoryRevision covers collaboration identities, including
+  factories. The nested contStaff.directoryRevision covers the employee
+  projection only. Validate each revision within its own directory, not
+  against the other. Require the same userId, sessionVersion, hierarchy
+  and site grants in both projections on each live check.
 
 ## Offline identity mapping
 

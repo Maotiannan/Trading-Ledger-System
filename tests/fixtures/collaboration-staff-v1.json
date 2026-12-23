@@ -141,7 +141,7 @@
         "ownerVisibleIds": [
           "staff-a"
         ],
-        "directoryRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "directoryRevision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         "features": [
           "productCategory.read",
           "factory.read",
@@ -280,7 +280,7 @@
         "ownerVisibleIds": [
           "staff-b"
         ],
-        "directoryRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "directoryRevision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         "features": [
           "productCategory.read",
           "factory.read",
@@ -469,7 +469,7 @@
           "documents",
           "manager"
         ],
-        "directoryRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "directoryRevision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         "features": [
           "productCategory.read",
           "productCategory.write",

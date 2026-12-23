@@ -91,7 +91,13 @@ recoverable entries with a compatible build; old physical deletions cannot be re
 ### Staff authority and shared invoice groups
 
 The full MySQL snapshot includes User site grants, hierarchy, sessionVersion and staffPolicy;
-MutationIntent holds hashed, expiring staff credentials and pending/confirmed handovers;
+MutationIntent holds hashed, expiring staff credentials and pending/confirmed handovers.
+Include staff.delegation.v1 records (hashed reference, owner, proof digest, account
+version, expiry and completed/revoked state) and their AuditLog entries. No new
+tables or files. In isolation compare active and revoked counts and verify a
+revoked reference cannot be reissued. Restore Cont revocations consistently;
+after a point-in-time rollback keep personal access closed until newer
+revocations and account versions are reconciled. Never recover a plaintext key.
 PrepaymentPlan.protocolVersion and Order.billingKey distinguish shared groups. Group and
 generation snapshots, tracker links, receipts, allocations and AuditLog are required together.
 No additional file store: preserve the entire upload archive and compare its manifest.

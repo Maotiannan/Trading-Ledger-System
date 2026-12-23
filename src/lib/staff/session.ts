@@ -36,9 +36,11 @@ export async function authorizeCode(userId:string,version:number,challenge:strin
   return code;
 }
 
-async function load(tx:DbTransactionClient, id:string, kind:string) {
+async function load(tx:DbTransactionClient, id:string, kind:string, proof?: string) {
   const intent=await tx.mutationIntent.findUnique({where:{id}});
   if (!intent || intent.completed || intent.kind!==kind) throw new StaffDenied();
+  if (proof !== undefined && (!/^[a-f0-9]{64}$/.test(intent.fingerprint) ||
+      !timingSafeEqual(Buffer.from(intent.fingerprint), Buffer.from(digest(proof))))) throw new StaffDenied();
   const {version,expires}=record.parse(intent.result);
   if (expires<=Date.now()) throw new StaffDenied();
   const users=await tx.user.findMany({select:staffSelect});
@@ -80,7 +82,20 @@ export async function revokeStaffSession(session: string | null) {
   return { revoked: true };
 }
 
-export function staffSession(tx:DbTransactionClient,session:string|null) {
+export function staffSessionId(session:string|null) {
   if (!session || !handle.safeParse(session).success) throw new StaffDenied();
-  return load(tx,digest(session),sessionKind);
+  return digest(session);
+}
+
+export function staffSession(tx:DbTransactionClient,session:string|null) {
+  return load(tx,staffSessionId(session),sessionKind);
+}
+
+export const delegationKind = 'staff.delegation.v1';
+export const delegationId = (keyId: string) => digest(delegationKind + ':' + keyId);
+
+export function delegatedStaff(tx: DbTransactionClient, header: string) {
+  const match = /^([a-f0-9]{32})\.([A-Za-z0-9_-]{43})$/.exec(header);
+  if (!match) throw new StaffDenied();
+  return load(tx, delegationId(match[1]), delegationKind, match[2]);
 }

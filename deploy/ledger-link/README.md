@@ -16,7 +16,13 @@ are routed, not lists, browser exchange, or arbitrary collaboration endpoints.
 The relay holds no application tokens. Keep the staff bearer, credit read and
 write credentials separate. Verify employee and customer scope before credit
 reads; the service read token alone is not an employee grant. Writes still require
-the session and owner headers. See [staff contract](../../tests/fixtures/staff-v1.md).
+the session and owner headers. For Cont personal keys the only additional routes
+are POST staff/delegationCreate and staff/delegationRevoke on the forward side.
+The relay restricts X-Staff-Delegation to staff/introspect, staff/customers and
+staff/customerDetail. The application also denies mixed session/delegation
+headers. The reverse side rejects that header entirely. No additional reverse
+routes, networks, CA or service credentials.
+See [staff contract](../../tests/fixtures/staff-v1.md).
 Do not cache authorization or treat timeouts as permission. Report only timings,
 action classes and status counts, never request headers, IDs or bodies.
 

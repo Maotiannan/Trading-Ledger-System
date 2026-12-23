@@ -2,6 +2,7 @@ import { buyerListFields, buyerListSelect, buyerProfile, buyerProfileSelect } fr
 import { normalizeOrderIdentifier } from '@/lib/order-name-kernel';
 import { isApiError } from '@/lib/api-error';
 import { staffCredentials, StaffUnauthorized } from '@/lib/staff/credentials';
+import { manageDelegation } from '@/lib/staff/delegation';
 import { financeScope } from '@/lib/staff/finance-scope';
 import { listMucontOrderConflicts } from '@/lib/integrations/mucont-order-conflicts';
 import { MucontInvoiceError } from '@/lib/integrations/mucont-invoice-contract';
@@ -13,7 +14,7 @@ import { z } from 'zod';
 import { db } from '@/lib/db';
 import { parseJsonRequest } from '@/lib/http-body';
 import { runInTransaction } from '@/lib/transaction';
-import { authenticateService, exchangeCode, revokeStaffSession, staffSession, StaffDenied } from '@/lib/staff/session';
+import { authenticateService, delegatedStaff, exchangeCode, revokeStaffSession, staffSession, StaffDenied } from '@/lib/staff/session';
 import { handoverAuthority } from '@/lib/staff/handover';
 import { canWriteCredit, allowsRead, directoryOptions, staffSelect } from '@/lib/staff/policy';
 
@@ -27,11 +28,26 @@ const headers = {'Cache-Control':'no-store'};
 
 async function handle(request: NextRequest, action:string) {
   authenticateService(request.headers.get('authorization'));
+  const delegation = request.headers.get('x-staff-delegation');
+  const session = request.headers.get('x-staff-session');
+  if (delegation !== null || action === 'delegationCreate' || action === 'delegationRevoke') {
+    if (['cookie','origin','sec-fetch-site'].some(key => request.headers.has(key)) ||
+        request.nextUrl.search || !/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type') || '')) {
+      throw new StaffDenied();
+    }
+    if (delegation !== null && (session !== null || !['introspect','customers','customerDetail'].includes(action))) {
+      throw new StaffDenied();
+    }
+    if (action === 'delegationCreate' || action === 'delegationRevoke') {
+      return manageDelegation(action, session, await parseJsonRequest(request));
+    }
+  }
   if (action === 'login' || action === 'password') return staffCredentials(request, action);
   const body=await parseJsonRequest(request);
+  if (delegation !== null && action === 'introspect') z.strictObject({}).parse(body);
   if (action==='logout') {
     z.strictObject({}).parse(body);
-    return revokeStaffSession(request.headers.get('x-staff-session'));
+    return revokeStaffSession(session);
   }
   if (action==='exchange') return exchangeCode(body);
   if (action==='handoverAuthority') {
@@ -41,7 +57,7 @@ async function handle(request: NextRequest, action:string) {
     catch {throw new StaffDenied();}
   }
   return runInTransaction(async tx=>{
-    const {snapshot,users}=await staffSession(tx,request.headers.get('x-staff-session'));
+    const {snapshot,users}=delegation === null ? await staffSession(tx,session) : await delegatedStaff(tx,delegation);
     if (action==='orderConflicts') return listMucontOrderConflicts(body, tx, financeScope(snapshot));
     if (action==='prepaymentPreview') {
       const {schemaVersion} = z.object({schemaVersion:z.union([z.literal(2),z.literal(3)])}).parse(body);
@@ -69,7 +85,7 @@ async function handle(request: NextRequest, action:string) {
           where: {key:'SALES_CAN_VIEW_EXTENDED_CUSTOMER_FIELDS'}, select: {value:true},
         }) : null;
         return {customer:{id:customer.id,orderName:customer.orderName,...buyerProfile(customer),ownerUserId, destinationCountry:null,
-          canWriteCredit:canWriteCredit(snapshot, ownerUserId, setting?.value.toLowerCase() === 'true')}};
+          canWriteCredit:delegation === null && canWriteCredit(snapshot, ownerUserId, setting?.value.toLowerCase() === 'true')}};
       }
       const input=customers.parse(body);
       if ('orderNo' in input) return matchStaffOrder(tx, owners, input.orderNo);

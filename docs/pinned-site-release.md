@@ -86,3 +86,20 @@ to a pre-link application, preview the same-version original staff file with
 `--link-preview "$STAFF"`, approve its fresh digest and run
 `bash scripts/rebuild-local-app.sh --link-rollback "$STAFF" "$REVERSE_APPROVAL"`.
 Do not use staff-disable, plain Compose or automatic fallback instead.
+
+### Separate collaboration credential change
+
+After the additive migration and the ordinary fixed-image update, keep the
+same version and image. Preview the separate, registered
+`site.collaboration.override.json` with
+`bash scripts/rebuild-local-app.sh --collaboration-preview "$TARGET"`.
+Only one independent application environment value,
+`COLLABORATION_STAFF_SERVICE_TOKEN` (32 random bytes encoded as lower-case
+hex), may differ from the linked variant. Verify the private CA pin,
+configuration digest and active container; obtain change approval separately.
+Use `--collaboration-apply "$TARGET" "$DIGEST"` only with the current preview.
+To remove the credential, first suspend callers, preview the same version's
+linked variant and use `--collaboration-rollback "$LINKED" "$DIGEST"`.
+No other changes are allowed. Subsequent normal image releases and rollbacks
+must retain the current variant. Do not revert to authentication unaware of
+active mappings or expose a service secret in CI, command lines or logs.

@@ -36,6 +36,8 @@ export interface User {
   createdById?: string | null;
   disabledAt?: string | null;
   ledgerAccess?: boolean;
+  collaborationExplicit?: boolean;
+  collaborationFactory?: boolean;
   contAccess?: boolean;
   sessionVersion?: number;
 }

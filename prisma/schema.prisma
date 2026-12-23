@@ -221,6 +221,10 @@ model User {
   sessionVersion Int @default(0)
   ledgerAccess Boolean @default(true)
   contAccess Boolean @default(false)
+  collaborationExplicit Boolean @default(false)
+  collaborationFactory Boolean @default(false)
+  collaborationLegacyId String? @unique
+  collaborationLogin String? @unique
   staffPolicy Json?
   name         String?
   role         UserRole @default(USER)

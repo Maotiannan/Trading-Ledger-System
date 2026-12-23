@@ -31,13 +31,13 @@ export function CreateUserDialog({
 }: CreateUserDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-[calc(100vw-1rem)] sm:max-w-lg">
+      <DialogContent className="w-[calc(100vw-1rem)] max-h-[94dvh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{tx('创建用户', 'Create User')}</DialogTitle>
         </DialogHeader>
         <div className="space-y-4 py-4">
           <div>
-            <Label>{tx('邮箱', 'Email')}</Label>
+            <Label>{tx('邮箱或用户名', 'Email or username')}</Label>
             <Input value={newUser.email} onChange={(e) => onNewUserChange((prev) => ({ ...prev, email: e.target.value }))} />
           </div>
           <div>
@@ -52,7 +52,7 @@ export function CreateUserDialog({
             <Label>{tx('角色', 'Role')}</Label>
             <select
               className="w-full border rounded-md px-3 py-2 text-sm"
-              value={newUser.role}
+              disabled={newUser.collaborationFactory} value={newUser.role}
               onChange={(e) => onNewUserChange((prev) => ({ ...prev, role: e.target.value as ManagedUserRole }))}
             >
               {creatableRoles.map((role) => (
@@ -75,12 +75,17 @@ export function CreateUserDialog({
               ))}
             </select>
           </div>
-          {creatableRoles.includes('SALES') && <div className="flex gap-4">
-            {(['ledgerAccess','contAccess'] as const).map(site=><label key={site} className="flex gap-2">
-              <input type="checkbox" checked={newUser[site] ?? (site==='ledgerAccess')}
+          {creatableRoles.includes('SALES') && <div className="flex flex-wrap gap-4">
+            {(['ledgerAccess','contAccess','collaborationExplicit'] as const).map(site=><label key={site} className="flex gap-2">
+              <input type="checkbox" disabled={newUser.collaborationFactory} checked={newUser[site] ?? (site==='ledgerAccess')}
                 onChange={e=>onNewUserChange(prev=>({...prev,[site]:e.target.checked}))}/>
-              {site==='ledgerAccess'?'MuLedger':'MuCont'}
+              {site==='collaborationExplicit'?tx('独立协作权限','Independent collaboration'):site==='ledgerAccess'?'MuLedger':'MuCont'}
             </label>)}
+            {newUser.contAccess && <p className="text-xs">{tx('MuCont 已包含协作入口。勾选独立授权后，撤销 MuCont 仍可进入协作。','MuCont includes collaboration. Independent access remains after MuCont is revoked.')}</p>}
+            {newUser.role==='USER' && <label><input type="checkbox" checked={!!newUser.collaborationFactory}
+              onChange={e=>onNewUserChange(prev=>({...prev,collaborationFactory:e.target.checked,
+                ...(e.target.checked?{ledgerAccess:false,contAccess:false,collaborationExplicit:true}:{})}))}/>
+              {tx('外部工厂（仅协作）','External factory (collaboration only)')}</label>}
           </div>}
           {parentOptions.length === 0 && (
             <div>
@@ -90,7 +95,7 @@ export function CreateUserDialog({
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>{tx('取消', 'Cancel')}</Button>
-          <Button onClick={onSubmit} disabled={!newUser.parentId}>{tx('创建', 'Create')}</Button>
+          <Button onClick={onSubmit} disabled={!newUser.parentId || (newUser.ledgerAccess===false && !newUser.contAccess && !newUser.collaborationExplicit)}>{tx('创建', 'Create')}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

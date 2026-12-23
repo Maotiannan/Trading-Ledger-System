@@ -9,6 +9,8 @@ export type NewUserForm = {
   role: ManagedUserRole;
   parentId: string;
   ledgerAccess?:boolean;
+  collaborationExplicit?: boolean;
+  collaborationFactory?: boolean;
   contAccess?:boolean;
 };
 

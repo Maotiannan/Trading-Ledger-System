@@ -8,7 +8,7 @@ it('allows only fixed image/version/source changes; refuses service, environment
   const helper = path.join(process.cwd(), 'scripts/check-site-compose.mjs');
   execFileSync(process.execPath, ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
-    const {compareReleaseConfigs,compareStaffConfigs,verifyRuntime}=await import(process.env.SITE_TEST_HELPER);
+    const {compareReleaseConfigs,compareStaffConfigs,compareCollaborationConfigs,verifyRuntime}=await import(process.env.SITE_TEST_HELPER);
     const label='org.opencontainers.image.version';
     const app={image:'sha256:'+'a'.repeat(64),command:['node','server.js'],labels:{[label]:'1.0.1'},
       build:{context:'/main'},restart:'unless-stopped',environment:{TOKEN:'synthetic'},networks:{default:{}},
@@ -42,6 +42,16 @@ it('allows only fixed image/version/source changes; refuses service, environment
     ]){
       const bad=structuredClone(staff);mutate(bad.services.app);
       assert.throws(()=>compareStaffConfigs(original,bad,'/main','enable'));
+    }
+    const enabled=structuredClone(staff);
+    enabled.services.app.environment.COLLABORATION_STAFF_SERVICE_TOKEN='e'.repeat(64);
+    assert.equal(compareCollaborationConfigs(staff,enabled,'/main','collaboration-enable').length,1);
+    assert.equal(compareCollaborationConfigs(enabled,staff,'/main','collaboration-disable').length,1);
+    assert.throws(()=>compareReleaseConfigs(staff,enabled,'/main'));
+    for(const change of [a=>a.image='sha256:'+'c'.repeat(64),a=>a.volumes=[],a=>a.environment.EXTRA='x',
+      a=>a.environment.COLLABORATION_STAFF_SERVICE_TOKEN='a'.repeat(64),a=>a.networks={},a=>a.ports=['80']]){
+      const bad=structuredClone(enabled);change(bad.services.app);
+      assert.throws(()=>compareCollaborationConfigs(staff,bad,'/main','collaboration-enable'));
     }
     const later=structuredClone(staff);
     later.services.app.labels[label]='1.0.2';
@@ -85,6 +95,7 @@ it('never applies legacy or unregistered sites; adopted sites only recreate app 
       mkdirSync(path.dirname(override(v)), { recursive: true });
       writeFileSync(override(v), '{}');
       writeFileSync(override(v).replace('site.', 'site.link.'), '{}');
+      writeFileSync(override(v).replace('site.', 'site.collaboration.'), '{}');
       writeFileSync(override(v).replace('site.', 'site.staff.'), '{}');
     }
     writeFileSync(path.join(dir, 'site.env'), '');
@@ -134,6 +145,17 @@ esac\n`);
     expect(run('--check-only')).toBe(0);
     expect(run('--release', link('1.0.2'))).toBe(0);
     expect(run('--rollback', link('1.0.1'))).toBe(0);
+    const collab = (v:string) => override(v).replace('site.', 'site.collaboration.');
+    expect(run('--release', collab('1.0.2'))).toBe(1);
+    expect(run('--collaboration-preview', collab('1.0.1'))).toBe(0);
+    expect(run('--collaboration-preview', collab('1.0.2'))).toBe(1);
+    expect(run('--collaboration-apply', collab('1.0.1'), 'b'.repeat(64))).toBe(1);
+    expect(run('--collaboration-apply', collab('1.0.1'), digest)).toBe(0);
+    expect(run('--check-only')).toBe(0);
+    expect(run('--release', collab('1.0.2'))).toBe(0);
+    expect(run('--rollback', collab('1.0.1'))).toBe(0);
+    expect(run('--collaboration-preview', link('1.0.1'))).toBe(0);
+    expect(run('--collaboration-rollback', link('1.0.1'), digest)).toBe(0);
     expect(run('--link-preview', staff('1.0.1'))).toBe(0);
     expect(run('--link-rollback', staff('1.0.1'), digest)).toBe(0);
     expect(run('--release', staff('1.0.2'))).toBe(0);
@@ -144,7 +166,7 @@ esac\n`);
     expect(run('--release', override('1.0.2'))).toBe(0);
     expect(run('--rollback', override('1.0.1'))).toBe(0);
     expect(readFileSync(path.join(root, 'state'), 'utf8')).toBe('1.0.1');
-    expect(readFileSync(path.join(root, 'calls'), 'utf8').split('\n').filter(s => s.includes('up -d'))).toHaveLength(10);
+    expect(readFileSync(path.join(root, 'calls'), 'utf8').split('\n').filter(s => s.includes('up -d'))).toHaveLength(14);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

@@ -129,6 +129,7 @@ export async function POST(request: NextRequest) {
         name,
         role: body.role,
         ledgerAccess:body.ledgerAccess!==false,contAccess:body.contAccess===true,
+        collaborationExplicit:body.collaborationExplicit===true,collaborationFactory:body.collaborationFactory===true,
         parentId: typeof body.parentId === 'string' ? body.parentId : null,
       });
 

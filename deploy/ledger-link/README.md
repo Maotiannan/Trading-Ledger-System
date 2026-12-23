@@ -115,3 +115,9 @@ do not replay a lost response. Confirm network isolation, both anonymous denials
 and DNS resolution after service replacement. Roll back callers first using their
 approved prior settings, then remove the reverse overlay or revert the relay
 version with the same state. Never replace the CA to recover connectivity.
+
+The Cont service can POST the collaboration handle only to
+`/api/integrations/mucont/v1/staff/collaborationIntrospect` on the forward
+listener. The reverse listener denies that header. The independent
+collaboration login and administration routes are not exposed by this relay.
+Verify both directions offline with `REVERSE=1 bash deploy/ledger-link/test.sh`.

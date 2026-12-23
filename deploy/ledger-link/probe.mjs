@@ -19,7 +19,7 @@ const app = http.createServer((req, res) => {
   }
   res.setHeader('Set-Cookie', 'synthetic=filtered');
   res.end(JSON.stringify([req.url, req.method, req.headers.authorization,
-    req.headers['x-staff-session'], req.headers['x-staff-owner-id'], req.headers['x-staff-delegation']]));
+    req.headers['x-staff-session'], req.headers['x-staff-owner-id'], req.headers['x-staff-delegation'],req.headers['x-collaboration-session']]));
 });
 
 function probe(path, method = 'POST', headers = {}, options = {}) {
@@ -29,7 +29,7 @@ function probe(path, method = 'POST', headers = {}, options = {}) {
       host: '127.0.0.1', port: 8443, servername: 'ledger-link', agent: false,
       ca, path, method, headers: {
         Host: reverse ? 'ledger-link:8444' : 'ledger-link:8443', Authorization: 'Bearer test',
-        ...(reverse || headers['X-Staff-Delegation'] ? {} : {'X-Staff-Session': 'synthetic', 'X-Staff-Owner-Id': 'owner'}), ...headers,
+        ...(reverse || headers['X-Staff-Delegation'] || headers['X-Collaboration-Session'] ? {} : {'X-Staff-Session': 'synthetic', 'X-Staff-Owner-Id': 'owner'}), ...headers,
       }, ...options,
     }, res => {
       let body = '';
@@ -43,7 +43,8 @@ function probe(path, method = 'POST', headers = {}, options = {}) {
             assert.equal(res.headers['x-content-sha256'],'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
           } else if (res.statusCode === 200) {
             const proof = headers['X-Staff-Delegation'];
-            assert.deepEqual(JSON.parse(body), [path, method, 'Bearer test', ...(reverse || proof ? [null,null] : ['synthetic','owner']), proof ?? null]);
+            const collaboration = headers['X-Collaboration-Session'];
+            assert.deepEqual(JSON.parse(body), [path, method, 'Bearer test', ...(reverse || proof || collaboration ? [null,null] : ['synthetic','owner']), proof ?? null,collaboration ?? null]);
           }
           resolve(res.statusCode);
         } catch (error) { reject(error); }
@@ -56,6 +57,11 @@ function probe(path, method = 'POST', headers = {}, options = {}) {
 }
 
 async function run() {
+  const collaboration = {'X-Collaboration-Session':'synthetic'};
+  assert.equal(await probe(staff+'collaborationIntrospect','POST',collaboration),200);
+  assert.equal(await probe(staff+'collaborationIntrospect','GET',collaboration),403);
+  assert.equal(await probe(staff+'introspect','POST',collaboration),403);
+  assert.equal(await probe('/api/integrations/collaboration/v1/staff/login'),403);
   for (const action of ['login','password','introspect','logout','customers','customerDetail',
     'orderConflicts','prepaymentPreview','directory','handoverAuthority','delegationCreate','delegationRevoke']) {
     assert.equal(await probe(staff + action), 200, action);

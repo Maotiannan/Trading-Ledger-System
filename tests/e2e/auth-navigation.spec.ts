@@ -125,3 +125,34 @@ test('logging into a different account never paints old customer data, including
   expect(await page.evaluate(() => Reflect.get(window, '__sessionSwitch'))).toEqual({ sawOld: false });
   expect(pageErrors).toEqual([]);
 });
+
+test('third site is independent of Cont, factories stay collaboration-only',async ({page,request})=>{
+  await ensureAdminInitialized(request);
+  await loginAsAdmin(page);
+  const username=uniqueSuffix('simple');
+  const created=await page.request.post('/api/auth',{data:{action:'create',role:'USER',email:username,name:username,
+    password:uniqueSuffix('initial'),ledgerAccess:false,contAccess:true}});
+  expect(created.ok()).toBeTruthy();
+  await page.goto('/users');
+  const row=page.getByRole('row').filter({hasText:username}).first();
+  await row.getByRole('button',{name:/权限|Access/}).click();
+  const dialog=page.getByRole('dialog');
+  const explicit=dialog.getByRole('checkbox',{name:/独立协作权限|Independent collaboration/});
+  await expect(explicit).not.toBeChecked();
+  await dialog.getByRole('checkbox',{name:'MuCont',exact:true}).uncheck();
+  await expect(dialog.getByRole('button',{name:/预览|Preview/})).toBeDisabled();
+  await explicit.check();
+  await dialog.getByRole('button',{name:/预览|Preview/}).click();
+  await dialog.getByRole('button',{name:/确认保存|Confirm save/}).click();
+  await expect(dialog).toBeHidden();
+  await expect(row.getByRole('button',{name:/权限|Access/})).toHaveText(/^(权限|Access) · (协作|Collab)$/);
+  await page.getByRole('button',{name:/创建用户|Create User/}).click();
+  await dialog.getByRole('combobox').first().selectOption('USER');
+  await dialog.getByRole('checkbox',{name:/外部工厂|External factory/}).check();
+  await expect(explicit).toBeChecked();
+  for(const site of ['MuLedger','MuCont']){
+    const control=dialog.getByRole('checkbox',{name:site,exact:true});
+    await expect(control).toBeDisabled();
+    await expect(control).not.toBeChecked();
+  }
+});

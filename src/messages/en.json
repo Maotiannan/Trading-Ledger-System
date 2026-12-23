@@ -11,7 +11,7 @@
   "login": {
     "title": "Trading Ledger System",
     "subtitle": "Please sign in to continue",
-    "email": "Email",
+    "email": "Email or username",
     "password": "Password",
     "submit": "Sign In",
     "loginFailed": "Login failed",

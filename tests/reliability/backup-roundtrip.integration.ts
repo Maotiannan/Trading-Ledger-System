@@ -24,12 +24,16 @@ afterAll(async () => { await db.$disconnect(); });
 const backupTest = phase ? test : test.skip;
 backupTest('database and media roundtrip preserves recovery identity, custody, deadlines and intent results', async () => {
   const allocationDigest=async()=>digest(Buffer.from(JSON.stringify(await Promise.all([
+    db.user.findMany({orderBy:{id:'asc'},select:{id:true,sessionVersion:true,ledgerAccess:true,contAccess:true,disabledAt:true,
+      collaborationExplicit:true,collaborationFactory:true,collaborationLegacyId:true,collaborationLogin:true}}),
+    db.mutationIntent.findMany({where:{kind:{startsWith:'collaboration.'}},orderBy:{id:'asc'}}),
     db.orderRelocation.findMany({orderBy:{id:'asc'}}),db.orderPaymentAttribution.findMany({orderBy:{id:'asc'}}),db.orderRelocationRequest.findMany({orderBy:{id:'asc'}})
   ]))));
   const manifestPath = path.join(root!, 'manifest.json');
   if (phase === 'seed') {
     const suffix = `backup-${Date.now()}`;
-    const user = await db.user.create({ data: { email: `${suffix}@example.invalid`, password: 'not-a-login', role: 'ADMIN', level: 1, sessionVersion: 3 } });
+    const user = await db.user.create({ data: { email: `${suffix}@example.invalid`, password: 'not-a-login', role: 'ADMIN', level: 1, sessionVersion: 3,
+      collaborationExplicit:true,collaborationLegacyId:suffix,collaborationLogin:suffix } });
     const invoice = await db.invoice.create({ data: { invNo: suffix, createdBy: user.id, managedById: user.id } });
     const order = await db.order.create({ data: { orderNo: suffix, invoiceId: invoice.id, amount: 100, orderBalance: 100, createdBy: user.id, managedById: user.id } });
     const receipt = await db.receipt.create({ data: { receiptNo: suffix, orderId: order.id, usd: 20, status: 'SIGNING_PENDING', createdBy: user.id, managedById: user.id } });

@@ -63,7 +63,7 @@ export async function createManagedUser(
     name?: string | null;
     role?: unknown;
     parentId?: string | null;
-    ledgerAccess?:boolean; contAccess?:boolean;
+    ledgerAccess?:boolean; contAccess?:boolean; collaborationExplicit?:boolean; collaborationFactory?:boolean;
   },
 ) {
   ensureManager(currentUser);
@@ -116,9 +116,9 @@ export async function createManagedUser(
     throw createApiError({ code: 'EMAIL_ALREADY_EXISTS', status: 400, message: '邮箱已存在' });
   }
 
-  if ((input.ledgerAccess===false && !input.contAccess) ||
-    ((input.ledgerAccess===false || input.contAccess) && (currentUser.role!=='ADMIN' ||
-      (currentUser.level!==1 && !currentUser.contAccess)))) {
+  if ((input.ledgerAccess===false && !input.contAccess && !input.collaborationExplicit) ||
+    (input.collaborationFactory && (targetRole!=='USER' || input.ledgerAccess!==false || input.contAccess)) ||
+    ((input.ledgerAccess===false || input.contAccess || input.collaborationExplicit) && currentUser.role!=='ADMIN')) {
     throw createApiError({code:'FORBIDDEN',status:403,message:'无权授予该站点权限'});
   }
   if (password.length < 8) throw createApiError({code:'PASSWORD_TOO_SHORT',status:400,message:'密码至少8位'});
@@ -126,14 +126,19 @@ export async function createManagedUser(
   const newUser = await runInTransaction(async (tx) => {
     const {target: liveParent, manager} = await lockManagedAccount(tx, currentUser, parent.id, true);
     if (liveParent.disabledAt || liveParent.level !== parent.level || liveParent.role !== parent.role ||
-        (input.contAccess && manager.level !== 1 && !manager.contAccess)) {
+        (input.contAccess && manager.level !== 1 && !manager.contAccess) ||
+        (input.collaborationExplicit && manager.level!==1 && !manager.contAccess && !manager.collaborationExplicit)) {
       throw createApiError({code:'FORBIDDEN',status:403,message:'上级或授权已变化'});
+    }
+    if (await tx.user.findUnique({where:{collaborationLogin:email},select:{id:true}})) {
+      throw createApiError({code:'EMAIL_ALREADY_EXISTS',status:409,message:'登录名已存在'});
     }
     const newUser = await tx.user.create({
       data: {
         email,
         password: hashedPassword,
         ledgerAccess:input.ledgerAccess??true,contAccess:input.contAccess??false,
+        collaborationExplicit:input.collaborationExplicit??false,collaborationFactory:input.collaborationFactory??false,
         name: input.name || null,
         role: targetRole,
         level: roleLevel[targetRole],
@@ -213,7 +218,7 @@ export async function updateManagedUserRole(
   const updated = await runInTransaction(async (tx) => {
     const {target: live, byId, rows} = await lockManagedAccount(tx, currentUser, userId);
     const level = roleLevel[newRole];
-    if (!live.parentId || (byId.get(live.parentId)?.level ?? 4) >= level ||
+    if ((live.collaborationFactory && newRole!=='USER') || !live.parentId || (byId.get(live.parentId)?.level ?? 4) >= level ||
         rows.some(row => row.parentId === userId && row.level <= level)) {
       throw createApiError({code:'ROLE_NOT_ALLOWED',status:409,message:'角色与现有层级冲突，请先调整上下级'});
     }

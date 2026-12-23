@@ -55,7 +55,7 @@ check_release_source() {
 registered_override() {
   local f="$1" version
   version="$(basename "$(dirname "$f")")"
-  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && ( "$f" = "$SITE_DIR/$version/site.override.json" || "$f" = "$SITE_DIR/$version/site.staff.override.json" || "$f" = "$SITE_DIR/$version/site.link.override.json" ) && -f "$f" ]] &&
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && ( "$f" = "$SITE_DIR/$version/site.override.json" || "$f" = "$SITE_DIR/$version/site.staff.override.json" || "$f" = "$SITE_DIR/$version/site.link.override.json" || "$f" = "$SITE_DIR/$version/site.collaboration.override.json" ) && -f "$f" ]] &&
     [[ "$(node -p 'require("fs").realpathSync(process.argv[1])' "$f")" = "$f" ]]
 }
 
@@ -70,13 +70,15 @@ run_pinned() {
     --check-only|--release|--rollback)
       [[ "$(basename "$target")" = "$(basename "$PINNED_OVERRIDE")" ]] || refuse "Release cannot switch staff configuration."
       ;;
-    --staff-preview|--staff-apply|--staff-rollback|--link-preview|--link-apply|--link-rollback)
+    --staff-preview|--staff-apply|--staff-rollback|--link-preview|--link-apply|--link-rollback|--collaboration-preview|--collaboration-apply|--collaboration-rollback)
       [[ "$(dirname "$target")" = "$(dirname "$PINNED_OVERRIDE")" ]] || refuse "Configuration changes require the active version."
       case "$(basename "$PINNED_OVERRIDE"):$(basename "$target"):$mode" in
         site.override.json:site.staff.override.json:--staff-preview|site.override.json:site.staff.override.json:--staff-apply) direction=enable ;;
         site.staff.override.json:site.override.json:--staff-preview|site.staff.override.json:site.override.json:--staff-rollback) direction=disable ;;
         site.staff.override.json:site.link.override.json:--link-preview|site.staff.override.json:site.link.override.json:--link-apply) direction=link-enable ;;
         site.link.override.json:site.staff.override.json:--link-preview|site.link.override.json:site.staff.override.json:--link-rollback) direction=link-disable ;;
+        site.link.override.json:site.collaboration.override.json:--collaboration-preview|site.link.override.json:site.collaboration.override.json:--collaboration-apply) direction=collaboration-enable ;;
+        site.collaboration.override.json:site.link.override.json:--collaboration-preview|site.collaboration.override.json:site.link.override.json:--collaboration-rollback) direction=collaboration-disable ;;
         *) refuse "Invalid configuration direction." ;;
       esac ;;
     *) refuse "Site uses a fixed image. Preflight, then supply --release or --rollback and the registered override." ;;
@@ -93,7 +95,7 @@ run_pinned() {
        (mode === "--rollback" && diff >= 0)) process.exit(1);
   ' -- "$mode" "$target" "$report" || refuse "Version/direction does not match the registered target."
   if [[ -n "$direction" ]]; then
-    if [[ "$mode" = "--staff-preview" || "$mode" = "--link-preview" ]]; then log 'Configuration preview passed; nothing was changed.'; return; fi
+    if [[ "$mode" = "--staff-preview" || "$mode" = "--link-preview" || "$mode" = "--collaboration-preview" ]]; then log 'Configuration preview passed; nothing was changed.'; return; fi
     node -e '
       const [approval, report, direction] = process.argv.slice(1);
       const r = JSON.parse(report);
@@ -192,8 +194,8 @@ wait_for_app() {
 }
 
 case "$#:${1:-}" in
-  0:|1:--check-only|2:--release|2:--rollback|2:--staff-preview|3:--staff-apply|3:--staff-rollback|2:--link-preview|3:--link-apply|3:--link-rollback) ;;
-  *) log 'Usage: scripts/rebuild-local-app.sh [--check-only | --release SITE_OVERRIDE | --rollback SITE_OVERRIDE | --staff-preview TARGET | --staff-apply TARGET DIGEST | --staff-rollback TARGET DIGEST | --link-preview TARGET | --link-apply TARGET DIGEST | --link-rollback TARGET DIGEST]' >&2; exit 2 ;;
+  0:|1:--check-only|2:--release|2:--rollback|2:--staff-preview|3:--staff-apply|3:--staff-rollback|2:--link-preview|3:--link-apply|3:--link-rollback|2:--collaboration-preview|3:--collaboration-apply|3:--collaboration-rollback) ;;
+  *) log 'Usage: scripts/rebuild-local-app.sh [--check-only | --release SITE_OVERRIDE | --rollback SITE_OVERRIDE | --staff-preview TARGET | --staff-apply TARGET DIGEST | --staff-rollback TARGET DIGEST | --link-preview TARGET | --link-apply TARGET DIGEST | --link-rollback TARGET DIGEST | --collaboration-preview TARGET | --collaboration-apply TARGET DIGEST | --collaboration-rollback TARGET DIGEST]' >&2; exit 2 ;;
 esac
 check_release_source
 if [[ -n "$PINNED_OVERRIDE" ]]; then run_pinned "$@"; exit 0; fi

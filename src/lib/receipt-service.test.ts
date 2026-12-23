@@ -25,6 +25,7 @@ import { projectPaymentReceiptInTransaction } from '@/lib/email/email-notificati
 
 jest.mock('@/lib/db', () => ({
   db: {
+    auditLog: { create: jest.fn() },
     balanceTransfer: { findMany: jest.fn().mockResolvedValue([]) },
     mucontInvoiceGroup: { findUnique: jest.fn() },
     uploadedAsset: {
@@ -288,7 +289,7 @@ describe('receipt-service', () => {
       receiptId: 'receipt-asset',
       actorId: 'sales-1',
     });
-    expect(mockRecordAuditEvent).toHaveBeenCalled();
+    expect(db.auditLog.create).toHaveBeenCalledWith({data:expect.objectContaining({targetId: 'receipt-asset'})});
   });
 
   it('clears OCR invoice number and formats payer for an unmatched non-deposit order', async () => {

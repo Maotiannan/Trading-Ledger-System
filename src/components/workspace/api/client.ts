@@ -673,6 +673,8 @@ export async function lookupCustomerByOrderNoGroup(orderNoInput: string): Promis
 }
 
 export type CustomerCandidate = {
+  balance?: string;
+  pending?: boolean;
   id: string;
   mark: string;
   orderName: string;

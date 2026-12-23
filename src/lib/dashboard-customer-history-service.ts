@@ -1,3 +1,4 @@
+import { customerAccessWhere } from '@/lib/customer-scope';
 import {buyerWhere} from './relocation/portions';
 import type { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
@@ -132,7 +133,10 @@ export async function getDashboardCustomerHistory(
   const snapshot = buildDashboardOutstandingSnapshot(invoices.map(invoice => {
     const dates = history.datesByInvoice.get(invoice.id);
     return dates ? { ...invoice, releaseDate: dates.releaseDate } : invoice;
-  }), Date.now(), currentUser);
+  }), Date.now(), {
+    ...currentUser, readIds: invoices.some(i => i.orders.some(o => o.relocations?.length))
+      ? (await customerAccessWhere(currentUser)).ownerId.in : [],
+  });
 
   return {
     data: {

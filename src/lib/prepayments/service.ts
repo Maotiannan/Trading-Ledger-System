@@ -144,6 +144,8 @@ export async function reservePrepayments(input: unknown, protocol: 2 | 3 = 2) {
         kind: 'PREPAYMENT_REUSE', fingerprint: requestHash, result: json(planRef(plan)), completed: true } });
       return planResult(plan, body.requestId);
     }
+    if(await tx.orderRelocation?.findFirst({where:{revokedAt:null,pendingMode:{not:null},order:{mucontGroup:{invoiceBatchId:ordinary.invoiceBatchId}}}}))
+      conflict('待审批份额不能使用预付款 / Pending transfers cannot use prepayments.', 'PREPAYMENT_PLAN_PENDING');
     const quote = await buildQuote(tx, ordinary, shared);
     if (!body.expectedRevision || body.expectedRevision !== quote.response.revision) conflict('Available funds changed. Refresh the preview.', 'PREPAYMENT_REVISION_CONFLICT');
     if (quote.latest?.state === 'RESERVED') conflict('This invoice already has a pending plan. Reuse or cancel it first.', 'PREPAYMENT_PLAN_PENDING');

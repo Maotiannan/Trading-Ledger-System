@@ -88,3 +88,17 @@ it('holds an uncertain previous send rather than automatically sending again', a
   await refreshOutstandingReminder(tx, delivery, [template]);
   expect(updateMany.mock.calls[0][0].data.status).toBe('CANCELLED');
 });
+
+it.each(['paid','pending','approved','rejected','contact'])('fences a %s change during reminder upload',async change=>{
+  (tx.systemSetting.findUnique as jest.Mock).mockResolvedValue({value:JSON.stringify({outboundEnabled:true,reminderEnabled:true,reminderTestMode:true})});
+  const order=(invoices[0] as {orders: {relocations?:object[], receipts:object[]}[]}).orders[0];
+  const move={customerId:'other',customer:{mark:'OTHER'},amount:500,payments:[],pendingMode:'PART'};
+  if(change==='rejected') order.relocations=[move];
+  await refreshOutstandingReminder(tx,delivery,[template]);
+  Object.assign(delivery, updateMany.mock.calls[0][0].data,{status:'SENDING',claimToken:'unique'});
+  expect(await refreshOutstandingReminder(tx,delivery,[template],true)).toBe(delivery);
+  if(change==='contact') (tx.customerWhatsAppContact.findFirst as jest.Mock).mockResolvedValue({...contact,id:'changed'});
+  else if(change==='paid') order.receipts.push({usd:100,status:'RECEIVED'});
+  else order.relocations=change==='rejected'?[]:[{...move,pendingMode:change==='approved'?null:'PART'}];
+  expect(await refreshOutstandingReminder(tx,delivery,[template],true)).toBeNull();
+});

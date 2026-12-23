@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {bindBuyer} from './relocation/collection';
 import { DetailStatus, Prisma, ReceiptStatus, UploadedAssetAttachmentType, UserRole } from '@prisma/client';
 import { db } from '@/lib/db';
@@ -110,6 +111,7 @@ export async function createReceiptRecord(params: {
   imagePath?: string | null;
   imageName?: string | null;
   mode: 'confirm' | 'direct-create';
+  operationId?: string | null;
 }) {
   const { currentUser, payload, imagePath, imageName, mode } = params;
   const {
@@ -128,7 +130,13 @@ export async function createReceiptRecord(params: {
   }
 
   const normalizedReceiptNo = receiptNo?.trim() || null;
-  if (normalizedReceiptNo) {
+  if (params.operationId != null && !/^[a-zA-Z0-9_-]{8,100}$/.test(params.operationId)) {
+    throw badRequest('无效收款请求 / Invalid receipt request');
+  }
+  const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const auditId = params.operationId ? 'receipt:' + digest([currentUser.id, params.operationId]) : undefined;
+  const fingerprint = digest([mode, Object.entries(payload).sort(([a], [b]) => a.localeCompare(b)), imagePath, imageName]);
+  if (normalizedReceiptNo && !auditId) {
     const existingReceipt = await db.receipt.findUnique({
       where: { receiptNo: normalizedReceiptNo },
       select: { id: true },
@@ -152,6 +160,22 @@ export async function createReceiptRecord(params: {
   try {
     receipt = await runInTransaction(async (tx) => {
       const ownerIds = [...(await getHierarchyScope(currentUser, tx)).ownerVisibleIds];
+      // Also serialize retries by actor on databases initialized from schema only,
+      // where the financial mutex seed may not exist. Re-read the winner after waiting.
+      if (auditId) await tx.$queryRaw`SELECT id FROM User WHERE id = ${currentUser.id} FOR UPDATE`;
+      const prior = auditId && await tx.auditLog.findUnique({ where: { id: auditId } });
+      if (prior) {
+        if (prior.actorId !== currentUser.id || prior.action !== auditActions.RECEIPT_CREATE ||
+          !prior.targetId || (prior.metadata as { fingerprint?: string } | null)?.fingerprint !== fingerprint) {
+          throw createApiError({ code: 'CONFLICT', status: 409, message: '收款请求内容不一致 / Receipt request changed' });
+        }
+        const created = await tx.receipt.findFirst({
+          where: { id: prior.targetId, createdBy: currentUser.id, ...buildReceiptVisibilityWhere(ownerIds) },
+          include: { creator: { select: { id: true, name: true, email: true } } },
+        });
+        if (!created) throw forbidden('无法访问原收款 / Original receipt unavailable');
+        return { created, orderId: created.orderId, needsCustomerFix: created.needsCustomerFix };
+      }
       const matchedOrder = await findMatchingOrder(normalizedOrderNo, ownerIds, tx);
       if (matchedOrder) await lockMatchingOrder(tx, ownerIds, matchedOrder.orderId);
       const effectiveOrderNo = matchedOrder?.orderNo || normalizedOrderNo;
@@ -222,7 +246,7 @@ export async function createReceiptRecord(params: {
         },
       });
 
-      if (orderId && !sourceCustomer && !await tx.orderPaymentAttribution?.count({where:{orderId,closedAt:null}})) {
+      if (orderId && !sourceCustomer && !await tx.order.findFirst?.({where:{id:orderId,paymentAllocationMode:true,customerId:customerResolution.customerId},select:{id:true}}) && !await tx.orderPaymentAttribution?.count({where:{orderId,closedAt:null}})) {
         await tx.order.update({
           where: { id: orderId },
           data: {
@@ -250,6 +274,11 @@ export async function createReceiptRecord(params: {
 
       if (orderId) await updateOrderBalance(orderId, tx);
 
+      await tx.auditLog.create({ data: {
+        id: auditId, action: auditActions.RECEIPT_CREATE, actorId: currentUser.id,
+        targetType: auditTargetTypes.RECEIPT, targetId: created.id,
+        metadata: auditId ? { mode, fingerprint } : { mode },
+      } });
       return { created, orderId, needsCustomerFix: boundCustomer.needsCustomerFix };
     });
   } catch (error) {
@@ -258,14 +287,6 @@ export async function createReceiptRecord(params: {
     }
     throw error;
   }
-
-  await recordAuditEvent({
-    action: auditActions.RECEIPT_CREATE,
-    actorId: currentUser.id,
-    targetType: auditTargetTypes.RECEIPT,
-    targetId: receipt.created.id,
-    metadata: { mode },
-  });
 
   return {
     data: receipt.created,

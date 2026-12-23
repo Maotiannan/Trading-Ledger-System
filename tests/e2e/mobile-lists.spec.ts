@@ -258,7 +258,7 @@ test('approval card includes relocations and opens the five inbox sections', asy
   await page.context().addCookies([{url:baseURL!, name:'NEXT_LOCALE', value:'zh'}]);
   await page.setViewportSize({width:390, height:844});
   const preview = { kind:'PART', orderNo:'DEMO-07', invoiceNo:'INV-10', originalMark:'ALFA', targetMark:'BETA',
-    amount:'500.00', paid:'200.00', due:'800.00', before:'800.00', after:'300.00',
+    amount:'500.00',previousDue:'800.00',previousPaid:'200.00', paid:'200.00', due:'800.00', before:'800.00', after:'300.00',
     targetBefore:'0.00', targetAfter:'500.00', receipts:[], returned:'0.00' };
   let pending = true;
   await page.route('**/api/**', route => {
@@ -269,11 +269,11 @@ test('approval card includes relocations and opens the five inbox sections', asy
     if (endpoint==='dashboard') data = { invoiceCount:12, unpaidTotal:3400, pendingReceipts:3, pendingReceiptsAmount:1200,
       waitingSwift:1, pendingDeletion:Number(pending), pendingRelocations:Number(pending), recentReceipts:[], recentDetails:[] };
     if (endpoint==='order-relocation' && req.method()==='POST') {
-      expect(req.postDataJSON()).toEqual({action:'approve',requestId:'request-1'});
+      expect(req.postDataJSON()).toEqual({action:'approve',requestId:'request-1',reviewRevision:'fresh',assignments:{r1:'B'}});
       pending = false;
       data = {status:'APPLIED'};
     } else if (endpoint==='order-relocation' && pending) {
-      data = [{requestId:'request-1', preview, createdAt:date, requester:'Demo', note:'客户确认', canReview:true, changed:false}];
+      data = [{requestId:'request-1', preview, createdAt:date, requester:'Demo', note:'客户确认', canReview:true, changed:true,financial:true,reviewRevision:'fresh',originalMark:'ALFA',targetMark:'BETA',amount:'500.00',applied:'0.00',originalDue:'250.00',targetDue:'500.00',orderAmount:'1000.00',currentPaid:'250.00',currentDue:'750.00',originalId:'A',targetId:'B',entries:[{id:'r1',from:'A',defaultId:'A',amount:'50.00',no:'R-07',editable:true}]}];
     }
     return route.fulfill({json:{success:true,data}});
   });
@@ -288,13 +288,15 @@ test('approval card includes relocations and opens the five inbox sections', asy
   await expect(main.getByRole('heading',{level:3})).toHaveCount(5);
   await expect(main.getByText(/ALFA → BETA/)).toBeVisible();
   await expect(main.getByRole('button',{name:'删除申请 0'})).toHaveAttribute('aria-expanded','false');
+  await main.getByLabel('付款归属 R-07').selectOption('B');
+  await expect(main.getByText(/BETA · 本次已付 .50.00 · 剩余欠款 .450.00/)).toBeVisible();
   for (const width of [390,320,1440,390]) {
     await page.setViewportSize({width,height:844});
-    await expect(main.getByRole('button',{name:'批准'})).toBeVisible();
+    await expect(main.getByRole('button',{name:'确认最新账务并批准'})).toBeVisible();
     expect(await main.evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
     await page.screenshot({path:info.outputPath('approval-'+width+'.png')});
   }
-  await main.getByRole('button',{name:'批准'}).click();
+  await main.getByRole('button',{name:'确认最新账务并批准'}).click();
   await expect(header).toHaveAttribute('aria-expanded','false');
   await expect(header).toHaveText('订单转移审批0');
   await page.goBack();

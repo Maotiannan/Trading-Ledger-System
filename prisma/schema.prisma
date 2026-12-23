@@ -1539,6 +1539,7 @@ model OrderRelocation {
   orderId String?
   originalOrderId String
   originalCustomerId String
+  pendingMode String? @db.VarChar(12)
   customerId String
   amount Decimal @db.Decimal(18,2)
   createdAt DateTime @default(now())

@@ -144,15 +144,16 @@ export function ReceiptUploadDialog({
                 </div>
                 <div className="min-w-0 space-y-1 md:col-span-2">
                   <Label className="text-sm text-gray-500">{tx('客户MARK（必填）', 'Customer MARK (required)')}</Label>
-                  <Input value={ocrCustomerMark} onChange={(e) => onOcrCustomerMarkChange(e.target.value)} />
+                  <Input readOnly={ocrCustomerCandidates[0]?.balance!==undefined} value={ocrCustomerMark} onChange={(e) => onOcrCustomerMarkChange(e.target.value)} />
                 </div>
-                {ocrCustomerCandidates.length > 1 && (
+                {ocrCustomerCandidates[0]?.balance!==undefined&&<div className="text-sm md:col-span-2">{tx('付款客户','Paying customer')} · {ocrCustomerCandidates.length===1?<strong>{ocrCustomerCandidates[0].mark} · ${ocrCustomerCandidates[0].balance}{ocrCustomerCandidates[0].pending&&tx(' · 转移审批中',' · Pending approval')}</strong>:tx('请选择付款客户','Select a buyer')}</div>}
+          {ocrCustomerCandidates.length > 1 && (
                   <div className="min-w-0 space-y-1 md:col-span-2">
                     <Label className="text-sm text-gray-500">{tx('选择准确客户(MARK+ORDER_NAME)', 'Select exact customer (MARK+ORDER_NAME)')}</Label>
-                    <select className="w-full min-w-0 rounded-md border px-3 py-2 text-sm" value={ocrCustomerId} onChange={(e) => onOcrCustomerSelect(e.target.value)}>
+                    <select aria-label={tx('付款客户','Paying customer')} className="w-full min-w-0 rounded-md border px-3 py-2 text-sm" value={ocrCustomerId} onChange={(e) => onOcrCustomerSelect(e.target.value)}>
                       <option value="">{tx('请选择', 'Please select')}</option>
                       {ocrCustomerCandidates.map((candidate) => (
-                        <option key={candidate.id} value={candidate.id}>{candidate.mark} / {formatOrderNameDisplay(candidate.orderName)}</option>
+                        <option key={candidate.id} value={candidate.id}>{candidate.mark} / {formatOrderNameDisplay(candidate.orderName)}{candidate.balance!==undefined?' · USD '+candidate.balance:''}{candidate.pending&&tx(' · 转移审批中',' · Pending approval')}</option>
                       ))}
                     </select>
                   </div>

@@ -1,10 +1,12 @@
+import { listPrepaymentCredits, searchTransferTargets, transferPrepayment } from '@/lib/prepayments/transfers';
+import { updateInvoiceOrder } from '@/lib/invoice-service';
 import { createDetailRecord, updateDetailRecord } from '@/lib/detail-service';
 import { finalizeReceiptGeneratorSession } from '@/lib/receipt-generator-service';
 import { readCustomerHistory } from '@/lib/customer-history-service';
 import { bindBuyer } from '@/lib/relocation/collection';
 import { randomUUID } from 'node:crypto';
 import { db } from '@/lib/db';
-import { decideRelocation } from '@/lib/relocation/service';
+import { decideRelocation, relocationInbox } from '@/lib/relocation/service';
 import { readBook } from '@/lib/relocation/book';
 import { createReceiptRecord } from '@/lib/receipt-service';
 import { runFinancialTransaction } from '@/lib/transaction';
@@ -117,7 +119,9 @@ it.each([false, true])('FIFO, revoke only the second tranche; funding=%s', async
   expect(after.shares.map((s) => s.due)).toEqual(['2000.00', '3000.00']);
   expect((await db.receipt.findUniqueOrThrow({ where: { id: receipt.id } })).usd.toNumber()).toBe(2500);
   if (allocated) {
-    expect(await db.prepaymentAllocation.count({ where: { orderId: o.id, state: 'RELEASED', amount: 500 } })).toBe(1);
+    expect(await db.prepaymentAllocation.count({ where: { orderId: o.id, state: 'RELEASED', amount: 500 } })).toBe(
+      1,
+    );
   } else {
     expect(after.unassigned[0].amount).toBe('500.00');
     await move(o.id, part(1000));
@@ -145,7 +149,9 @@ it('moves only the 500 applied here; never the 1000 on another invoice or 1500 c
       receiptSnapshot: {},
     },
   });
-  const credit = await db.prepaymentCredit.create({ data: { fundingId: funding.id, customerId: a.id, amount: 3000 } });
+  const credit = await db.prepaymentCredit.create({
+    data: { fundingId: funding.id, customerId: a.id, amount: 3000 },
+  });
   for (const [o, amount] of [
     [one, 500],
     [two, 1000],
@@ -154,7 +160,10 @@ it('moves only the 500 applied here; never the 1000 on another invoice or 1500 c
       data: { creditId: credit.id, fundingId: funding.id, amount, state: 'APPLIED', orderId: o.id },
     });
   const snapshot = () =>
-    db.prepaymentCredit.findUnique({ where: { id: credit.id }, include: { allocations: { orderBy: { id: 'asc' } } } });
+    db.prepaymentCredit.findUnique({
+      where: { id: credit.id },
+      include: { allocations: { orderBy: { id: 'asc' } } },
+    });
   const before = await snapshot();
   const m = await move(one.id, { kind: 'PAID', receiptIds: [receipt.id], customerId: b.id });
   expect(m.amount.toNumber()).toBe(500);
@@ -169,7 +178,7 @@ it('only reviewers in scope, approval races, payment changes and rollback', asyn
   await expect(decideRelocation(other, approve)).rejects.toMatchObject({ status: 403 });
   await pay(o.orderNo, 1, a);
   await expect(decideRelocation(branch, approve)).rejects.toMatchObject({ status: 409 });
-  await decideRelocation(root, { ...approve, action: 'reject' });
+  await review(cmd.requestId, 'reject');
   const retry = await prepare(o.id, part(50), branch);
   await decideRelocation(branch, retry);
   const results = await Promise.allSettled(
@@ -184,7 +193,8 @@ it('only reviewers in scope, approval races, payment changes and rollback', asyn
     await db.$executeRawUnsafe('RENAME TABLE RelocationTestUnavailableAudit TO AuditLog');
   }
   expect(await db.orderRelocationRequest.findUnique({ where: { id: last.requestId } })).toBeNull();
-  expect(await db.orderRelocation.count({ where: { orderId: o.id } })).toBe(1);
+  expect(await db.orderRelocation.count({ where: { orderId: o.id, revokedAt: null } })).toBe(1);
+  expect(await db.orderRelocation.count({ where: { orderId: o.id, revokedAt: { not: null } } })).toBe(1);
   await expect(runFinancialTransaction((tx) => tx.order.delete({ where: { id: o.id } }))).rejects.toMatchObject({
     status: 409,
   });
@@ -233,7 +243,9 @@ it('moves payment ownership without revising originals, receipts, or bank status
   const rows = [(await pay(o.orderNo, 100, a)).data, (await pay(o.orderNo, 200, a)).data];
   const ids = rows.map((r) => r.id);
   const originals = () => db.receipt.findMany({ where: { id: { in: ids } }, orderBy: { id: 'asc' } });
-  await runFinancialTransaction((tx) => tx.receipt.update({ where: { id: ids[0] }, data: { status: 'RECEIVED' } }));
+  await runFinancialTransaction((tx) =>
+    tx.receipt.update({ where: { id: ids[0] }, data: { status: 'RECEIVED' } }),
+  );
   const before = await originals();
   const selected = await move(o.id, { kind: 'PAID', customerId: b.id, receiptIds: ids });
   expect(selected.amount.toNumber()).toBe(300);
@@ -256,7 +268,9 @@ it('a second-level admin can approve their own application, not a changed propos
   const cmd = await prepare(o.id, part(100), branch);
   await expect(decideRelocation(branch, { ...cmd, note: 'changed' })).rejects.toMatchObject({ status: 409 });
   expect((await decideRelocation(branch, cmd)).status).toBe('PENDING');
-  expect(await db.orderRelocation.count({ where: { orderId: o.id } })).toBe(0);
+  expect(await db.orderRelocation.findUnique({ where: { requestId: cmd.requestId } })).toMatchObject({
+    pendingMode: 'PART',
+  });
   expect((await decideRelocation(branch, { action: 'approve', requestId: cmd.requestId })).status).toBe('APPLIED');
   expect(await db.orderRelocation.count({ where: { orderId: o.id } })).toBe(1);
 });
@@ -331,7 +345,11 @@ it('rejects ambiguous MARK without an explicit buyer ID', async () => {
       createDetailRecord({
         currentUser: branch,
         mode: 'confirm',
-        payload: { date: null, agentId: 'mock', items: [{ ...item, ...overrides, matchedReceiptId: selected.id }] },
+        payload: {
+          date: null,
+          agentId: 'mock',
+          items: [{ ...item, ...overrides, matchedReceiptId: selected.id }],
+        },
       }),
     ).rejects.toMatchObject({ status: 400 });
   }
@@ -363,6 +381,400 @@ it('waits for customer edits before accepting a pending decision', async () => {
     expect(settled).toBe(false);
   });
   expect(await waiting).toBe(409);
-  expect(await db.orderRelocation.count({ where: { orderId: o.id } })).toBe(0);
+  expect(await db.orderRelocation.findUnique({ where: { requestId: cmd.requestId } })).toMatchObject({
+    pendingMode: 'PART',
+  });
   await db.customer.update({ where: { id: b.id }, data: { name: b.name } });
+});
+
+async function submitPending(orderId: string, proposal: object) {
+  const cmd = await prepare(orderId, proposal, branch);
+  await decideRelocation(branch, cmd);
+  return cmd.requestId;
+}
+async function latest(requestId: string) {
+  const row = (await relocationInbox(root)).find((r) => r.requestId === requestId);
+  if (!row) throw Error('missing request');
+  return row;
+}
+async function review(requestId: string, action = 'approve', assignments: Record<string, string> = {}) {
+  const { reviewRevision } = await latest(requestId);
+  return decideRelocation(root, { action, requestId, reviewRevision, assignments });
+}
+it.each([false, true])(
+  'pending remaining transfer, payment during review, stale preview and idempotent approval, allocated=%s',
+  async (allocated) => {
+    const o = await create('LIVE' + allocated, 30000, allocated);
+    await pay(o.orderNo, 10000, a);
+    const requestId = await submitPending(o.id, { kind: 'UNPAID', customerId: b.id });
+    expect((await buyerChoices(db, branch, o.id)).map((c) => c.id)).toEqual([b.id]);
+    await expect(pay(o.orderNo, 7, a)).rejects.toMatchObject({ status: 409 });
+    const old = await latest(requestId);
+    const receipt = (await pay(o.orderNo, 2000, b)).data;
+    await expect(
+      decideRelocation(root, { action: 'approve', requestId, reviewRevision: old.reviewRevision }),
+    ).rejects.toMatchObject({ status: 409 });
+    const fresh = await latest(requestId);
+    expect(fresh.currentDue).toBe('18000.00');
+    const cmd = { action: 'approve', requestId, reviewRevision: fresh.reviewRevision };
+    await Promise.all([decideRelocation(root, cmd), decideRelocation(root, cmd)]);
+    expect((await readBook(db, root, o.id)).view.shares.map((s) => [s.amount, s.paid, s.due])).toEqual([
+      ['10000.00', '10000.00', '0.00'],
+      ['20000.00', '2000.00', '18000.00'],
+    ]);
+    expect(await db.orderPaymentAttribution.count({ where: { receiptId: receipt.id, closedAt: null } })).toBe(1);
+  },
+);
+it.each([false, true])(
+  'pending rejection returns only its own receipts once; can rematch after approval %s',
+  async (allocated) => {
+    const o = await create('BACK' + allocated, 30000, allocated);
+    const first = await submitPending(o.id, part(10000));
+    await expect(prepare(o.id, part(21000), branch)).rejects.toMatchObject({ status: 409 });
+    const c = await db.customer.create({
+      data: {
+        name: o.orderNo,
+        orderName: o.orderNo,
+        mark: o.orderNo,
+        normalizedMark: o.orderNo,
+        phone: '',
+        city: '',
+        ownerId: branch.id,
+        createdBy: branch.id,
+      },
+    });
+    const next = await submitPending(o.id, { kind: 'UNPAID', customerId: c.id });
+    const origin = await readCustomerHistory({
+      customerId: a.id,
+      ownerIds: [branch.id],
+      orderWhere: { id: o.id },
+    });
+    expect(origin.data.orders.find((row) => row.id === o.id)).toMatchObject({
+      amount: 0,
+      outstanding: 0,
+      pending: true,
+      transferredOut: true,
+    });
+    await pay(o.orderNo, 2000, b);
+    await review(first, 'reject');
+    await review(next);
+    const book = await readBook(db, root, o.id);
+    expect(book.view.shares.map((s) => s.due)).toEqual(['10000.00', '20000.00']);
+    expect(book.view.unassigned[0].amount).toBe('2000.00');
+    await expect(
+      prepare(o.id, { kind: 'MATCH', partId: book.view.unassigned[0].id, customerId: a.id }),
+    ).rejects.toMatchObject({ status: 409 });
+    const again = await submitPending(o.id, part(10000));
+    const match = { kind: 'MATCH', partId: book.view.unassigned[0].id, customerId: b.id };
+    await expect(prepare(o.id, match)).rejects.toMatchObject({ status: 409 });
+    await review(again);
+    await decideRelocation(root, await prepare(o.id, match));
+    expect((await readBook(db, root, o.id)).view.due).toBe('28000.00');
+  },
+);
+it('reviewer moves a new payment to the partial buyer without rewriting the payer', async () => {
+  const o = await create('REVIEW', 20000);
+  const id = await submitPending(o.id, part(8000));
+  const r = (await pay(o.orderNo, 2000, a)).data;
+  await review(id, 'approve', { [r.id]: b.id });
+  expect((await readBook(db, root, o.id)).view.shares.map((s) => s.due)).toEqual(['12000.00', '6000.00']);
+  expect((await db.receipt.findUniqueOrThrow({ where: { id: r.id } })).customerId).toBe(a.id);
+});
+
+it.each([false, true])(
+  'reprice full to below current payment without losing surplus, allocated=%s',
+  async (allocated) => {
+    const o = await create('REPRICE' + allocated, 20000, allocated);
+    const requestId = await submitPending(o.id, part(20000));
+    await pay(o.orderNo, 15000, b);
+    const reprice = (amount: number) => updateInvoiceOrder(root, { orderId: o.id, customerId: a.id, amount });
+    await reprice(23000);
+    expect((await latest(requestId)).amount).toBe('23000.00');
+    await reprice(13000);
+    expect(await latest(requestId)).toMatchObject({ amount: '13000.00', applied: '13000.00', currentDue: '0.00' });
+    await review(requestId);
+    const book = await readBook(db, root, o.id);
+    expect(book.view.paid).toBe('13000.00');
+    if (allocated) {
+      const row = book.order.paymentAllocations[0];
+      expect(row.credit.customerId).toBe(b.id);
+      expect(row.credit.amount.minus(row.amount).toNumber()).toBe(2000);
+    } else
+      expect(book.view.unassigned).toEqual([
+        expect.objectContaining({ kind: 'EXCESS', mark: b.mark, amount: '2000.00' }),
+      ]);
+  },
+);
+it('rechecks a partial price change, requires a new request only if no longer covered', async () => {
+  const o = await create('SHORT', 20000);
+  const requestId = await submitPending(o.id, part(8000));
+  const reprice = (amount: number) => updateInvoiceOrder(root, { orderId: o.id, customerId: a.id, amount });
+  await reprice(18000);
+  expect(await latest(requestId)).toMatchObject({ amount: '8000.00', hold: null, changed: true });
+  await reprice(7000);
+  expect(await latest(requestId)).toMatchObject({ hold: 'INSUFFICIENT' });
+  await expect(review(requestId)).rejects.toMatchObject({ status: 409 });
+  await review(requestId, 'reject');
+  expect((await readBook(db, root, o.id)).view.due).toBe('7000.00');
+});
+
+it('uses buyer credit only on an approved portion; returns funds on revoke', async () => {
+  const o = await create('CREDIT', 20000, true);
+  const deposit = await create('CREDITPOOL');
+  const r = await db.receipt.create({
+    data: { orderId: deposit.id, usd: 3000, customerId: b.id, createdBy: branch.id, isDeposit: true },
+  });
+  const f = await db.receiptFunding.create({
+    data: {
+      receiptId: r.id,
+      originalReceiptId: r.id,
+      originalOrderId: deposit.id,
+      originalCustomerId: b.id,
+      receivedAmount: 3000,
+      receiptSnapshot: {},
+    },
+  });
+  const credit = await db.prepaymentCredit.create({ data: { fundingId: f.id, customerId: b.id, amount: 3000 } });
+  const requestId = await submitPending(o.id, part(1000));
+  const cmd = {
+    creditId: credit.id,
+    requestId: randomUUID(),
+    targetBinding: { type: 'LEDGER_ORDER', id: o.id },
+    targetCustomerId: b.id,
+    expectedRevision: (await listPrepaymentCredits(root)).credits.find((c) => c.creditId === credit.id)!.revision,
+    amount: '700.00',
+    reason: 'test',
+  };
+  await expect(transferPrepayment(root, cmd)).rejects.toThrow(/Pending transfers/);
+  await review(requestId);
+  const second = await submitPending(o.id, part(2000));
+  expect((await searchTransferTargets(root, o.orderNo)).targets.map((t) => t.customerId)).toContain(b.id);
+  await expect(transferPrepayment(root, { ...cmd, amount: '1000.01' })).rejects.toThrow(/Pending transfers/);
+  const result = await transferPrepayment(root, cmd);
+  expect(await transferPrepayment(root, cmd)).toEqual(result);
+  expect((await latest(second)).applied).toBe('0.00');
+  const book = await readBook(db, root, o.id);
+  expect(book.view.paid).toBe('700.00');
+  const m = book.order.relocations.find((x) => x.requestId === requestId)!;
+  await decideRelocation(root, await prepare(o.id, { kind: 'REVOKE', moveId: m.id }));
+  expect((await readBook(db, root, o.id)).view.paid).toBe('0.00');
+  expect(await db.prepaymentAllocation.count({ where: { fundingId: f.id, state: 'APPLIED' } })).toBe(0);
+});
+it.each([
+  [false, false],
+  [true, false],
+  [false, true],
+  [true, true],
+])('pre-upgrade payment returns to the buyer, funding=%s reject=%s', async (funding, reject) => {
+  const o = await create('OLD' + funding + reject, 18981.13, funding);
+  const plan = { kind: 'UNPAID', customerId: b.id };
+  const prev = await decideRelocation(branch, { orderId: o.id, proposal: plan, action: 'preview' });
+  if (!('revision' in prev)) throw Error('no preview');
+  const req = await db.orderRelocationRequest.create({
+    data: {
+      id: randomUUID(),
+      orderId: o.id,
+      proposal: { proposal: plan, note: '' },
+      revision: prev.revision,
+      preview: prev.preview,
+      status: 'PENDING',
+      requesterId: branch.id,
+      createdAt: new Date(Date.now() - 30000),
+    },
+  });
+  const receipt = (await pay(o.orderNo, 2000, a)).data;
+  const state = await latest(req.id);
+  expect(state).toMatchObject({
+    legacy: true,
+    currentDue: '16981.13',
+    entries: [{ defaultId: b.id, editable: false }],
+  });
+  expect(state).toMatchObject({ returnCount: 1, returned: '2000.00' });
+  if (reject) await review(req.id, 'reject');
+  else {
+    await review(req.id);
+    expect((await readBook(db, root, o.id)).view.shares[1]).toMatchObject({ paid: '2000.00', due: '16981.13' });
+    const m = await db.orderRelocation.findUniqueOrThrow({ where: { requestId: req.id } });
+    await decideRelocation(root, await prepare(o.id, { kind: 'REVOKE', moveId: m.id }));
+  }
+  const after = await readBook(db, root, o.id);
+  expect(after.view).toMatchObject({ due: '18981.13', unassigned: [{ amount: '2000.00', customerId: b.id }] });
+  const reopened = await move(o.id, plan);
+  await decideRelocation(
+    root,
+    await prepare(o.id, { kind: 'MATCH', partId: after.view.unassigned[0].id, customerId: b.id }),
+  );
+  expect((await readBook(db, root, o.id)).view.due).toBe('16981.13');
+  await decideRelocation(root, await prepare(o.id, { kind: 'REVOKE', moveId: reopened.id }));
+  expect((await readBook(db, root, o.id)).view).toMatchObject({
+    due: '18981.13',
+    unassigned: [{ amount: '2000.00', customerId: b.id, kind: 'PENDING_RETURN' }],
+  });
+  expect((await db.receipt.findUniqueOrThrow({ where: { id: receipt.id } })).customerId).toBe(a.id);
+});
+it.each(['approve', 'reject'])(
+  'honors the confirmed original payer on an ambiguous historical ALL request: %s',
+  async (action) => {
+    const o = await create('OLD-ALL-' + action);
+    const plan = { kind: 'ALL', customerId: b.id };
+    const prev = await decideRelocation(branch, { orderId: o.id, proposal: plan, action: 'preview' });
+    if (!('revision' in prev)) throw Error('no preview');
+    const req = await db.orderRelocationRequest.create({
+      data: {
+        id: randomUUID(),
+        orderId: o.id,
+        proposal: { proposal: plan, note: '' },
+        revision: prev.revision,
+        preview: prev.preview,
+        status: 'PENDING',
+        requesterId: branch.id,
+        createdAt: new Date(Date.now() - 30000),
+      },
+    });
+    await move(o.id, part(1000));
+    const receipt = (await pay(o.orderNo, 2000, a)).data;
+    expect(await latest(req.id)).toMatchObject({
+      returned: '0.00',
+      entries: [{ id: receipt.id, uncertain: true, editable: true }],
+    });
+    await expect(review(req.id, action)).rejects.toMatchObject({ status: 409 });
+    await review(req.id, action, { [receipt.id]: a.id });
+    const book = await readBook(db, root, o.id);
+    expect(book.view.unassigned).toEqual([]);
+    expect(book.view.shares[0]).toMatchObject({ paid: '2000.00', due: action === 'approve' ? '0.00' : '4000.00' });
+    expect(book.view.shares[1].paid).toBe('0.00');
+  },
+);
+it('reroutes disabled requester to a qualified administrator, preserves authorship, settles approve/reject once', async () => {
+  const o = await create('ROUTE');
+  const id = await submitPending(o.id, part(100));
+  await db.user.update({ where: { id: branch.id }, data: { disabledAt: new Date() } });
+  try {
+    const row = await latest(id);
+    expect(row).toMatchObject({ ownerChanged: true, canReview: true });
+    expect((await relocationInbox(other)).some((r) => r.requestId === id)).toBe(false);
+    const results = await Promise.allSettled(
+      ['reject', 'approve'].map((action) =>
+        decideRelocation(root, { action, requestId: id, reviewRevision: row.reviewRevision }),
+      ),
+    );
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(await db.orderRelocationRequest.findUnique({ where: { id } })).toMatchObject({
+      requesterId: branch.id,
+      reviewerId: root.id,
+    });
+  } finally {
+    await db.user.update({ where: { id: branch.id }, data: { disabledAt: null } });
+  }
+});
+
+it.each(['direct-create', 'confirm'] as const)(
+  'deduplicates %s with a blank receipt number inside the audit transaction',
+  async (mode) => {
+    const o = await create('RETRY' + mode, 8000);
+    await submitPending(o.id, part(8000));
+    const createPayment = (operationId?: string, usd = 2000) =>
+      createReceiptRecord({
+        mode,
+        operationId,
+        currentUser: branch,
+        payload: {
+          receiptNo: null,
+          date: null,
+          tel: null,
+          usd,
+          orderNo: o.orderNo,
+          invNo: null,
+          payer: null,
+          customerId: b.id,
+          customerMark: b.mark,
+          isDeposit: false,
+        },
+      });
+    await db.$executeRawUnsafe('RENAME TABLE AuditLog TO RelocationTestUnavailableAudit');
+    try {
+      await expect(createPayment()).rejects.toMatchObject({ code: 'P2021' });
+    } finally {
+      await db.$executeRawUnsafe('RENAME TABLE RelocationTestUnavailableAudit TO AuditLog');
+    }
+    expect(await db.receipt.count({ where: { orderId: o.id } })).toBe(0);
+    const key = randomUUID();
+    const [first, next] = await Promise.all([createPayment(key), createPayment(key)]);
+    expect(next.data.id).toBe(first.data.id);
+    expect((await createPayment(key)).data.id).toBe(first.data.id);
+    await expect(createPayment(key, 100)).rejects.toMatchObject({ status: 409 });
+    expect(await db.receipt.count({ where: { orderId: o.id } })).toBe(1);
+    expect(await db.auditLog.count({ where: { targetId: first.data.id, action: 'RECEIPT_CREATE' } })).toBe(1);
+    expect((await readBook(db, root, o.id)).view.due).toBe('6000.00');
+  },
+);
+it('refreshes a revoke decision after another payment and binds the displayed result', async () => {
+  const o = await create('REVOKE-LIVE', 8000);
+  const m = await move(o.id, part(8000));
+  const id = await submitPending(o.id, { kind: 'REVOKE', moveId: m.id });
+  const old = await latest(id);
+  const receipt = (await pay(o.orderNo, 2000, b)).data;
+  await expect(
+    decideRelocation(root, { action: 'approve', requestId: id, reviewRevision: old.reviewRevision }),
+  ).rejects.toMatchObject({ status: 409 });
+  expect((await latest(id)).execution).toMatchObject({
+    paid: '2000.00',
+    returned: '2000.00',
+    receipts: [receipt.receiptNo],
+    after: '8000.00',
+    targetAfter: '0.00',
+  });
+  await review(id);
+  expect((await readBook(db, root, o.id)).view.unassigned[0].amount).toBe('2000.00');
+});
+it('lets the reviewer reconcile an intact old ticket that names the proposed buyer', async () => {
+  const o = await create('OLD-B');
+  const plan = { kind: 'UNPAID', customerId: b.id };
+  const prev = await decideRelocation(branch, { orderId: o.id, proposal: plan, action: 'preview' });
+  if (!('revision' in prev)) throw Error('no preview');
+  const req = await db.orderRelocationRequest.create({
+    data: {
+      id: randomUUID(),
+      orderId: o.id,
+      proposal: { proposal: plan, note: '' },
+      revision: prev.revision,
+      preview: prev.preview,
+      status: 'PENDING',
+      requesterId: branch.id,
+      createdAt: new Date(Date.now() - 30000),
+    },
+  });
+  const receipt = await db.receipt.create({
+    data: {
+      orderNo: o.orderNo,
+      orderId: o.id,
+      receiptNo: randomUUID(),
+      usd: 500,
+      customerId: b.id,
+      createdBy: branch.id,
+    },
+  });
+  expect(await latest(req.id)).toMatchObject({ hold: null, entries: [{ id: receipt.id, defaultId: b.id }] });
+  await review(req.id);
+  expect((await readBook(db, root, o.id)).view.shares[1]).toMatchObject({ due: '6500.00', paid: '500.00' });
+});
+it('keeps payment conflicts in the authorized inbox until resolved', async () => {
+  const o = await create('CONFLICT');
+  const requestId = await submitPending(o.id, part(4000));
+  const r = await db.receipt.create({
+    data: {
+      orderNo: o.orderNo,
+      orderId: o.id,
+      receiptNo: randomUUID(),
+      usd: 500,
+      customerId: b.id,
+      createdBy: branch.id,
+    },
+  });
+  expect(await latest(requestId)).toMatchObject({ hold: 'OWNERSHIP' });
+  expect((await relocationInbox(other)).some((row) => row.requestId === requestId)).toBe(false);
+  await expect(review(requestId)).rejects.toMatchObject({ status: 409 });
+  await db.receipt.update({ where: { id: r.id }, data: { customerId: a.id } });
+  expect((await latest(requestId)).hold).toBeNull();
+  await review(requestId);
 });

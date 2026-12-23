@@ -152,23 +152,30 @@ describe('DeletionManager approval pagination', () => {
     expect(pending).toHaveTextContent('7');
   });
 
-  it('keeps changed relocations visible for rejection and removes a completed request', async () => {
+  it('allows confirmation of current amounts and explicitly confirms rejection with funds', async () => {
     const preview = { kind: 'PART', orderNo: 'ORDER-01', invoiceNo: 'INV-01', originalMark: 'OLD', targetMark: 'NEW',
-      amount: '25.00', previousDue: '50.00', paid: '10.00', due: '50.00', before: '50.00', after: '25.00',
+      amount: '25.00', previousDue: '50.00', previousPaid:'0.00', paid: '10.00', due: '50.00', before: '50.00', after: '25.00',
       targetBefore: '0.00', targetAfter: '25.00', receipts: ['R-01'], returned: '0.00' };
     (relocationApi as jest.Mock).mockResolvedValueOnce({ success: true, data: [{
-      requestId: 'move-01', preview, requester: 'Demo', createdAt: '2026-12-01', changed: true, currentDue: '40.00', canReview: true,
-    }] }).mockResolvedValueOnce({ success: true, data: { status: 'REJECTED' } });
+      requestId: 'move-01', preview, requester: 'Demo', createdAt: '2026-12-01', changed:true, financial:true, originalMark:'OLD',targetMark:'NEW',reviewRevision:'live',orderAmount:'50.00',currentPaid:'10.00',
+      amount:'25.00',applied:'10.00',targetDue:'15.00',originalDue:'25.00',currentDue:'40.00',entries:[{no:'R-01',id:'r1',amount:'10.00',from:'B',defaultId:'B'}],
+      targetId:'B',originalId:'A',canReview:true,returned:'10.00',returnCount:1,
+    }] }).mockResolvedValueOnce({ success: true, data: { status: 'REJECTED' } }).mockResolvedValueOnce({success:true,data:[]});
     render(<DeletionManager />);
     await act(async () => { jest.runOnlyPendingTimers(); });
     const header = screen.getByRole('button', { name: '订单转移审批 1' });
     expect(header).toHaveAttribute('aria-expanded', 'true');
     const section = within(document.getElementById(header.getAttribute('aria-controls')!)!);
     expect(section.getByText(/OLD → NEW/)).toBeVisible();
-    expect(section.getByText('收据: R-01')).toBeVisible();
-    expect(section.getByRole('alert')).toHaveTextContent('$50.00 → $40.00');
-    expect(section.getByRole('button', { name: '批准' })).toBeDisabled();
+    expect(section.getByText(/R-01 · .10.00 · NEW/)).toBeVisible();
+    expect(section.getByText('$40.00')).toBeVisible();
+    expect(section.getByRole('button',{name:'确认最新账务并批准'})).toBeEnabled();
+    const confirmation=jest.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    fireEvent.click(section.getByRole('button',{name:'拒绝'}));
+    expect(confirmation).toHaveBeenCalledWith(expect.stringContaining('NEW · 1 笔收款 · $10.00'));
+    expect(header).toHaveTextContent('1');
     await act(async () => { fireEvent.click(section.getByRole('button', { name: '拒绝' })); });
+    confirmation.mockRestore();
     expect(header).toHaveTextContent('0');
     expect(header).toHaveAttribute('aria-expanded', 'false');
   });

@@ -103,7 +103,7 @@ export function PrepaymentDialog({ onChanged, initialCreditId }: { onChanged: ()
             <Button type="submit" variant="outline" disabled={busy || !query.trim()} aria-label={tx('搜索', 'Search')}><Search /></Button>
           </form>
           <div className="flex max-h-36 flex-col gap-1 overflow-y-auto">
-            {targets.map(row => <Button key={`${row.binding.type}:${row.binding.id}`} variant={target === row ? 'default' : 'outline'}
+            {targets.map(row => <Button key={`${row.binding.type}:${row.binding.id}:${row.customerId}`} variant={target === row ? 'default' : 'outline'}
               className="h-auto justify-start whitespace-normal break-words text-left" disabled={busy} onClick={() => setTarget(row)}>
               {row.customerLabel} / {row.orderNo} / {row.invoiceNo || tx('尚未开票', 'Not invoiced')}
             </Button>)}

@@ -4,6 +4,7 @@ import { recordAuditEvent } from '@/lib/audit';
 import { getOwnerVisibleIds } from '@/lib/resource-visibility';
 import { exportReport } from '@/lib/report-service';
 
+jest.mock('@/lib/customer-scope', () => ({customerAccessWhere: async (user: {level: number}) => ({ownerId:{in:user.level===2?[]:['allowed']}})}));
 jest.mock('@/lib/db', () => ({
   db: {
     orderRelocation:{count:jest.fn(async()=>0)},
@@ -69,7 +70,7 @@ describe('report-service', () => {
 
   it('exports customer portions, preserves the original total and paginates PDF',async()=>{
     const {Prisma}=await import('@prisma/client');
-    const moves=[{customerId:'next',customer:{mark:'NEXT'},amount:new Prisma.Decimal(75),payments:[{amount:new Prisma.Decimal(20)}]}];
+    const moves=[{pendingMode:'PART',customerId:'next',customer:{mark:'NEXT',ownerId:'allowed'},amount:new Prisma.Decimal(75),payments:[{amount:new Prisma.Decimal(20)}]}];
     const row={id:'o',amount:100,orderNo:'O',invoice:{invNo:'I'},customerId:'a',customer:{mark:'ORIG'},relocations:moves,receipts:[{usd:20,status:'RECEIVED'}]};
     mockDb.invoice.findMany.mockResolvedValueOnce([{invNo:'I',orders:[row]}]);
     mockDb.receipt.findMany.mockResolvedValue([]);mockDb.detail.findMany.mockResolvedValueOnce([]);mockDb.swift.findMany.mockResolvedValueOnce([]);
@@ -77,13 +78,14 @@ describe('report-service', () => {
     const {Workbook}=await import('exceljs');
     const workbook=new Workbook();
     await workbook.xlsx.load(excel.fileBuffer as never);
-    expect(workbook.getWorksheet('Order Relocation')?.getRow(3).values).toEqual([undefined,'I','O','NEXT',75,20,55]);
+    expect(workbook.getWorksheet('Order Relocation')?.getRow(3).values).toEqual([undefined,'I','O','NEXT',75,20,55,55,'Pending']);
     mockDb.invoice.findMany.mockResolvedValueOnce([{invNo:'I',orders:[row]}]);
     mockDb.detail.findMany.mockResolvedValueOnce([]);mockDb.swift.findMany.mockResolvedValueOnce([]);
-    const restricted=await exportReport({...makeUser(),role:'SALES'} as never,'excel');
+    expect(workbook.getWorksheet('Order Relocation')?.getRow(2).values).toEqual([undefined,'I','O','ORIG',25,0,25,0,'Confirmed']);
+    const restricted=await exportReport({...makeUser(),role:'ADMIN',level:2} as never,'excel');
     const redacted=new Workbook();
     await redacted.xlsx.load(restricted.fileBuffer as never);
-    expect(redacted.getWorksheet('Order Relocation')?.getRow(3).values).toEqual([undefined,'I','O','-',75,20,55]);
+    expect(redacted.getWorksheet('Order Relocation')?.rowCount).toBe(2);
     (db.orderRelocation.count as jest.Mock).mockResolvedValueOnce(16);
     (db.order.findMany as jest.Mock).mockResolvedValueOnce(Array(16).fill(row));
     const pdf=await exportReport(makeUser() as never,'pdf');

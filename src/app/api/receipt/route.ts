@@ -163,6 +163,7 @@ const listReceipts = withAuth(async (request: NextRequest, currentUser) => {
     const receipts = await db.receipt.findMany({
       where,
       include: {
+        attributedPayments:{where:{closedAt:null,relocation:{pendingMode:{not:null},revokedAt:null}},take:1,select:{id:true}},
         customer: { select: { mark: true } },
         creator: { select: { id: true, name: true, email: true } },
         order: {
@@ -187,7 +188,8 @@ const listReceipts = withAuth(async (request: NextRequest, currentUser) => {
     });
     if (forDetail) return NextResponse.json({ success: true, data: receipts.flatMap(receipt => {
       if (isBlockedForDetail(receipt)) return [];
-      const amount = effectiveReceiptAmount({ ...receipt, outgoingBalanceTransfers: receipt.outgoingBalanceTransfers.filter(edge => edge.state === 'COMPLETED') });
+      const amount = effectiveReceiptAmount({ ...receipt, attributedPayments:undefined,
+        outgoingBalanceTransfers: receipt.outgoingBalanceTransfers.filter(edge => edge.state === 'COMPLETED') });
       return amount.gt(0) ? [{ id: receipt.id, orderNo: receipt.orderNo, customerMark: receipt.customer?.mark ?? receipt.customerMark,
         usd: amount.toNumber(), status: receipt.status, imageUrl: receipt.imageUrl, receiptNo: receipt.receiptNo }] : [];
     }) });
@@ -233,7 +235,7 @@ const listReceipts = withAuth(async (request: NextRequest, currentUser) => {
     }
 
     const enrichedReceipts = receipts.map((receipt) => {
-      const { generatedByBalanceTransfer, outgoingBalanceTransfers, detailItems: _detailItems, ...row } = receipt;
+      const { generatedByBalanceTransfer, outgoingBalanceTransfers, detailItems: _detailItems, attributedPayments: pending, ...row } = receipt;
       const completed = (outgoingBalanceTransfers || []).filter(item => item.state === 'COMPLETED');
       const reserved = (outgoingBalanceTransfers || []).filter(item => item.state === 'PENDING_SIGNATURE');
       const source = generatedByBalanceTransfer?.sourceReceipt;
@@ -241,6 +243,7 @@ const listReceipts = withAuth(async (request: NextRequest, currentUser) => {
       const visibleImage = canReadReceiptHistoryImage(generatedByBalanceTransfer, ownerIds);
       return {
         ...row,
+        ...(pending?.length?{pendingRelocation:true}:{}),
         invoiceCancelled: Boolean(row.order?.invoice?.canceledAt),
         imageUrl: visibleImage ? row.imageUrl : null,
         imageName: visibleImage ? row.imageName : null,
@@ -350,6 +353,7 @@ export const POST = withAuth(async (request: NextRequest, currentUser) => {
       const result = await createReceiptRecord({
         currentUser,
         payload: parseReceiptPayload(data),
+        operationId: request.headers.get('Idempotency-Key'),
         imagePath: typeof data.imagePath === 'string' ? data.imagePath : null,
         imageName: typeof data.imageName === 'string' ? data.imageName : null,
         mode: action,

@@ -465,7 +465,7 @@ export function SigningView({ sessionId, tx }: SigningViewProps) {
           <div className={`space-y-4 self-start ${mobileMode ? 'order-1' : 'order-2 w-full max-w-[430px]'}`}>
             {!!session.buyers?.length&&session.canFinalize&&<label className="block rounded-lg bg-white p-2 text-sm">{tx('付款方签名 · 客户','Payer signature · Buyer')}
               <select className="min-h-11 w-full rounded border" disabled={submitting||uncertain} value={session.buyerId} onChange={e=>void switchBuyer(e.target.value)}>
-               {session.buyers.map(c=><option key={c.id} value={c.id}>{c.mark} · ${c.balance}</option>)}
+               {session.buyers.map(c=><option key={c.id} value={c.id}>{c.mark} · ${c.balance}{c.pending&&tx(' · 转移审批中',' · Pending approval')}</option>)}
               </select>
               <Button variant="outline" disabled={submitting||uncertain} onClick={()=>void switchBuyer(session.buyerId||'')}>{tx('更新付款信息并重签','Refresh buyer and re-sign')}</Button>
             </label>}

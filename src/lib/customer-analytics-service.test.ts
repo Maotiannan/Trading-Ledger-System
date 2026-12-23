@@ -252,7 +252,7 @@ describe('customer analytics service', () => {
       select: {
         id: true,
         customerId:true,
-        attributedPayments:{where:{closedAt:null,kind:{in:['UNMATCHED','EXCESS']}},select:{amount:true}},
+        attributedPayments:{where:{closedAt:null,kind:{in:['UNMATCHED','PENDING_RETURN','EXCESS']}},select:{amount:true}},
         funding: { select: { id: true } },
         outgoingBalanceTransfers: { where: { state: 'COMPLETED' }, select: { amount: true } },
         generatedByBalanceTransfer: { select: { state: true, completedAt: true } },

@@ -68,6 +68,19 @@ export async function dispatchWhatsAppDelivery(id: string) {
       data: { status: 'CANCELLED', failureCode: 'RETRY_SOURCE_NO_LONGER_FAILED' } });
     return { sent: false };
   }
+  if (delivery.type === 'OUTSTANDING_REMINDER') {
+    // Rendering/upload may take seconds. Never send the old image to a changed account.
+    const { refreshOutstandingReminder } = await import('./outstanding-reminders');
+    const current = await runInTransaction(tx => refreshOutstandingReminder(tx, delivery, templates, true))
+      .catch(() => null);
+    if (!current) {
+      await db.whatsAppDelivery.updateMany({
+        where: { id, claimToken: delivery.claimToken, status: 'SENDING' },
+        data: { status: 'CANCELLED', failureCode: 'REMINDER_SNAPSHOT_CHANGED', claimToken: null, claimedAt: null },
+      });
+      return { sent: false };
+    }
+  }
   let providerMessageId: string;
   try {
     const result = await sendYCloudTemplate({

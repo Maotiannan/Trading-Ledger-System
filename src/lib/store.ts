@@ -42,6 +42,7 @@ export interface User {
 
 export interface Order {
   returnedUnmatched?:string;
+  pendingRelocation?:boolean;
   relocationMarks?:string[];
   customerId?:string|null;
   id: string;
@@ -78,6 +79,7 @@ export interface Invoice {
 }
 
 export interface Receipt {
+  pendingRelocation?:boolean;
   invoiceCancelled?: boolean;
   id: string;
   managedById?: string | null;

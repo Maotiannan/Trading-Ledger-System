@@ -2,7 +2,7 @@
 
 import { invalidateLedgerData } from '../../dashboard/ledger-data-revalidation';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   apiCall,
   apiUploadCall,
@@ -132,6 +132,8 @@ export function useReceiptActions({
   const OCR_UPLOAD_HARD_TIMEOUT_MS = 120_000;
   const DIRECT_UPLOAD_IDLE_TIMEOUT_MS = 15_000;
   const DIRECT_UPLOAD_HARD_TIMEOUT_MS = 120_000;
+  const confirmId = useRef<string | null>(null);
+  const directId = useRef<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [directUploading, setDirectUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -380,10 +382,12 @@ export function useReceiptActions({
       const result = await fetch('/api/receipt', {
         method: 'POST',
         credentials: 'include',
+        headers: { 'Idempotency-Key': confirmId.current ??= crypto.randomUUID() },
         body: formData,
       }).then((response) => response.json());
 
       if (result.success) {
+        confirmId.current = null;
         invalidateLedgerData();
         onReceiptCreated?.();
         handleShowUploadChange(false);
@@ -540,6 +544,7 @@ export function useReceiptActions({
     try {
       const result = await apiCall('receipt', {
         method: 'POST',
+        headers: { 'Idempotency-Key': directId.current ??= crypto.randomUUID() },
         body: JSON.stringify({
           action: 'direct-create',
           receiptNo: directForm.receiptNo || null,
@@ -558,6 +563,7 @@ export function useReceiptActions({
         }),
       });
       if (result.success) {
+        directId.current = null;
         onReceiptCreated?.();
         handleShowDirectCreateChange(false);
         resetDirectForm();

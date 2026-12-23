@@ -97,7 +97,7 @@ const annualOrderSelect = {
 
 const receiptCalculationSelect = {
   customerId:true,
-  attributedPayments:{where:{closedAt:null,kind:{in:['UNMATCHED','EXCESS'] as string[]}},select:{amount:true}},
+  attributedPayments:{where:{closedAt:null,kind:{in:['UNMATCHED','PENDING_RETURN','EXCESS'] as string[]}},select:{amount:true}},
   id: true,
   usd: true,
   status: true,

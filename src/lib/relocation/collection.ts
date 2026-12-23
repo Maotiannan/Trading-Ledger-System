@@ -30,14 +30,20 @@ export async function buyerChoices(tx: Tx, user: CurrentUser, orderId: string | 
   if (!order) denied();
   const shares = portions(order, computeOrderBalanceFromReceipts(order)).filter((s) => s.amount.gt(0));
   const visible = await tx.customer.findMany({
-    where: { ...await customerAccessWhere(user, tx), id: { in: shares.map((s) => s.customerId) } },
+    where: { ...(await customerAccessWhere(user, tx)), id: { in: shares.map((s) => s.customerId) } },
     select: profile,
   });
   if (visible.length !== shares.length) denied();
   const owing = shares.filter((s) => s.due.gt(0));
-  return (owing.length ? owing : shares).map((s) => {
+  const full = order.relocations.some((m) => m.pendingMode === 'FULL');
+  return (owing.length ? owing : shares.filter((s) => !full || s.customerId !== order.customerId)).map((s) => {
     const { ownerId: _owner, ...c } = visible.find((c) => c.id === s.customerId)!;
-    return { ...c, balance: s.due.toFixed(2) };
+    return {
+      ...c,
+      displayName: getCustomerPayerBase(c) || c.mark,
+      pending: order.relocations.some((m) => m.customerId === s.customerId && !!m.pendingMode),
+      balance: s.due.toFixed(2),
+    };
   });
 }
 export type Buyer = Awaited<ReturnType<typeof buyerChoices>>[number];
@@ -94,6 +100,16 @@ export async function protectedOrders(tx: Tx, ids: string[]) {
 }
 export const protectedConflict = () =>
   conflict('请先处理订单转移、归属款及退回款 / Resolve order relocations and attributed payments first');
+// A repricing grant is scoped to this one financial transaction and exact amount-only update.
+const repricing = new WeakMap<Tx, { id: string; amount: string }>();
+export async function writePendingPrice(tx: Tx, id: string, amount: string) {
+  repricing.set(tx, { id, amount });
+  try {
+    return await tx.order.update({ where: { id }, data: { amount } });
+  } finally {
+    repricing.delete(tx);
+  }
+}
 export async function guardRelocation(
   tx: Tx,
   model: 'order' | 'receipt',
@@ -105,6 +121,17 @@ export async function guardRelocation(
   if (!tx.orderRelocation) return;
   const removing = method.startsWith('delete');
   if (model === 'order') {
+    const price = repricing.get(tx);
+    if (
+      price &&
+      method === 'update' &&
+      ids.length === 1 &&
+      ids[0] === price.id &&
+      data.length === 1 &&
+      Object.keys(data[0]).length === 1 &&
+      data[0].amount === price.amount
+    )
+      return;
     if (
       (removing ||
         data.some((d) =>

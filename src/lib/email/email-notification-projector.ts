@@ -383,7 +383,7 @@ async function loadInvoiceProjection(
           id: true,
           orderNo:true,customerId:true,amount:true,
           customer:{select:recipientSelect},
-          relocations:{where:{revokedAt:null},select:{amount:true,customerId:true,customer:{select:recipientSelect}}},
+          relocations:{where:{revokedAt:null},select:{amount:true,pendingMode:true,customerId:true,customer:{select:recipientSelect}}},
         },
       },
     },
@@ -392,7 +392,7 @@ async function loadInvoiceProjection(
   return resolveInvoiceDateProjection({...invoice,orders:invoice.orders.flatMap(o=>{
     if(!o.relocations?.length)return [o];
     const moved=addMoney(o.relocations.map(m=>m.amount));
-    const targets=new Map(o.relocations.map(m=>[m.customerId,m.customer]));
+    const targets=new Map(o.relocations.filter(m=>!m.pendingMode).map(m=>[m.customerId,m.customer]));
     return [...(moved.lt(o.amount)?[o]:[]),...Array.from(targets,([customerId,customer])=>({...o,customerId,customer}))];
   })});
 }

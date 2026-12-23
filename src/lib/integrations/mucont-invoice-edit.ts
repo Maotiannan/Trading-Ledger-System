@@ -1,3 +1,4 @@
+import {resizePending} from '../relocation/resize';
 import { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { runFinancialTransaction } from '@/lib/transaction';
@@ -41,19 +42,21 @@ export async function editSourceInvoiceOrder(user: CurrentUser, payload: {
       throw new MucontInvoiceError(422, 'INVALID_ORDER', 'Invalid ORDER NO or amount.');
     }
     const invNo = payload.invNo === undefined ? invoice.invNo : payload.invNo.trim();
+    const repriced=await resizePending(tx,user,{id:before.id,orderNo,invoiceId:invoice.id,customerId:before.customerId,
+      invNo,amount:payload.amount??Number(before.amount)});
     let fundingPools: string[] = [];
     if (before.paymentAllocationMode) {
       if (await tx.prepaymentPlan.findFirst({ where: { invoiceBatchId: link.invoiceBatchId, state: 'RESERVED' } })) {
         invoiceConflict('Complete or cancel the pending invoice generation before editing locally.');
       }
       const paid = before.amount.minus(await calculateLiveOrderBalance(before.id, tx));
-      if (new Prisma.Decimal(payload.amount ?? before.amount).lt(paid)) invoiceConflict('Receivable cannot be reduced below the amount already paid.');
+      if (!repriced && new Prisma.Decimal(payload.amount ?? before.amount).lt(paid)) invoiceConflict('Receivable cannot be reduced below the amount already paid.');
       const plan = await tx.prepaymentPlan.findFirst({ where: { invoiceBatchId: link.invoiceBatchId, state: 'APPLIED' }, orderBy: { version: 'desc' } });
       if (plan) fundingPools = await planFundingPools(tx, plan.snapshot as unknown as FinancialSnapshot);
       authorizeAllocationWrite(tx);
     }
     validateInvoiceNumber(invNo);
-    const data = await tx.order.update({ where: { id: before.id }, data: {
+    const data = repriced ?? await tx.order.update({ where: { id: before.id }, data: {
       orderNo, tokens: serializeOrderTokens(orderNo), amount: payload.amount ?? before.amount,
     } });
     const refs = currentLink.orderRefs as Array<{ sourceOrderNo: string; displayOrderNo: string }>;

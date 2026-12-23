@@ -70,6 +70,7 @@ it('propagates persistence failure rather than resending or marking provider rej
   expect(db.whatsAppDelivery.updateMany).toHaveBeenCalledTimes(1);
 });
 
+jest.mock('./outstanding-reminders', () => ({ refreshOutstandingReminder: jest.fn(async (_tx, delivery) => delivery) }));
 jest.mock('./outstanding-reminder-media', () => ({ prepareReminderMedia: jest.fn(async () => 'fresh-media') }));
 import { getWhatsAppSettings } from './whatsapp-settings';
 it('dispatches an explicit reminder retry while automatic projection is disabled', async () => {
@@ -84,5 +85,22 @@ it('dispatches an explicit reminder retry while automatic projection is disabled
   (getWhatsAppSettings as jest.Mock).mockResolvedValue({ outboundEnabled: false, reminderEnabled: false });
   (sendYCloudTemplate as jest.Mock).mockClear();
   await dispatchWhatsAppDelivery(retry.id);
+  expect(sendYCloudTemplate).not.toHaveBeenCalled();
+});
+
+it('does not send a stale reminder after the upload completes', async () => {
+  const delivery = { ...row, type:'OUTSTANDING_REMINDER', contact:{customerId:'customer'} };
+  (getWhatsAppSettings as jest.Mock).mockResolvedValue({outboundEnabled:true, reminderEnabled:true});
+  (db.whatsAppDelivery.findUnique as jest.Mock).mockResolvedValue(delivery);
+  (refreshWhatsAppInTransaction as jest.Mock).mockResolvedValue(delivery);
+  (claimWhatsAppInTransaction as jest.Mock).mockResolvedValue(delivery);
+  const {prepareReminderMedia} = await import('./outstanding-reminder-media');
+  const {refreshOutstandingReminder} = await import('./outstanding-reminders');
+  (prepareReminderMedia as jest.Mock).mockImplementationOnce(async () => {
+    (refreshOutstandingReminder as jest.Mock).mockResolvedValueOnce(null);
+    return 'old-image';
+  });
+  expect(await dispatchWhatsAppDelivery(row.id)).toEqual({sent:false});
+  expect(refreshOutstandingReminder).toHaveBeenCalledWith(expect.anything(),delivery,[],true);
   expect(sendYCloudTemplate).not.toHaveBeenCalled();
 });

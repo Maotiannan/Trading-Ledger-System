@@ -10,7 +10,7 @@ import { getHierarchyScope } from '@/lib/user-hierarchy';
 import { recordAuditEventInTransaction } from '@/lib/audit';
 import { calculateLiveOrderBalance, updateOrderBalance } from '@/lib/order-balance-service';
 import { canonicalHash, conflict, PrepaymentError, transferRequestSchema, reverseTransferRequestSchema } from './contract';
-import { creditInclude, resolveSources, poolNames, type CreditRow } from './sources';
+import { creditInclude, resolveSources, poolNames, returnedCreditPrefix, type CreditRow } from './sources';
 import { refreshPendingPaymentNotifications } from './notifications';
 
 type Tx = DbTransactionClient;
@@ -33,6 +33,14 @@ async function isFrozen(tx: Tx, receiptId: string) {
   return Boolean(await tx.deletionRequest.findFirst({ where: { targetType: 'RECEIPT', targetId: receiptId, status: 'PENDING' } }));
 }
 function available(row: CreditRow) { return row.amount.minus(sum(row.allocations.map(a => a.amount))); }
+
+async function verifyReturnOperator(tx:Tx, credit:CreditRow, user:CurrentUser) {
+  if (!credit.id.startsWith(returnedCreditPrefix)) return;
+  await tx.$queryRaw`SELECT id FROM User WHERE id = ${user.id} FOR UPDATE`;
+  const live = await ledgerUser(tx,user.id);
+  if (live.role !== 'ADMIN' || live.level > 2 || live.level !== user.level ||
+      (user.sessionVersion !== undefined && live.sessionVersion !== user.sessionVersion)) denied();
+}
 async function loadCredit(tx: Tx, id: string) {
   const row = await tx.prepaymentCredit.findUnique({ where: { id }, include: creditInclude });
   if (!row) throw new PrepaymentError(404, 'PREPAYMENT_CREDIT_NOT_FOUND', 'Credit was not found.');
@@ -43,7 +51,8 @@ export async function listPrepaymentCredits(user: CurrentUser, ownerIds?: string
   const owners = ownerIds || await scope(user, db);
   const customers = await db.customer.findMany({ where: { ownerId: { in: owners } }, select: { id: true, mark: true, orderName: true } });
   const names = new Map(customers.map(row => [row.id, row.mark || row.orderName]));
-  const rows = await db.prepaymentCredit.findMany({ where: { customerId: { in: customers.map(row => row.id) }, amount: { gt: 0 } }, include: creditInclude, orderBy: { createdAt: 'asc' } });
+  const rows = await db.prepaymentCredit.findMany({ where: { customerId: { in: customers.map(row => row.id) },
+    OR:[{amount:{gt:0}},{id:{startsWith:returnedCreditPrefix}}] }, include: creditInclude, orderBy: { createdAt: 'asc' } });
   const pending = new Set((await db.deletionRequest.findMany({ where: { targetType: 'RECEIPT', status: 'PENDING',
     targetId: { in: rows.map(row => row.funding.originalReceiptId) } }, select: { targetId: true } })).map(row => row.targetId));
   const sources = new Map((await db.prepaymentSource.findMany({ where: { id: { in: rows.flatMap(row => row.sourceId ? [row.sourceId] : []) } },
@@ -100,6 +109,7 @@ export async function transferPrepayment(user: CurrentUser, input: unknown) {
   if (!new Prisma.Decimal(body.amount).gt(0)) conflict('Transfer amount must be positive.');
   return runFinancialTransaction(async tx => {
     const credit = await loadCredit(tx, body.creditId);
+    await verifyReturnOperator(tx,credit,user);
     await requireCustomer(user, tx, credit.customerId); await requireCustomer(user, tx, body.targetCustomerId);
     const hash = canonicalHash(body);
     const prior = await tx.prepaymentTransfer.findUnique({ where: { requestId: body.requestId } });
@@ -120,7 +130,8 @@ export async function transferPrepayment(user: CurrentUser, input: unknown) {
       if(current.role!=='ADMIN'||user.sessionVersion!==undefined&&current.sessionVersion!==user.sessionVersion)denied();
       await requireCustomer(current,tx,body.targetCustomerId);
       const book=await readBook(tx,current,binding.id);
-      if(book.view.blocked||credit.customerId!==body.targetCustomerId||credit.funding.originalCustomerId!==body.targetCustomerId)
+      if(book.view.blocked||credit.customerId!==body.targetCustomerId||
+        (credit.funding.originalCustomerId!==body.targetCustomerId&&!credit.id.startsWith(returnedCreditPrefix)))
         conflict('Only the buyer’s own available credit can settle an approved share.');
       const order=book.order;
       const customerId=body.targetCustomerId;
@@ -201,6 +212,7 @@ export async function reversePrepaymentTransfer(user: CurrentUser, transferId: s
     const transfer = await tx.prepaymentTransfer.findUnique({ where: { id: transferId } });
     if (!transfer) throw new PrepaymentError(404, 'PREPAYMENT_TRANSFER_NOT_FOUND', 'Transfer was not found.');
     const from = await loadCredit(tx, transfer.fromCreditId); const to = await loadCredit(tx, transfer.toCreditId);
+    await verifyReturnOperator(tx,from,user);
     await requireCustomer(user, tx, from.customerId); await requireCustomer(user, tx, to.customerId);
     if (transfer.reversedAt) return { transferId, reversed: true };
     if (available(to).lt(transfer.amount)) conflict('Transferred credit has been used, reserved or transferred onward. Reconcile that use before reversing.');

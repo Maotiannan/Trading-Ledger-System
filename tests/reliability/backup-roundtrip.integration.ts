@@ -27,7 +27,10 @@ backupTest('database and media roundtrip preserves recovery identity, custody, d
     db.user.findMany({orderBy:{id:'asc'},select:{id:true,sessionVersion:true,ledgerAccess:true,contAccess:true,disabledAt:true,
       collaborationExplicit:true,collaborationFactory:true,collaborationLegacyId:true,collaborationLogin:true}}),
     db.mutationIntent.findMany({where:{kind:{startsWith:'collaboration.'}},orderBy:{id:'asc'}}),
-    db.orderRelocation.findMany({orderBy:{id:'asc'}}),db.orderPaymentAttribution.findMany({orderBy:{id:'asc'}}),db.orderRelocationRequest.findMany({orderBy:{id:'asc'}})
+    db.orderRelocation.findMany({orderBy:{id:'asc'}}),db.orderPaymentAttribution.findMany({orderBy:{id:'asc'}}),db.orderRelocationRequest.findMany({orderBy:{id:'asc'}}),
+    db.receiptFunding.findMany({orderBy:{id:'asc'}}),db.prepaymentCredit.findMany({orderBy:{id:'asc'}}),
+    db.prepaymentAllocation.findMany({orderBy:{id:'asc'}}),db.prepaymentTransfer.findMany({orderBy:{id:'asc'}}),
+    db.receiptGeneratorSession.findMany({where:{status:'FINALIZED'},orderBy:{id:'asc'}})
   ]))));
   const manifestPath = path.join(root!, 'manifest.json');
   if (phase === 'seed') {

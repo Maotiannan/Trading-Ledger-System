@@ -6,7 +6,7 @@ import { createApiError } from '@/lib/api-error';
 import { updateOrderBalance, calculateLiveOrderBalance } from '@/lib/order-balance-service';
 import { recordAuditEventInTransaction } from '@/lib/audit';
 import { isAllocationWriteAuthorized } from './write-context';
-import { poolNames } from './sources';
+import { poolNames, returnedCreditPrefix } from './sources';
 import type { FinancialSnapshot } from './contract';
 
 type Tx = DbTransactionClient;
@@ -46,6 +46,9 @@ export async function guardPrepaymentWrites(tx: Tx, model: 'order' | 'receipt', 
       const becomingPending = Object.hasOwn(data, 'status') && value(data, 'status') === 'SIGNING_PENDING' && row.status !== 'SIGNING_PENDING';
       const removing = method.startsWith('delete');
       if (!(changingIdentity || changingAmount || becomingPending || removing)) continue;
+      if (row.funding.credits.some(c => c.id.startsWith(returnedCreditPrefix))) {
+        blocked('转移已驳回，请通过预付款池管理余额 / Preserve the receipt and manage returned credit in the deposit pool.');
+      }
       if (row.funding.allocations.length || row.funding.credits.length !== 1) blocked('This receipt has allocated, reserved or transferred funds. Reconcile those uses before changing or deleting the receipt.');
       if (changingIdentity) blocked('Allocated-mode receipts keep their original identity. Transfer unused credit explicitly instead of rebinding the original receipt.');
       const pending = (value(data, 'status') ?? row.status) === 'SIGNING_PENDING';
@@ -98,8 +101,12 @@ export async function allocateNewReceipt(tx: Tx, receiptId: string) {
   const limit=buyer?new Prisma.Decimal(buyer.balance):null;
   async function attribute(allocationId:string|null,amount:Prisma.Decimal,relocationId?:string){
     await tx.orderPaymentAttribution.create({data:{orderId:order.id,customerId:order.customerId!,receiptId,allocationId,
-      relocationId,kind:relocationId?'PAYMENT':'EXCESS',amount}});
+      relocationId:relocationId ?? pendingExcess,kind:relocationId?'PAYMENT':'EXCESS',amount}});
   }
+  // An excess is never a settlement. Keep its pending destination until the decision.
+  const lastShare = split?.rows.at(-1)?.relocationId;
+  const pendingExcess = split && order.relocations.findLast(m =>
+    m.customerId===buyer?.customerId && !!m.pendingMode && (!lastShare || m.id===lastShare))?.id;
   // A closed snapshot is never a payment or an allocation. Keep the signed
   // buyer balance even if the payment is later returned or reassigned.
   if (buyer && receipt.status !== 'SIGNING_PENDING' && receipt.usd.gt(0) &&

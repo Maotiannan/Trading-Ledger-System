@@ -36,6 +36,7 @@ import { effectiveReceiptAmount } from '@/lib/order-balance';
 import { canReadReceiptHistoryImage, canReadTransferSource, receiptHistoryTransferSelect, voidedTransferReceiptWhere } from '@/lib/receipt-history-payment';
 import { receiptImagePreviewResponse } from '@/lib/receipt-image-preview';
 import { receiptBalanceSelect } from '@/lib/prepayments/balance-select';
+import { returnHistory } from '@/lib/relocation/return-history';
 import { detailReceiptTransferSelect, isBlockedForDetail } from '@/lib/signed-balance-transfer-guards';
 
 const receiptEditablePatchSchema = z.object({
@@ -163,7 +164,8 @@ const listReceipts = withAuth(async (request: NextRequest, currentUser) => {
     const receipts = await db.receipt.findMany({
       where,
       include: {
-        attributedPayments:{where:{closedAt:null,relocation:{pendingMode:{not:null},revokedAt:null}},take:1,select:{id:true}},
+        attributedPayments:{where:{OR:[{closedAt:null,relocation:{pendingMode:{not:null},revokedAt:null}},
+          {kind:'POOL_RETURN',closedAt:{not:null}}]},select:{id:true,kind:true}},
         customer: { select: { mark: true } },
         creator: { select: { id: true, name: true, email: true } },
         order: {
@@ -234,6 +236,7 @@ const listReceipts = withAuth(async (request: NextRequest, currentUser) => {
       }
     }
 
+    const events = await returnHistory(receipts.flatMap(r=>(r.attributedPayments??[]).map(a=>a.id)),ownerIds);
     const enrichedReceipts = receipts.map((receipt) => {
       const { generatedByBalanceTransfer, outgoingBalanceTransfers, detailItems: _detailItems, attributedPayments: pending, ...row } = receipt;
       const completed = (outgoingBalanceTransfers || []).filter(item => item.state === 'COMPLETED');
@@ -243,7 +246,8 @@ const listReceipts = withAuth(async (request: NextRequest, currentUser) => {
       const visibleImage = canReadReceiptHistoryImage(generatedByBalanceTransfer, ownerIds);
       return {
         ...row,
-        ...(pending?.length?{pendingRelocation:true}:{}),
+        ...(pending?.some(a=>a.kind!=='POOL_RETURN')?{pendingRelocation:true}:{}),
+        ...(pending?.some(a=>events.has(a.id))?{returnedDeposits:pending.flatMap(a=>events.get(a.id)??[])}:{}),
         invoiceCancelled: Boolean(row.order?.invoice?.canceledAt),
         imageUrl: visibleImage ? row.imageUrl : null,
         imageName: visibleImage ? row.imageName : null,

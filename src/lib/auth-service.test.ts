@@ -14,6 +14,7 @@ import {
 jest.mock('@/lib/db', () => ({
   db: {
     user: {
+      count: jest.fn().mockResolvedValue(0),
       findUnique: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),

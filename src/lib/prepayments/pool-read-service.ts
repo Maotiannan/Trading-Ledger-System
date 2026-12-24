@@ -5,12 +5,14 @@ import { buildOrderVisibilityWhere, buildReceiptVisibilityWhere } from '@/lib/re
 import { computeOrderBalanceFromReceipts, effectiveReceiptAmount } from '@/lib/order-balance';
 import { receiptTransferAmountSelect } from './balance-select';
 import { listPrepaymentCredits } from './transfers';
+import { returnHistory } from '../relocation/return-history';
 import type { DepositPool, DepositPoolRow } from './pool-types';
 
 const sum = (values: (Prisma.Decimal | string)[]) => values.reduce<Prisma.Decimal>((a, b) => a.plus(b), new Prisma.Decimal(0));
 
 export async function loadDepositPool(user: CurrentUser, ownerIds: string[]): Promise<DepositPool> {
   const credits = await listPrepaymentCredits(user, ownerIds);
+  const returns = await returnHistory(credits.credits.map(c=>c.creditId),ownerIds);
   const legacy = await db.order.findMany({ where: { AND: [buildOrderVisibilityWhere(ownerIds),
     { invoice: { invNo: 'DEPOSIT_POOL' } }],
   }, select: { id: true, orderNo: true, amount: true, customerMark: true, customer: { select: { mark: true } },
@@ -22,6 +24,7 @@ export async function loadDepositPool(user: CurrentUser, ownerIds: string[]): Pr
   }, select: { targetId: true } })).map(r => r.targetId));
   const rows: DepositPoolRow[] = credits.credits.map(c => ({ id: `credit:${c.creditId}`, kind: 'CREDIT',
     creditId: c.creditId, orderId: c.sourceOrderId || (!c.transferred ? c.originalOrderId : null), orderNo: c.sourceOrderNo, customerLabel: c.customerLabel,
+    returnEvent:returns.get(c.creditId),
     receiptNo: c.receiptNo, availableAmount: c.availableAmount, usedAmount: c.usedAmount, reservedAmount: c.reservedAmount,
     held: c.held, heldAmount: c.held ? new Prisma.Decimal(c.amount).minus(c.usedAmount).minus(c.reservedAmount).toFixed(2) : '0.00',
     pendingSignature: false, active: c.active, legacyBalance: null }));

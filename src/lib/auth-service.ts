@@ -1,5 +1,5 @@
 import { lockManagedAccount } from '@/lib/staff/managed-write';
-import { importedPrefix, importScopeSelect, verifyImportedPassword } from '@/lib/staff/collaboration-password';
+import { importedPrefix, importScopeSelect, requireUpgradedPassword, verifyImportedPassword } from '@/lib/staff/collaboration-password';
 import { Prisma, UserRole } from '@prisma/client';
 import { hashPassword, verifyPassword } from '@/lib/auth';
 import { recordAuditEventInTransaction } from '@/lib/audit';
@@ -219,6 +219,7 @@ export async function updateManagedUserRole(
   const updated = await runInTransaction(async (tx) => {
     const {target: live, byId, rows} = await lockManagedAccount(tx, currentUser, userId);
     const level = roleLevel[newRole];
+    if (newRole !== live.role || level !== live.level) await requireUpgradedPassword(tx,userId);
     if ((live.collaborationFactory && newRole!=='USER') || !live.parentId || (byId.get(live.parentId)?.level ?? 4) >= level ||
         rows.some(row => row.parentId === userId && row.level <= level)) {
       throw createApiError({code:'ROLE_NOT_ALLOWED',status:409,message:'角色与现有层级冲突，请先调整上下级'});

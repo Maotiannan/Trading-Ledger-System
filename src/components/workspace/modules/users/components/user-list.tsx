@@ -54,7 +54,12 @@ export function UserList({
           <TableBody>
             {users.map((row) => (
               <TableRow key={row.id}>
-                <TableCell>{row.email}{row.disabledAt && <Badge variant="secondary" className="ml-2">{tx('已停用', 'Disabled')}</Badge>}</TableCell>
+                <TableCell>{row.email}{row.disabledAt && <Badge variant="secondary" className="ml-2">{tx('已停用', 'Disabled')}</Badge>}
+                  {row.passwordUpgradePending && <p className="max-w-64 whitespace-normal text-xs text-amber-900 dark:text-amber-300">
+                    {tx('待升级密码格式：请本人先登录协作站，若仍提示请自行改密，再调整角色或增开站点。',
+                      'Password upgrade pending. Sign in to Collaboration, then change your password if still pending before promotion or adding sites.')}
+                  </p>}
+                </TableCell>
                 <TableCell>{row.name || '-'}</TableCell>
                 <TableCell>
                   {isAdmin ? (

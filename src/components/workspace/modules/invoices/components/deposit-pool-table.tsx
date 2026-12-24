@@ -5,6 +5,7 @@ import styles from '../../shared/compact-list.module.css';
 import { useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { ReturnedDeposit } from '../../shared/returned-deposit';
 import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { formatOrderNameDisplay, formatUsdAmount } from '@/lib/display-format';
@@ -40,6 +41,7 @@ export function DepositPoolTable({ pool, tx, isAdmin, onHistory, onTransfer, onC
               {formatOrderNameDisplay(row.orderNo)}
             </Button> : formatOrderNameDisplay(row.orderNo || '-')}
             {row.receiptNo && <div className="text-xs text-muted-foreground">{row.receiptNo}</div>}
+            {row.returnEvent && <ReturnedDeposit event={row.returnEvent} tx={tx} />}
             {row.pendingSignature && <Badge variant="outline">{tx('待签名', 'Awaiting Signature')}</Badge>}
           </TableCell>
           <TableCell>{row.customerLabel}</TableCell><TableCell data-label={tx('可用', 'Available')}>{formatUsdAmount(row.availableAmount)}</TableCell>

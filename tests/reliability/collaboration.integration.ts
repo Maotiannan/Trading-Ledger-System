@@ -1,4 +1,5 @@
 import {staffSessionId} from '@/lib/staff/session';
+import declaration from '../fixtures/collaboration-declaration-v1.json';
 import { randomBytes, randomUUID, scryptSync } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -11,6 +12,7 @@ import { POST as callW } from '@/app/api/integrations/collaboration/v1/staff/[ac
 import { POST as callC } from '@/app/api/integrations/mucont/v1/staff/[action]/route';
 import { POST as callL } from '@/app/api/auth/route';
 import { manageAccess } from '@/lib/staff/management';
+import { listManagedUsers } from '@/lib/auth-read-service';
 import { createManagedUser, deleteManagedUser, resetManagedUserPassword, updateManagedUserRole } from '@/lib/auth-service';
 import { reactivateManagedUser } from '@/lib/account-handover-service';
 import { db } from '@/lib/db';
@@ -54,6 +56,62 @@ async function call(action:string, body:unknown, expected=200, extra:Record<stri
 }
 const login=(username:string,status=200)=>call('login',{username,password},status);
 const proof=(session:string)=>call('collaborationIntrospect',{},200,headers(session),true);
+const materials = (session:string,status=200) =>
+  call('collaborationIntrospect',declaration.request,status,headers(session),true);
+
+test('a narrow proof binds the live collaboration user, not an employee login or a document grant',async()=>{
+  const {session,snapshot,expiresAt}=await login(staff);
+  const result=await materials(session);
+  expect(Object.keys(result).sort()).toEqual(Object.keys(declaration.invoiceReadOnly).sort());
+  expect(Object.keys(result.productScope).sort()).toEqual(Object.keys(declaration.invoiceReadOnly.productScope).sort());
+  expect(result).toEqual({
+    version:'collaboration.declaration.v1',userId:staff,principalType:'INTERNAL',active:true,collaborationAccess:true,
+    sessionVersion:snapshot.sessionVersion,directoryRevision:snapshot.directoryRevision,expiresAt,contAccess:true,
+    productScope:{role:'USER',level:4,branchId:manager,ownerVisibleIds:[staff],ancestorIds:[manager,key],
+      branchIdsByOwner:expect.any(Object),visibility:{global:'OWNER_UP',branches:{}},
+      canRead:true,canReadDocuments:true,canWriteDocuments:false},
+  });
+  const h=headers(session);
+  await call('collaborationIntrospect',{purpose:'declaration-materials.v1',write:true},400,h,true);
+  await call('collaborationIntrospect',{purpose:'declaration-materials.v1'},403,{...h,Cookie:'test'},true);
+  await materials((await login(factory)).session,403);
+  await call('logout',{},200,h);
+  await materials(session,401);
+});
+
+test.each([['short', 'a'.repeat(71)],['exact','a'.repeat(72)],['wide','甲'.repeat(24)],['long','甲'.repeat(25)]])(
+  'blocks only incompatible grants during credential upgrade: %s',async(label,secret)=>{
+    const id=randomUUID(), salt=randomBytes(16).toString('hex');
+    await db.user.create({data:{id,email:id,password:'w1:'+salt+':'+scryptSync(secret,salt,64).toString('hex'),
+      role:'USER',level:4,parentId:root.id,collaborationExplicit:true,ledgerAccess:false,contAccess:false,
+      collaborationLegacyId:randomUUID()}});
+    const pending=async()=> (await listManagedUsers(root)).data.find(u=>u.id===id);
+    const edit=async(values:object)=>{
+      const before=await manageAccess(root,id,'staff-read',null,null);
+      if(!('settings' in before)) throw Error();
+      return manageAccess(root,id,'staff-save',{...before.settings,...values},before.revision);
+    };
+    const promote=()=>updateManagedUserRole(root,{userId:id,role:'SALES'});
+    expect(await pending()).toMatchObject({passwordUpgradePending:true});
+    for(const change of [promote,()=>edit({ledgerAccess:true}),()=>edit({contAccess:true})])
+      await expect(change()).rejects.toMatchObject({status:409});
+    await edit({parentId:manager});
+    await call('login',{username:id,password:secret+'x'},401);
+    const {session}=await call('login',{username:id,password:secret});
+    expect(await materials(session)).toMatchObject({userId:id,productScope:null,contAccess:false});
+    if(label!=='short'){
+      await expect(promote()).rejects.toMatchObject({status:409});
+      await call('login',{username:id,password:secret+'x'},401);
+      await call('password',{oldPassword:secret,newPassword:randomUUID()},200,headers(session));
+      await materials(session,401);
+    }
+    expect(await pending()).not.toHaveProperty('passwordUpgradePending');
+    await promote();
+    await edit({contAccess:true});
+    await materials(session,401);
+    await deleteManagedUser(root,id);
+  },
+);
 
 test('employee scope, factory isolation, no browser, delegation, mixed credentials or cross-site handles',async()=>{
   const {session,snapshot}=await login(staff);
@@ -99,8 +157,10 @@ test('manager creates only within branch, retries once; live handover scope, dis
   expect(await proof(user.session)).toMatchObject({contStaff:null,customerIds:[]});
   await deleteManagedUser(root,a.userId);
   await call('introspect',{},401,headers(user.session));
+  await materials(user.session,401);
   await reactivateManagedUser(root,a.userId);
   await call('introspect',{},401,headers(user.session));
+  await materials(user.session,401);
   const s=(await login(payload.username)).session;
   await call('password',{oldPassword:password,newPassword:randomUUID()},200,headers(s));
   await call('introspect',{},401,headers(s));
@@ -119,6 +179,7 @@ test('revoking Cont removes derived access only; a stale browser cannot erase in
   const s=await login(user.data.email);
   await change({contAccess:false});
   await call('introspect',{},401,headers(s.session));
+  await materials(s.session,401);
   await login(user.data.email,403);
   await change({contAccess:true,collaborationExplicit:true});
   await change({contAccess:false,ledgerAccess:false});

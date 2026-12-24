@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { requireUpgradedPassword } from './collaboration-password';
 import { createApiError } from '@/lib/api-error';
 import { recordAuditEventInTransaction } from '@/lib/audit';
 import type { CurrentUser } from '@/lib/request-auth';
@@ -92,6 +93,10 @@ export async function manageAccess(actor:CurrentUser,targetId:string,action:stri
     if (action==='staff-read') return before;
     if (revision!==before.revision || !input) throw changed();
     const preview=accessDraft(users,actor.id,targetId,input);
+    const next=preview.settings, current=before.settings;
+    if ((!current.ledgerAccess && next.ledgerAccess) || (!current.contAccess && next.contAccess)) {
+      await requireUpgradedPassword(tx,targetId);
+    }
     if (!save) return preview;
     const {policy,...values}=preview.settings;
     await tx.user.update({where:{id:targetId},data:{...values,staffPolicy:policy,sessionVersion:{increment:1}}});

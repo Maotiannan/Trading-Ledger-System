@@ -1,4 +1,5 @@
 import { UserRole } from '@prisma/client';
+import { importedPrefix } from './staff/collaboration-password';
 import { db } from '@/lib/db';
 import { recordAuditEvent } from '@/lib/audit';
 import { auditActions, auditTargetTypes } from '@/lib/audit-catalog';
@@ -105,7 +106,12 @@ export async function listManagedUsers(currentUser: CurrentUser) {
     },
   });
 
+  const candidates = users.filter(u => scope.ownerVisibleIds.has(u.id) && u.collaborationExplicit && !u.collaborationFactory);
+  const pending = new Set(candidates.length ? (await db.user.findMany({
+    where:{id:{in:candidates.map(u=>u.id)},password:{startsWith:importedPrefix}},select:{id:true},
+  })).map(u=>u.id) : []);
   const data = users.map(({ ledgerAccess, contAccess, collaborationExplicit, collaborationFactory, sessionVersion, ...user }) =>
-    scope.ownerVisibleIds.has(user.id) ? { ...user, ledgerAccess, contAccess, collaborationExplicit, collaborationFactory, sessionVersion } : user);
+    scope.ownerVisibleIds.has(user.id) ? { ...user, ledgerAccess, contAccess, collaborationExplicit, collaborationFactory, sessionVersion,
+      ...(pending.has(user.id) ? {passwordUpgradePending:true} : {}) } : user);
   return { data, message: `用户列表已加载，共 ${users.length} 个账号` };
 }

@@ -1,4 +1,5 @@
 import { lockManagedAccount } from '@/lib/staff/managed-write';
+import { importedPrefix, importScopeSelect, verifyImportedPassword } from '@/lib/staff/collaboration-password';
 import { Prisma, UserRole } from '@prisma/client';
 import { hashPassword, verifyPassword } from '@/lib/auth';
 import { recordAuditEventInTransaction } from '@/lib/audit';
@@ -340,6 +341,7 @@ export async function changeCurrentUserPassword(
   currentUser: Pick<CurrentUser, 'id'>,
   input: { oldPassword: string; newPassword: string },
   revalidate?: (tx: Prisma.TransactionClient) => Promise<void>,
+  site?: 'collaboration',
 ) {
   const oldPassword = String(input.oldPassword || '');
   const newPassword = String(input.newPassword || '');
@@ -352,13 +354,15 @@ export async function changeCurrentUserPassword(
 
   const userWithPassword = await db.user.findUnique({
     where: { id: currentUser.id },
-    select: { id: true, password: true },
+    select: { id: true, password: true, ...importScopeSelect },
   });
   if (!userWithPassword) {
     throw createApiError({ code: 'RESOURCE_NOT_FOUND', status: 404, message: '用户不存在' });
   }
 
-  const oldValid = await verifyPassword(oldPassword, userWithPassword.password);
+  const oldValid = userWithPassword.password.startsWith(importedPrefix)
+    ? site === 'collaboration' && !!revalidate && await verifyImportedPassword(userWithPassword, oldPassword)
+    : await verifyPassword(oldPassword, userWithPassword.password);
   if (!oldValid) {
     throw createApiError({ code: 'INVALID_CREDENTIALS', status: 400, message: '旧密码错误' });
   }

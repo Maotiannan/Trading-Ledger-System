@@ -214,6 +214,13 @@ collaboration.mapping.v1 in MutationIntent together with AuditLog. No new
 upload path. Keep the independent service secret in the protected deployment
 configuration, never in the mapping or in a test fixture.
 
+The optional collaboration credential transfer uses the existing User password
+column only. The encrypted full database backup covers it; never archive an
+intermediate transfer packet. On an isolated restore compare aggregate role,
+site grant and credential-format counts without exposing verifiers. Keep a
+compatible central login build for any pending upgrades. Rehearse login,
+password change and receipt replay only with synthetic users.
+
 Before cutover, capture a consistent full DB and uploads point; verify checksums
 and restore into an isolated empty database and file tree. Compare pre-existing
 column digests, financial totals and file references before and after the

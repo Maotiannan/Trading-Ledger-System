@@ -48,7 +48,7 @@ Never auto-match. On a protected database operator host use a private file
 (mode 0600, no symlinks) containing operatorId (verified primary admin),
 accounts [{localId,username,role,active,modules}] and separately reviewed
 decisions [{localId,displayName,principalType,shared,existingUserId OR parentId}].
-No password or password hash is transferred. Resolve duplicate identifiers,
+Never include passwords or verifiers in this file. Resolve duplicate identifiers,
 shared accounts, conflicting disabled states and bindings before proceeding;
 review sameName warnings individually. Ignore original role names for
 privilege assignment. New accounts are collaboration-only USER; the chosen
@@ -64,9 +64,37 @@ restore first. Only after approval with unchanged input and directory run
 `node scripts/collaboration-identities.mjs apply INPUT MAPPING REVISION`.
 Use a fresh output file each time. Exact retry recovers the original
 [{localId,staffId,verified:true}] without moving records, enabling disabled
-users or overwriting later revocations. For new active people, use the
+users or overwriting later revocations. For ordinary new active people, use the
 existing Ledger User Management → Reset password as their authorized
 administrator, deliver privately and change at first use. No automatic mail.
+
+### Preserving access on a reviewed cutover
+
+This optional batch mode requires an explicit decision for every row. Use
+`preserveAccessSource:true` for verified active internal administrators who
+already have access: a derived grant must not become permanent. Only a new,
+active internal editor directly under the primary operator may use
+`credentialMode:"W_SCRYPT_V1"`. Expect no first reset, no additional sites,
+and no new IDs before commit. Reject old preview digests and any scope drift.
+
+After fencing writes and verifying the matching recovery point, the trusted
+operator process checks source identity, active role, approved IDs and logins
+in a single consistent source read. Require successful source exit and a
+bounded in-memory packet before starting apply. Supply UTF-8 JSON on private
+inherited descriptor 3 (anonymous pipe, 8192 bytes maximum, EOF):
+`{version:"collaboration.password-transfer.v1",accounts:[{localId,username,saltHex,digestHex}]}`.
+Use exactly the approved editors once each. The lower-case hex fields have
+32 and 128 characters. Never use command arguments, environment, terminal,
+logs, intermediate files or a public endpoint for verifier transport.
+
+Only the central User password field stores the versioned verifier. Login
+checks the complete password with the source's UTF-8 salt text and upgrades
+it atomically with session creation below 72 UTF-8 bytes. At or above that
+boundary keep full verification until an ordinary password change. Do not
+grant other sites or promote these accounts while the old format is needed.
+Reconcile the immutable receipt, current roles, site grants, management scope
+and source bindings before opening access. Once imported, keep a compatible
+central verifier available; do not roll back to an incompatible login build.
 
 Before activating mappings, the original app can be restored with additive
 columns retained. Once active, close affected collaboration access on failure;

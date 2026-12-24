@@ -10,6 +10,12 @@
 
 ## 外部查询接口
 
+### 申报资料身份核验
+
+MuCont 后端在原 `POST /api/integrations/mucont/v1/staff/collaborationIntrospect` 使用服务认证和当前 `X-Collaboration-Session`，仅提交 `{"purpose":"declaration-materials.v1"}`。原空对象仍按旧约定返回。见[合成契约与拒绝样例](../tests/fixtures/collaboration-declaration-v1.json)。
+
+每次核验当前内部身份、站点和协作会话，拒绝过期、撤权、工厂身份、混入的其他会话和额外字段。核对 `collaboration.declaration.v1`、用户、会话版本和协作目录修订；不能比对时拒绝。只证明身份，不签发员工登录或授权成本、客户、发票确认。协作端另核实单证范围及读写权。普通产品范围还须核对实际对象可见性、产品读权限和 `canReadDocuments`，写入另需 `canWriteDocuments`。无 MuCont 权限时 `productScope=null`，不能走普通产品范围；仅可按协作端独立核实的全单证授权使用资料。不可用时不得退回普通员工接口。
+
 ### mucont 客户身份 V1
 
 新集成按“轻量候选 → 稳定 Customer.id 最新主档”读取，覆盖全部客户，使用独立后端只读凭证。接口、分页、错误码和正式 schema/fixtures 见 [mucont 客户身份读取 V1](integrations/mucont-customers-v1.md)。旧按订单查询和显式 CONSIGNEE 写回继续兼容。

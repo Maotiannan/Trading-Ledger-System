@@ -1,4 +1,5 @@
 export type DepositPoolRow = {
+  returnEvent?:import('../relocation/return-history').ReturnHistory;
   id: string; kind: 'LEGACY' | 'CREDIT'; orderId: string | null; orderNo: string; customerLabel: string;
   creditId: string | null; receiptNo: string | null; availableAmount: string; usedAmount: string; reservedAmount: string;
   held: boolean; heldAmount: string; pendingSignature: boolean; active: boolean; legacyBalance: number | null;

@@ -14,6 +14,7 @@ const rows = Array.from({length: 12}, (_, i) => {
       alias:i===1?'Jet':null, estimatedArrivalDate:date,
       source:i%2 ? {containerNo:i===1?'BOXU1234567':null,metadataStale:i===9, canDownloadBillOfLading:true, canResync:true} : null, shipDate:date, releaseDate:date},
     receipt: {id:order.id,receiptNo:'00100'+suffix, orderNo:order.orderNo, customerMark:order.customerMark, usd:12500,
+      returnedDeposits:i===9?[{amount:'3000.00',transferred:'500.00',orders:['APPLIED-01']}]:undefined,
       balanceAfter:7500, payer:'Barry '+suffix, createdAt:date, status:'SR_Received', needsCustomerFix:i===8,
       imageUrl:'/upload/images/synthetic.jpg'},
   };
@@ -167,6 +168,14 @@ for (const language of ['zh','en']) for (const section of ['invoice','orders','r
       await page.screenshot({path:info.outputPath('invoice-expanded.png')});
     }
     if (section==='receipt') {
+      await page.keyboard.press('Escape');
+      const returned = records.nth(9);
+      await expect(returned.getByText(language==='zh'?'已退预付款池':'Returned to pool',{exact:true})).toBeVisible();
+      await returned.locator('[data-more]').click();
+      await expect(details.getByText(/转移驳回，已转入预付款池|Relocation rejected/)).toContainText('3,000');
+      await expect(details.getByText(/后续转出|Transferred since/)).toContainText(/500.*APPLIED-01/);
+      await page.keyboard.press('Escape');
+      await button.click();
       await expect(details.getByText('MK10')).toBeVisible();
       await expect(details.getByText('Barry 10')).toBeVisible();
       await expect.poll(async () => Math.round((await details.boundingBox())!.y + (await details.boundingBox())!.height)).toBe(844);
@@ -253,6 +262,50 @@ for (const language of ['zh','en']) for (const section of ['invoice','orders','r
     }
   });
 }
+
+test('zero share can only close, with an explicit one-time return of the receipt', async ({page,baseURL},info)=>{
+  await page.context().addCookies([{url:baseURL!,name:'NEXT_LOCALE',value:'zh'}]);
+  await page.setViewportSize({width:390,height:844});
+  const decisions: unknown[]=[];
+  const preview={kind:'UNPAID',orderNo:'TEST-01',invoiceNo:'TEST',originalMark:'ALFA',targetMark:'BETA',
+    previousPaid:'600.00',previousDue:'400.00',amount:'400.00',paid:'0.00',before:'400.00',after:'0.00',receipts:[]};
+  await page.route('**/api/**',route=>{
+    const request=route.request(), endpoint=new URL(request.url()).pathname.slice(5);
+    let data:unknown=[];
+    if(endpoint==='auth') data={id:'fixture',role:'ADMIN',level:2,name:'Admin',email:'fixture@example.com'};
+    if(endpoint==='order-relocation' && request.method()==='POST'){
+      decisions.push(request.postDataJSON());
+      data={status:'REJECTED'};
+    }else if(endpoint==='order-relocation' && decisions.length===0){
+      data=[{requestId:'zero',preview,createdAt:date,requester:'Demo',canReview:true,canReject:true,changed:true,
+        financial:true,reviewRevision:'after-price',originalMark:'ALFA',targetMark:'BETA',amount:'0.00',applied:'0.00',
+        originalDue:'0.00',targetDue:'0.00',orderAmount:'600.00',currentPaid:'600.00',currentDue:'0.00',
+        originalId:'A',targetId:'B',entries:[],hold:'ZERO',returned:'300.00',returnCount:1}];
+    }
+    return route.fulfill({json:{success:true,data}});
+  });
+  await page.goto('/deletions');
+  const main=page.locator('main');
+  await expect(main.getByText(/当前份额已为零/)).toBeVisible();
+  await expect(main.getByRole('button',{name:'确认最新账务并批准'})).toBeDisabled();
+  const reject=main.getByRole('button',{name:'拒绝',exact:true});
+  await expect(reject).toBeEnabled();
+  await expect(main.getByText(/拒绝后转入预付款池/)).toContainText('BETA · $300.00');
+  await reject.scrollIntoViewIfNeeded();
+  await page.screenshot({path:info.outputPath('rejection.png')});
+  for(const confirm of [false,true]){
+    const result=page.waitForEvent('dialog');
+    const click=reject.click();
+    const prompt=await result;
+    const text=prompt.message();
+    if(confirm) await prompt.accept(); else await prompt.dismiss();
+    await click;
+    expect(text).toContain('BETA · 1 笔收款 · $300.00');
+    if(!confirm) expect(decisions).toHaveLength(0);
+  }
+  await expect(main.getByRole('button',{name:/订单转移审批/})).toHaveText('订单转移审批0');
+  expect(decisions).toEqual([{action:'reject',requestId:'zero',reviewRevision:'after-price',assignments:{}}]);
+});
 
 test('approval card includes relocations and opens the five inbox sections', async ({ page, baseURL }, info) => {
   await page.context().addCookies([{url:baseURL!, name:'NEXT_LOCALE', value:'zh'}]);

@@ -11,6 +11,7 @@ import { lockOrderBalances } from '@/lib/order-balance-lock';
 import { updateOrderBalance } from '@/lib/order-balance-service';
 import { recordAuditEventInTransaction } from '@/lib/audit';
 import { refreshPendingPaymentNotifications } from '@/lib/prepayments/notifications';
+import { depositRejectedPayments } from './returns';
 import { addMoney, toDecimal } from '@/lib/money';
 import {
   conflict,
@@ -51,7 +52,13 @@ type Plan = z.infer<typeof proposal>;
 export type Stored = {
   proposal: Plan;
   note: string;
-  baseline?: { receipts: string[]; originalId: string; invoiceId: string; orderNo: string; postRevision?: string };
+  baseline?: {
+    receipts: string[];
+    originalId: string;
+    invoiceId: string;
+    orderNo: string;
+    postRevision?: string;
+  };
 };
 
 async function check(tx: Tx, user: CurrentUser, book: Book, plan: Plan) {
@@ -74,7 +81,8 @@ async function check(tx: Tx, user: CurrentUser, book: Book, plan: Plan) {
   const eligible = new Set(view.receipts.filter((p) => p.eligible).map((p) => p.id));
   const selected = payments.filter(
     (p) =>
-      eligible.has(p.r.id) && (plan.kind === 'ALL' || (plan.kind === 'PAID' && plan.receiptIds.includes(p.r.id))),
+      eligible.has(p.r.id) &&
+      (plan.kind === 'ALL' || (plan.kind === 'PAID' && plan.receiptIds.includes(p.r.id))),
   );
   if (plan.kind === 'PAID' && selected.length !== plan.receiptIds.length) conflict();
   let paid = addMoney(selected.map((p) => p.original));
@@ -133,11 +141,14 @@ async function check(tx: Tx, user: CurrentUser, book: Book, plan: Plan) {
         : original.due.minus(due)
     ).toFixed(2),
     targetBefore: targetDue.toFixed(2),
-    targetAfter: (undo ? targetDue.minus(due) : match ? targetDue.minus(paid) : targetDue.plus(due)).toFixed(2),
+    targetAfter: (undo ? targetDue.minus(due) : match ? targetDue.minus(paid) : targetDue.plus(due)).toFixed(
+      2,
+    ),
     receipts: payments
       .filter(
         (p) =>
-          selected.includes(p) || p.attribution.some((a) => a.id === match?.id || a.relocationId === undo?.id),
+          selected.includes(p) ||
+          p.attribution.some((a) => a.id === match?.id || a.relocationId === undo?.id),
       )
       .map((p) => p.r.receiptNo),
   };
@@ -167,7 +178,10 @@ async function apply(
   if (undo) {
     await tx.orderRelocation.update({ where: { id: undo.id, revokedAt: null }, data: { revokedAt: now } });
     for (const p of order.attributedPayments.filter((p) => p.relocationId === undo.id)) {
-      await tx.orderPaymentAttribution.update({ where: { id: p.id, closedAt: null }, data: { closedAt: now } });
+      await tx.orderPaymentAttribution.update({
+        where: { id: p.id, closedAt: null },
+        data: { closedAt: now },
+      });
       if (p.kind === 'INHERITED') continue;
       if (p.kind === 'LEGACY_PAYMENT') {
         await parkPayment(tx, book, p, customerId);
@@ -193,7 +207,10 @@ async function apply(
       }
     }
   } else if (match) {
-    await tx.orderPaymentAttribution.update({ where: { id: match.id, closedAt: null }, data: { closedAt: now } });
+    await tx.orderPaymentAttribution.update({
+      where: { id: match.id, closedAt: null },
+      data: { closedAt: now },
+    });
     if (match.allocationId) {
       const a = await tx.prepaymentAllocation.findUnique({
         where: { id: match.allocationId },
@@ -425,17 +442,20 @@ export async function decideRelocation(actor: CurrentUser, raw: unknown) {
     if (
       command.reviewRevision
         ? command.reviewRevision !== current.reviewRevision
-        : current.changed && (status === 'APPLIED' || toDecimal(current.returned).gt(0))
+        : current.changed && (status === 'APPLIED' || current.financial)
     )
       conflict();
-    if (current.hold && (status === 'APPLIED' || ((move || current.legacy) && current.hold !== 'INSUFFICIENT')))
-      conflict();
+    if (status === 'APPLIED' ? current.hold : !current.canReject) conflict();
     const choices = command.assignments;
     if (status === 'REJECTED') {
       if (move) await reversePending(tx, ctx);
       else if (current.legacy) await decideLegacy(tx, ctx, prior, choices, true);
     } else if (move) {
       await adjustPayments(tx, ctx, choices);
+      await tx.orderPaymentAttribution.updateMany({
+        where: { relocationId: move.id, kind: 'EXCESS', closedAt: null },
+        data: { relocationId: null },
+      });
       await tx.orderRelocation.update({
         where: { id: move.id, pendingMode: move.pendingMode, revokedAt: null },
         data: { pendingMode: null },
@@ -450,7 +470,10 @@ export async function decideRelocation(actor: CurrentUser, raw: unknown) {
     if (move || current.legacy) {
       await updateOrderBalance(orderId, tx);
       await refreshPendingPaymentNotifications(tx, [orderId], user.id);
-      await refreshInvoiceNotificationsInTransaction(tx, { actorId: user.id, invoiceId: book.order.invoiceId });
+      await refreshInvoiceNotificationsInTransaction(tx, {
+        actorId: user.id,
+        invoiceId: book.order.invoiceId,
+      });
     }
     const after = await readBook(tx, user, orderId);
     return audit(
@@ -500,19 +523,18 @@ export async function relocationInbox(user: CurrentUser) {
   return inbox;
 }
 
-async function reversePending(tx: Tx, { move, book }: Review) {
+async function reversePending(tx: Tx, { move, book, refunds }: Review) {
   if (!move) conflict();
   const now = new Date();
   await tx.orderRelocation.update({
     where: { id: move.id, revokedAt: null, pendingMode: move.pendingMode },
     data: { revokedAt: now, pendingMode: null },
   });
-  for (const p of book.order.attributedPayments.filter((p) => p.relocationId === move.id)) {
-    await tx.orderPaymentAttribution.update({ where: { id: p.id, closedAt: null }, data: { closedAt: now } });
-    if (p.kind === 'INHERITED') continue;
-    if (p.kind !== 'PAYMENT' || !p.receiptId) conflict();
-    await parkPayment(tx, book, p, move.customerId);
-  }
+  await depositRejectedPayments(tx, book, refunds, move.customerId, move.id, now);
+  await tx.orderPaymentAttribution.updateMany({
+    where: { relocationId: move.id, closedAt: null, kind: 'INHERITED' },
+    data: { closedAt: now },
+  });
 }
 
 async function parkPayment(
@@ -584,15 +606,14 @@ async function decideLegacy(
   if (selected.length !== take.size) conflict();
   const later = new Set(c.entries.filter((e) => e.laterPayment).map((e) => e.id));
   if (reject) {
-    for (const item of selected)
-      if (later.has(item.r.id)) {
-        await parkPayment(
-          tx,
-          book,
-          { receiptId: item.r.id, allocationId: item.uses[0]?.id, amount: item.original },
-          c.targetId,
-        );
-      }
+    const rows = selected
+      .filter((item) => later.has(item.r.id))
+      .map((item) => ({
+        receiptId: item.r.id,
+        allocationId: item.uses[0]?.id,
+        amount: item.original,
+      }));
+    await depositRejectedPayments(tx, book, rows, c.targetId, null, new Date());
     return;
   }
   const paid = addMoney(selected.map((r) => r.original));

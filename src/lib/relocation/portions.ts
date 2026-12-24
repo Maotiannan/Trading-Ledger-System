@@ -25,7 +25,7 @@ export const activeMoves = {
     },
     payments: {
       orderBy: { id: 'asc' },
-      where: { closedAt: null },
+      where: { closedAt: null, kind: { not: 'EXCESS' } },
       select: { amount: true, receiptId: true, kind: true, allocationId: true },
     },
   },

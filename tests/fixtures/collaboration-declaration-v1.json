@@ -1,0 +1,149 @@
+{
+  "method": "POST",
+  "path": "/api/integrations/mucont/v1/staff/collaborationIntrospect",
+  "request": {
+    "purpose": "declaration-materials.v1"
+  },
+  "internal": {
+    "version": "collaboration.declaration.v1",
+    "userId": "syn-doc",
+    "principalType": "INTERNAL",
+    "active": true,
+    "collaborationAccess": true,
+    "sessionVersion": 2,
+    "directoryRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expiresAt": "2030-01-02T03:04:05.000Z",
+    "contAccess": false,
+    "productScope": null
+  },
+  "ordinary": {
+    "version": "collaboration.declaration.v1",
+    "userId": "syn-sales",
+    "principalType": "INTERNAL",
+    "active": true,
+    "collaborationAccess": true,
+    "sessionVersion": 2,
+    "directoryRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expiresAt": "2030-01-02T03:04:05.000Z",
+    "contAccess": true,
+    "productScope": {
+      "role": "SALES",
+      "level": 3,
+      "branchId": "syn-branch",
+      "ownerVisibleIds": [
+        "syn-sales"
+      ],
+      "ancestorIds": [
+        "syn-branch",
+        "syn-root"
+      ],
+      "branchIdsByOwner": {
+        "syn-sales": "syn-branch",
+        "syn-branch": "syn-branch",
+        "syn-root": "syn-root"
+      },
+      "canRead": true,
+      "visibility": {
+        "global": "OWNER_UP",
+        "branches": {}
+      },
+      "canReadDocuments": true,
+      "canWriteDocuments": true
+    }
+  },
+  "denied": [
+    [
+      "factory",
+      403
+    ],
+    [
+      "disabled",
+      401
+    ],
+    [
+      "revoked",
+      401
+    ],
+    [
+      "expired",
+      401
+    ],
+    [
+      "stale sessionVersion",
+      401
+    ],
+    [
+      "foreign fields",
+      400
+    ],
+    [
+      "wrong service",
+      403
+    ]
+  ],
+  "checks": [
+    [
+      "internal+W:ALL/write",
+      "materials only"
+    ],
+    [
+      "internal+W:ALL/read",
+      "read only"
+    ],
+    [
+      "internal+W:PRODUCTS",
+      "deny"
+    ],
+    [
+      "ordinary+W:PRODUCTS",
+      "check real object"
+    ],
+    [
+      "risk only",
+      "deny"
+    ],
+    [
+      "different revision or identity",
+      "deny"
+    ],
+    [
+      "old response",
+      "deny"
+    ]
+  ],
+  "invoiceReadOnly": {
+    "version": "collaboration.declaration.v1",
+    "userId": "syn-reader",
+    "principalType": "INTERNAL",
+    "active": true,
+    "collaborationAccess": true,
+    "sessionVersion": 2,
+    "directoryRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expiresAt": "2030-01-02T03:04:05.000Z",
+    "contAccess": true,
+    "productScope": {
+      "role": "SALES",
+      "level": 3,
+      "branchId": "syn-branch",
+      "ownerVisibleIds": [
+        "syn-reader"
+      ],
+      "ancestorIds": [
+        "syn-branch",
+        "syn-root"
+      ],
+      "branchIdsByOwner": {
+        "syn-reader": "syn-branch",
+        "syn-branch": "syn-branch",
+        "syn-root": "syn-root"
+      },
+      "canRead": true,
+      "visibility": {
+        "global": "OWNER_UP",
+        "branches": {}
+      },
+      "canReadDocuments": true,
+      "canWriteDocuments": false
+    }
+  }
+}

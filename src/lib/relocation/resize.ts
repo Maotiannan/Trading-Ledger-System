@@ -35,9 +35,29 @@ async function releaseExcess(tx: Tx, book: Book, moveId: string, excess: Prisma.
         where: { id: a.id, state: 'APPLIED' },
         data: remaining.gt(0) ? { amount: remaining } : { state: 'RELEASED', releasedAt: now },
       });
+      // This surplus is already available. Keep proof for review, never an open claim.
+      await tx.orderPaymentAttribution.create({
+        data: {
+          orderId,
+          relocationId: moveId,
+          receiptId: p.receiptId,
+          allocationId: a.id,
+          customerId: p.customerId,
+          kind: 'REPRICE_RELEASED',
+          amount,
+          closedAt: now,
+        },
+      });
     } else {
       await tx.orderPaymentAttribution.create({
-        data: { orderId, receiptId: p.receiptId, customerId: p.customerId, kind: 'EXCESS', amount },
+        data: {
+          orderId,
+          relocationId: moveId,
+          receiptId: p.receiptId,
+          customerId: p.customerId,
+          kind: 'EXCESS',
+          amount,
+        },
       });
     }
     excess = excess.minus(amount);
@@ -57,7 +77,9 @@ export async function resizePending(tx: Tx, actor: CurrentUser, target: PriceTar
   const id = target.id;
   if (
     !tx.orderRelocation ||
-    !(await tx.orderRelocation.findFirst({ where: { orderId: id, revokedAt: null, pendingMode: { not: null } } }))
+    !(await tx.orderRelocation.findFirst({
+      where: { orderId: id, revokedAt: null, pendingMode: { not: null } },
+    }))
   )
     return null;
   await lockOrderBalances(tx, [id]);

@@ -158,6 +158,7 @@ export async function readBook(
       customerId: true,
       usd: true,
       receiptNo: true,
+      createdBy: true,
       status: true,
       updatedAt: true,
       createdAt: true,
@@ -170,7 +171,8 @@ export async function readBook(
   const ids = { in: receipts.map((r) => r.id) };
   if (
     receipts.length &&
-    (await tx.receipt.count({ where: { id: ids, ...buildReceiptVisibilityWhere(owners) } })) !== receipts.length
+    (await tx.receipt.count({ where: { id: ids, ...buildReceiptVisibilityWhere(owners) } })) !==
+      receipts.length
   )
     denied();
   const details = {
@@ -243,12 +245,19 @@ export async function readBook(
   const payments = receipts.map((r) => {
     const uses = linked.filter((a) => a.funding.originalReceiptId === r.id && a.state === 'APPLIED');
     const attribution = parts.filter((p) => p.receiptId === r.id);
-    const used = r.status === 'SIGNING_PENDING' ? zero : r.funding ? addMoney(uses.map((a) => a.amount)) : r.usd;
-    const effective = attribution.filter((p) => !(r.funding && p.kind === 'PENDING_RETURN' && p.allocationId));
-    const excluded = addMoney(
-      effective.filter((p) => !p.relocationId && p.kind !== 'ORIGINAL').map((p) => p.amount),
+    const used =
+      r.status === 'SIGNING_PENDING' ? zero : r.funding ? addMoney(uses.map((a) => a.amount)) : r.usd;
+    const effective = attribution.filter(
+      (p) => !(r.funding && p.allocationId && ['EXCESS', 'UNMATCHED', 'PENDING_RETURN'].includes(p.kind)),
     );
-    const original = used.minus(addMoney(effective.filter((p) => p.kind !== 'ORIGINAL').map((p) => p.amount)));
+    const excluded = addMoney(
+      effective
+        .filter((p) => p.kind === 'EXCESS' || (!p.relocationId && p.kind !== 'ORIGINAL'))
+        .map((p) => p.amount),
+    );
+    const original = used.minus(
+      addMoney(effective.filter((p) => p.kind !== 'ORIGINAL').map((p) => p.amount)),
+    );
     // Older applications did not create a share. Only a direct, intact ticket
     // naming this exact proposed buyer can be reconciled without other evidence.
     const legacyTicket =
@@ -260,24 +269,25 @@ export async function readBook(
       !attribution.length &&
       !r.isDeposit &&
       original.gt(0);
-    if (
+    const ownershipConflict =
       original.lt(0) ||
       (!legacyTicket &&
         !r.funding &&
         original.gt(0) &&
         r.customerId !== customer.id &&
-        !addMoney(attribution.filter((p) => p.kind === 'ORIGINAL').map((p) => p.amount)).eq(original))
-    ) {
+        !addMoney(attribution.filter((p) => p.kind === 'ORIGINAL').map((p) => p.amount)).eq(original));
+    if (ownershipConflict) {
       if (!review) conflict('付款归属待核实 / Verify payment ownership');
       hold ||= 'OWNERSHIP';
     }
-    return { r, uses, attribution, used: used.minus(excluded), original, legacyTicket };
+    return { r, uses, attribution, used: used.minus(excluded), original, legacyTicket, ownershipConflict };
   });
   const paid = addMoney(payments.map((p) => p.used));
   const due = order.amount.minus(paid);
   const shares = portions(order, due);
   if (shares.some((s) => s.amount.lt(0) || s.paid.lt(0) || s.due.lt(0))) {
-    if (!review) conflict('请先处理历史多付或归属冲突 / Resolve legacy surplus or conflicting payments first');
+    if (!review)
+      conflict('请先处理历史多付或归属冲突 / Resolve legacy surplus or conflicting payments first');
     hold ||= 'SURPLUS';
   }
   const blocked = !!hold;
@@ -313,7 +323,9 @@ export async function readBook(
       eligible:
         original.gt(0) &&
         original.eq(used) &&
-        attribution.every((p) => p.kind === 'EXCESS' || p.kind === 'UNMATCHED' || p.kind === 'PENDING_RETURN'),
+        attribution.every(
+          (p) => p.kind === 'EXCESS' || p.kind === 'UNMATCHED' || p.kind === 'PENDING_RETURN',
+        ),
       marks: [
         ...(original.gt(0) ? [customer.mark] : []),
         ...new Set(attribution.filter((p) => p.relocationId).map((p) => mark(p.customerId))),

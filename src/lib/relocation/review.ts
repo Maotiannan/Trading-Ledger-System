@@ -12,7 +12,8 @@ export const approvedBy = (u: CurrentUser) => u.role === 'ADMIN' && [1, 2].inclu
 
 async function recipient(tx: Tx, user: CurrentUser, book: Book, stored: Stored) {
   const p = stored.proposal;
-  const id = p.kind === 'REVOKE' ? book.view.history.find((m) => m.id === p.moveId)?.customerId : p.customerId;
+  const id =
+    p.kind === 'REVOKE' ? book.view.history.find((m) => m.id === p.moveId)?.customerId : p.customerId;
   if (!id) denied();
   const result = await tx.customer.findFirst({
     where: { id, ...(await customerAccessWhere(user, tx)) },
@@ -109,7 +110,9 @@ export async function reviewContext(tx: Tx, user: CurrentUser, row: OrderRelocat
   const financial = ['PART', 'UNPAID', 'ALL'].includes(p.kind);
   const legacy = financial && !stored.baseline;
   if ((financial && !legacy && !move?.pendingMode) || (move && move.customerId !== target.id)) conflict();
-  const full = move ? move.pendingMode === 'FULL' : p.kind !== 'PART' || toDecimal(p.amount).eq(initial.before);
+  const full = move
+    ? move.pendingMode === 'FULL'
+    : p.kind !== 'PART' || toDecimal(p.amount).eq(initial.before);
   const original = book.shares[0];
   const recipientShare = book.shares.find((s) => s.customerId === target.id);
   const base = stored.baseline;
@@ -120,58 +123,93 @@ export async function reviewContext(tx: Tx, user: CurrentUser, row: OrderRelocat
     book.view.orderNo === (row.preview as { orderNo: string }).orderNo &&
     book.customer.mark === initial.originalMark &&
     book.order.relocations.every((m) => m.createdAt < row.createdAt);
-  const entries = book.payments.flatMap(({ r, uses, original: remaining, attribution, used, legacyTicket }) => {
-    if (
-      !financial ||
-      base?.receipts.includes(r.id) ||
-      used.lte(0) ||
-      (legacyKnown && r.createdAt < row.createdAt && p.kind !== 'ALL')
-    )
-      return [];
-    const own = move ? attribution.find((a) => a.relocationId === move.id && a.kind === 'PAYMENT') : null;
-    const fromOriginal =
-      remaining.gt(0) && (legacy || (r.customerId === book.customer.id && r.orderId === row.orderId));
-    if (!own && !fromOriginal) return [];
-    const direct =
-      !r.funding || (uses.length === 1 && !uses[0].planId && uses[0].funding.originalReceiptId === r.id);
-    const inherited = legacy && r.createdAt < row.createdAt;
-    const uncertain =
-      legacy &&
-      !legacyTicket &&
-      !(inherited && p.kind === 'ALL') &&
-      (!legacyKnown || r.createdAt.getTime() === row.createdAt.getTime() || !direct);
-    const laterPayment = legacy && !inherited && direct && r.orderId === row.orderId;
-    const editable = !!(
-      !legacyTicket &&
-      direct &&
-      r.orderId === row.orderId &&
-      (own
-        ? own.amount.eq(used) && !full
-        : fromOriginal &&
-          remaining.eq(used) &&
-          !attribution.some((a) => a.kind === 'ORIGINAL') &&
-          (!full || uncertain))
-    );
-    return [
-      {
-        id: r.id,
-        no: r.receiptNo,
-        amount: (own?.amount || remaining).toFixed(2),
-        from: own ? target.id : book.customer.id,
-        editable,
-        uncertain,
-        laterPayment,
-        defaultId: own || legacyTicket || (legacy && full && !uncertain) ? target.id : book.customer.id,
-      },
-    ];
-  });
+  const entries = book.payments.flatMap(
+    ({ r, uses, original: remaining, attribution, used, legacyTicket }) => {
+      if (
+        !financial ||
+        base?.receipts.includes(r.id) ||
+        used.lte(0) ||
+        (legacy && r.createdAt < row.createdAt && p.kind !== 'ALL')
+      )
+        return [];
+      const own = move ? attribution.find((a) => a.relocationId === move.id && a.kind === 'PAYMENT') : null;
+      const fromOriginal =
+        remaining.gt(0) && (legacy || (r.customerId === book.customer.id && r.orderId === row.orderId));
+      if (!own && !fromOriginal) return [];
+      const direct =
+        !r.funding || (uses.length === 1 && !uses[0].planId && uses[0].funding.originalReceiptId === r.id);
+      const inherited = legacy && r.createdAt < row.createdAt;
+      const uncertain =
+        legacy &&
+        !legacyTicket &&
+        !inherited &&
+        (!legacyKnown ||
+          r.createdAt.getTime() === row.createdAt.getTime() ||
+          !direct ||
+          r.customerId !== target.id);
+      const laterPayment = legacy && !inherited && direct && r.orderId === row.orderId;
+      const editable = !!(
+        !legacyTicket &&
+        direct &&
+        r.orderId === row.orderId &&
+        (own
+          ? own.amount.eq(used) && !full
+          : fromOriginal &&
+            remaining.eq(used) &&
+            !attribution.some((a) => a.kind === 'ORIGINAL') &&
+            (!full || uncertain))
+      );
+      return [
+        {
+          id: r.id,
+          no: r.receiptNo,
+          amount: (own?.amount || remaining).toFixed(2),
+          from: own ? target.id : book.customer.id,
+          editable,
+          uncertain,
+          laterPayment,
+          defaultId: own || legacyTicket || (legacy && full && !uncertain) ? target.id : book.customer.id,
+        },
+      ];
+    },
+  );
   const paid = addMoney(move?.payments.map((a) => a.amount) || []);
-  const refunds = move
-    ? move.payments.filter((a) => a.kind === 'PAYMENT')
-    : entries.filter((e) => e.laterPayment && e.defaultId === target.id && !e.uncertain);
-  const returned = addMoney(refunds.map((a) => a.amount));
+  const parts = book.order.attributedPayments;
+  const refunds = move ? parts.filter((a) => a.relocationId === move.id && a.kind !== 'INHERITED') : [];
+  // Older excess entries had no move link. Only a receipt allocated exclusively to this
+  // pending move proves its destination; never infer it from time, amount or MARK.
+  if (move)
+    for (const payment of book.payments) {
+      const paid = payment.attribution.filter((a) => a.kind === 'PAYMENT');
+      if (paid.length && paid.every((a) => a.relocationId === move.id)) {
+        refunds.push(
+          ...payment.attribution.filter(
+            (a) => !a.relocationId && a.kind === 'EXCESS' && a.customerId === move.customerId,
+          ),
+        );
+      }
+    }
+  const legacyReturns = entries.filter((e) => e.laterPayment && e.defaultId === target.id && !e.uncertain);
+  const returned = addMoney(move ? refunds.map((p) => p.amount) : legacyReturns.map((e) => e.amount));
+  const released =
+    move && move.amount.lt(initial.amount)
+      ? await tx.orderPaymentAttribution.aggregate({
+          where: {
+            orderId: row.orderId,
+            relocationId: move.id,
+            kind: 'REPRICE_RELEASED',
+            closedAt: { not: null },
+          },
+          _sum: { amount: true },
+        })
+      : null;
   const ownerChanged = owner.id !== row.requesterId;
   const reviewRevision = fingerprint([row.id, row.revision, book.revision, target, owner.id]);
+  const labelsChanged =
+    financial &&
+    (book.view.orderNo !== (row.preview as { orderNo: string }).orderNo ||
+      initial.originalMark !== book.customer.mark ||
+      target.mark !== (row.preview as { targetMark: string }).targetMark);
   const mismatch =
     (legacy &&
       (entries.some((e) => e.uncertain && !e.editable) ||
@@ -194,12 +232,40 @@ export async function reviewContext(tx: Tx, user: CurrentUser, row: OrderRelocat
   const hold =
     book.view.hold ||
     (staleRevoke ? 'REVOKED' : null) ||
-    (mismatch ? 'IDENTITY' : insufficient ? 'INSUFFICIENT' : null);
+    (mismatch || labelsChanged
+      ? 'IDENTITY'
+      : move?.amount.isZero()
+        ? 'ZERO'
+        : insufficient
+          ? 'INSUFFICIENT'
+          : null);
+  const canReject =
+    !financial ||
+    (!book.view.hold &&
+      (!base || (base.originalId === book.customer.id && base.invoiceId === book.order.invoiceId)) &&
+      !entries.some((e) => e.uncertain && !e.editable));
+  const problemReceipts = book.payments
+    .filter(
+      (payment) =>
+        payment.ownershipConflict ||
+        (move &&
+          refunds.some(
+            (a) =>
+              a.receiptId === payment.r.id &&
+              (payment.r.customerId !== target.id ||
+                a.customerId !== target.id ||
+                base?.receipts.includes(payment.r.id)),
+          )),
+    )
+    .map((p) => p.r.receiptNo || p.r.id);
   const current = {
     reviewRevision,
     canReview,
     financial,
-    returnCount: new Set(refunds.map((p) => ('receiptId' in p ? p.receiptId : p.id))).size,
+    canReject: canReject && problemReceipts.length === 0,
+    problemReceipts,
+    returnCount: move ? new Set(refunds.map((p) => p.receiptId)).size : legacyReturns.length,
+    orderNo: book.view.orderNo,
     ownerChanged,
     owner: owner.name,
     route: owner.route,
@@ -207,7 +273,7 @@ export async function reviewContext(tx: Tx, user: CurrentUser, row: OrderRelocat
     legacy,
     full,
     entries,
-    hold,
+    hold: problemReceipts.length ? 'OWNERSHIP' : hold,
     orderAmount: book.view.amount,
     currentDue: book.view.due,
     currentPaid: book.view.paid,
@@ -218,11 +284,12 @@ export async function reviewContext(tx: Tx, user: CurrentUser, row: OrderRelocat
     amount: move?.amount.toFixed(2) ?? initial.amount,
     applied: paid.toFixed(2),
     returned: returned.toFixed(2),
+    releasedAtReprice: (released?._sum.amount ?? zero).toFixed(2),
     originalDue: original.due.toFixed(2),
     targetDue: (recipientShare?.due || zero).toFixed(2),
     changed: !base || base.postRevision !== reviewRevision || !!hold,
   };
-  return { current, book, move, owner, stored, financial };
+  return { current, book, move, owner, stored, financial, refunds };
 }
 
 export type Review = Awaited<ReturnType<typeof reviewContext>>;

@@ -112,6 +112,8 @@ export async function resolveSources(tx: Tx, input: FinancialSnapshot, persist =
   return { snapshot, sources };
 }
 
+// Returned lots are spendable by explicit transfer, never by matching a prior source.
+export const returnedCreditPrefix = 'relocation-return-';
 export const creditInclude = {
   funding: { include: { receipt: true } }, allocations: { where: { state: { in: ['APPLIED', 'RESERVED'] as string[] } } },
 } as const;
@@ -128,6 +130,7 @@ export async function listGroupCandidates(tx: Tx, snapshot: FinancialSnapshot, g
   const orderIds = sources.flatMap(row => row.orderId ? [row.orderId] : []);
   const linked = await tx.mucontInvoiceGroup.findUnique({ where: { invoiceBatchId_billingGroupId: { invoiceBatchId: snapshot.invoiceBatchId, billingGroupId: group.billingGroupId } } });
   const credits = await tx.prepaymentCredit.findMany({ where: { customerId: group.muledgerCustomerId,
+    NOT: {id:{startsWith:returnedCreditPrefix}},
     OR: [{ sourceId: { in: sourceIds } }, { orderTrackerId: { in: trackerIds } },
       { funding: { originalOrderId: { in: orderIds }, originalCustomerId: group.muledgerCustomerId }, sourceId: null, orderTrackerId: null },
       // A later receipt may pay a combined invoice rather than a single original

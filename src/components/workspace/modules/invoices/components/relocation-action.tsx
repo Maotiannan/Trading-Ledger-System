@@ -434,7 +434,8 @@ function ReviewPanel({ r, tx, decide, busy }: { r: InboxRow; tx: Text; decide: D
     REVIEW: tx('请先处理收据或明细的修改、删除申请。', 'Resolve pending edits or deletions first.'),
     FROZEN: tx('资金已冻结，解除后可继续审批。', 'Resume after the funds are released.'),
     TRANSFER: tx('请先核对关联的余额转移。', 'Review related balance transfers first.'),
-    IDENTITY: tx('需要核对原订单及付款客户身份。', 'Verify the order and payer identities.'),
+    IDENTITY: tx('订单或客户标识已变化，不能批准。请核对原申请与当前记录。', 'Order or customer changed. Compare the original and current identities before closing.'),
+    ZERO: tx('当前份额已为零，请拒绝并结束本申请。', 'Nothing left to transfer. Reject to close this request.'),
     SURPLUS: tx('历史多付或分配冲突，请先核对收据。', 'Review historical surplus or conflicting allocations.'),
     REVOKED: tx('此份额已撤销。', 'This share has already been revoked.'),
     OWNERSHIP: tx('请核对付款归属后继续。', 'Verify payment ownership before proceeding.'),
@@ -477,7 +478,7 @@ function ReviewPanel({ r, tx, decide, busy }: { r: InboxRow; tx: Text; decide: D
           ' · $' +
           (refundCents / 100).toFixed(2) +
           '\n' +
-          tx('款项将进入未匹配池，原欠款恢复至 ', 'Payments will become unmatched. Debt returns to ') +
+          tx('款项将转入付款客户的预付款池，不自动抵扣其他欠款。原欠款恢复至 ', 'Credit returns to the payer’s deposit pool without settling other debts. Debt returns to ') +
           r.originalMark,
       )
     )
@@ -573,16 +574,26 @@ function ReviewPanel({ r, tx, decide, busy }: { r: InboxRow; tx: Text; decide: D
           </div>
         </div>
       )}
+      {cents(r.releasedAtReprice ?? '0.00') > 0 && (
+        <p>{r.targetMark} · {tx('改价时已释放，不重复退回', 'Released at repricing, not returned again')}: ${r.releasedAtReprice}</p>
+      )}
+      {refundCents > 0 && !unconfirmed && r.canReject && (
+        <p>{tx('拒绝后转入预付款池', 'Return to deposit pool on rejection')}: {r.targetMark} · {dollars(refundCents)}</p>
+      )}
       {(r.hold || overflow) && (
         <p role="alert" className="text-destructive">
           {r.hold ? reasons[r.hold] : tx('分配金额超过可用份额', 'Payment exceeds available share')}
+          {r.hold === 'IDENTITY' && <span className="block">
+            {p.orderNo} / {p.originalMark} / {p.targetMark} → {r.orderNo} / {r.originalMark} / {r.targetMark}
+          </span>}
+          {!!r.problemReceipts?.length && <span className="block">{tx('需核实收据', 'Verify receipts')}: {r.problemReceipts.join(', ')}</span>}
         </p>
       )}
       {r.canReview && (
         <div className="flex flex-wrap justify-end gap-2">
           <Button
             className="min-h-11"
-            disabled={busy || (r.legacy && unconfirmed) || (!!r.hold && r.hold !== 'INSUFFICIENT' && r.financial)}
+            disabled={busy || (r.legacy && unconfirmed) || !r.canReject}
             variant="outline"
             onClick={reject}
           >

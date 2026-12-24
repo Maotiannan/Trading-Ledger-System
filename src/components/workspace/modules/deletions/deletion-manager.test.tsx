@@ -159,7 +159,7 @@ describe('DeletionManager approval pagination', () => {
     (relocationApi as jest.Mock).mockResolvedValueOnce({ success: true, data: [{
       requestId: 'move-01', preview, requester: 'Demo', createdAt: '2026-12-01', changed:true, financial:true, originalMark:'OLD',targetMark:'NEW',reviewRevision:'live',orderAmount:'50.00',currentPaid:'10.00',
       amount:'25.00',applied:'10.00',targetDue:'15.00',originalDue:'25.00',currentDue:'40.00',entries:[{no:'R-01',id:'r1',amount:'10.00',from:'B',defaultId:'B'}],
-      targetId:'B',originalId:'A',canReview:true,returned:'10.00',returnCount:1,
+      targetId:'B',originalId:'A',canReview:true,canReject:true,returned:'10.00',returnCount:1,
     }] }).mockResolvedValueOnce({ success: true, data: { status: 'REJECTED' } }).mockResolvedValueOnce({success:true,data:[]});
     render(<DeletionManager />);
     await act(async () => { jest.runOnlyPendingTimers(); });
@@ -173,6 +173,7 @@ describe('DeletionManager approval pagination', () => {
     const confirmation=jest.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
     fireEvent.click(section.getByRole('button',{name:'拒绝'}));
     expect(confirmation).toHaveBeenCalledWith(expect.stringContaining('NEW · 1 笔收款 · $10.00'));
+    expect(confirmation).toHaveBeenCalledWith(expect.stringContaining('预付款池，不自动抵扣其他欠款'));
     expect(header).toHaveTextContent('1');
     await act(async () => { fireEvent.click(section.getByRole('button', { name: '拒绝' })); });
     confirmation.mockRestore();

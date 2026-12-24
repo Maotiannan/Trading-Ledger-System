@@ -59,14 +59,32 @@ async function load(tx: DbTransactionClient, key: string) {
   const users = await tx.user.findMany({select:collaborationSelect});
   const scope = collaborationScope(users, intent.actorId);
   if (!scope || result.version !== scope.snapshot.sessionVersion) throw new StaffUnauthorized();
-  return { ...scope, users };
+  return { ...scope, users, expiresAt:new Date(result.expires).toISOString() };
 }
 
 // Only called after MuCont service authentication. Never mint a Cont session here.
 export async function confirmCollaboration(request: NextRequest) {
-  z.strictObject({}).parse(await input(request));
+  const {purpose} = z.strictObject({purpose:z.literal('declaration-materials.v1').optional()}).parse(await input(request));
   return runInTransaction(async tx => {
-    const { snapshot, users } = await load(tx, sessionId(request));
+    const { snapshot, users, expiresAt } = await load(tx, sessionId(request));
+    if (purpose) {
+      if (snapshot.principalType !== 'INTERNAL') throw new StaffDenied();
+      const staff = snapshot.contAccess ? staffSnapshot(users.map(representsStaff), snapshot.userId) : null;
+      if (snapshot.contAccess && !staff) throw new StaffDenied();
+      const canReadDocuments = staff?.features.includes('invoice.read') ?? false;
+      // W authorizes the documents module. This projection proves identity and product scope only.
+      return {
+        version:'collaboration.declaration.v1', userId:snapshot.userId, principalType:snapshot.principalType,
+        active:snapshot.active, collaborationAccess:snapshot.collaborationAccess, sessionVersion:snapshot.sessionVersion,
+        directoryRevision:snapshot.directoryRevision, expiresAt, contAccess:snapshot.contAccess,
+        productScope:staff ? {
+          role:staff.role, level:staff.level, branchId:staff.branchId, ownerVisibleIds:staff.ownerVisibleIds,
+          ancestorIds:staff.ancestorIds, branchIdsByOwner:staff.branchIdsByOwner, visibility:staff.visibility.product,
+          canRead:staff.features.includes('product.read'), canReadDocuments,
+          canWriteDocuments:canReadDocuments && staff.features.includes('invoice.write'),
+        } : null,
+      };
+    }
     if (!snapshot.contAccess || snapshot.principalType !== 'INTERNAL') {
       return {...snapshot, contStaff:null, customerIds:[]};
     }

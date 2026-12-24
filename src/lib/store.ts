@@ -38,6 +38,7 @@ export interface User {
   ledgerAccess?: boolean;
   collaborationExplicit?: boolean;
   collaborationFactory?: boolean;
+  passwordUpgradePending?: boolean;
   contAccess?: boolean;
   sessionVersion?: number;
 }
@@ -81,6 +82,7 @@ export interface Invoice {
 }
 
 export interface Receipt {
+  returnedDeposits?:import('./relocation/return-history').ReturnHistory[];
   pendingRelocation?:boolean;
   invoiceCancelled?: boolean;
   id: string;

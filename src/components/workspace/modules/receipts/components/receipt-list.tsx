@@ -2,6 +2,7 @@
 
 import styles from '../../shared/compact-list.module.css';
 import { ListMore } from '../../shared/list-more';
+import { ReturnedDeposit } from '../../shared/returned-deposit';
 import { SheetClose } from '@/components/ui/sheet';
 
 import { canEditReceiptStatus } from '@/lib/ledger-action-policy';
@@ -192,7 +193,12 @@ export function ReceiptList({
               );
               return (
               <TableRow data-record={receipt.id} key={receipt.id} className={receipt.needsCustomerFix ? 'bg-red-50 dark:bg-red-950/40' : ''}>
-                <TableCell className={styles.number}>{receipt.receiptNo || '-'}{receipt.pendingRelocation&&<span className="block text-xs font-medium text-amber-900 dark:text-amber-300">{tx('转移审批中','Pending approval')}</span>}</TableCell>
+                <TableCell className={styles.number}>{receipt.receiptNo || '-'}{receipt.pendingRelocation&&<span className="block text-xs font-medium text-amber-900 dark:text-amber-300">{tx('转移审批中','Pending approval')}</span>}
+                  {!!receipt.returnedDeposits?.length && <>
+                    <span className={styles.desktop}>{receipt.returnedDeposits.map((event,i)=><ReturnedDeposit key={i} event={event} tx={tx}/>)}</span>
+                    <span className={styles.mobile + ' block text-xs text-teal-900 dark:text-teal-200'}>{tx('已退预付款池','Returned to pool')}</span>
+                  </>}
+                </TableCell>
                 <TableCell className={styles.order}>
                   {formatOrderNameDisplay(receipt.orderNo)}
                   {receipt.needsCustomerFix && <div className="text-xs text-red-500">{tx('请修复客户信息', 'Please fix customer information')}</div>}
@@ -235,6 +241,7 @@ export function ReceiptList({
                       <dt className="text-muted-foreground">{tx('付款人', 'Payer')}</dt><dd>{payer}</dd>
                     </dl>
                     {transferDetails}
+                    {receipt.returnedDeposits?.map((event,i)=><ReturnedDeposit key={i} event={event} tx={tx}/>)}
                     {actions(true)}
                   </ListMore>
                 </td>

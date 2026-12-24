@@ -1,6 +1,8 @@
 import {staffSessionId} from '@/lib/staff/session';
-import { randomBytes, randomUUID } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { randomBytes, randomUUID, scryptSync } from 'node:crypto';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import type { Writable } from 'node:stream';
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -174,3 +176,90 @@ test('collaboration sessions last 30 days with live expiry and no sliding renewa
   await call('introspect',{},401,headers(session));
   await call('collaborationIntrospect',{},401,headers(session),true);
 });
+
+test('approved collaboration import keeps existing grants and authenticates both password lengths centrally',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'collaboration-preserve-'));
+  const accounts=['admin','editor','admin','editor'].map((role,i)=>({
+    role,localId:randomUUID(),username:'legacy-'+i+'-'+key,active:true,modules:[],
+  }));
+  const decisions=accounts.map(({localId,username,role},i)=>({
+    localId,displayName:username,shared:false,principalType:'INTERNAL',
+    ...(role==='admin'?{existingUserId:i===0?key:manager,preserveAccessSource:true}:
+      {parentId:key,credentialMode:'W_SCRYPT_V1'}),
+  }));
+  const data={operatorId:key,accounts,decisions};
+  const secrets=[randomUUID(),'綜'.repeat(25)+randomUUID()];
+  const editors=[accounts[1],accounts[3]];
+  const packet={version:'collaboration.password-transfer.v1',accounts:editors.map(({localId,username},i)=>{
+    const saltHex=randomBytes(16).toString('hex');
+    return {localId,username,saltHex,digestHex:scryptSync(secrets[i],saltHex,64).toString('hex')};
+  })};
+  const clean=(value:string)=>expect([...secrets,...packet.accounts.flatMap(a=>[a.saltHex,a.digestHex])]
+    .some(s=>value.includes(s))).toBe(false);
+  const run=async(code:number,revision?:string,material?:unknown,manifest:unknown=data)=>{
+    const input=join(dir,randomUUID()),output=join(dir,randomUUID());
+    writeFileSync(input,JSON.stringify(manifest),{mode:0o600});
+    const child=spawn(process.execPath,['scripts/collaboration-identities.mjs',revision?'apply':'preview',
+      input,output,...(revision?[revision]:[])],{stdio:['ignore','pipe','pipe',material?'pipe':'ignore']});
+    const ended=once(child,'close');
+    let log='';
+    for(const stream of [child.stdout,child.stderr]) stream?.on('data',b=>{log+=b;});
+    if(material) (child.stdio[3] as Writable).end(JSON.stringify(material));
+    expect((await ended)[0]).toBe(code);
+    clean(log);
+    if(code===1) return;
+    const result=readFileSync(output,'utf8');
+    clean(result);
+    return JSON.parse(result);
+  };
+  const lookup=(i:number)=>db.user.findUniqueOrThrow({where:{email:editors[i].username}});
+  const signIn=(i:number,value=secrets[i],status=200)=>call('login',{username:editors[i].username,password:value},status);
+  try {
+    const invalid=decisions.map((d,i)=>i===3?{...d,credentialMode:undefined}:d);
+    await run(2,undefined,undefined,{...data,decisions:invalid});
+    const ready=await run(0);
+    expect(ready.status).toBe('READY');
+    expect(ready.rows.map((r:{firstReset:boolean,explicitAfter:boolean})=>[r.firstReset,r.explicitAfter]))
+      .toEqual([[false,false],[false,true],[false,false],[false,true]]);
+    await run(1,ready.revision);
+    await run(1,ready.revision,{...packet,accounts:[packet.accounts[0],packet.accounts[0]]});
+    await run(1,ready.revision,{...packet,accounts:packet.accounts.map(r=>({...r,username:'other'}))});
+    expect(await db.user.count({where:{collaborationLegacyId:{in:accounts.map(x=>x.localId)}}})).toBe(0);
+    const links=await run(0,ready.revision,packet);
+    expect(links).toHaveLength(4);
+    for(const i of [0,2]){
+      const {snapshot}=await login(accounts[i].username);
+      expect(snapshot).toMatchObject({userId:i===0?key:manager,collaborationExplicit:false,contAccess:true});
+    }
+    const ids=links.map((r:{staffId:string})=>r.staffId);
+    const audit=await db.auditLog.findMany({where:{targetId:{in:ids},action:'collaboration.identity.bound'}});
+    expect(audit).toHaveLength(4);
+    clean(JSON.stringify([audit,await db.mutationIntent.findFirstOrThrow({where:{fingerprint:ready.revision}})]));
+    await signIn(0,randomUUID(),401);
+    await signIn(1,secrets[1].slice(0,-1),401);
+    for(const i of [0,1]){
+      expect((await lookup(i)).password.startsWith('w1:')).toBe(true);
+      const {snapshot,session}=await signIn(i);
+      expect(snapshot).toMatchObject({ledgerAccess:false,contAccess:false,level:4,parentId:key,collaborationExplicit:true});
+      expect(await proof(session)).toMatchObject({customerIds:[],contStaff:null});
+      const credentials={email:editors[i].username,password:secrets[i]};
+      await call('login',credentials,i===0?403:401,{},true);
+      const res=await callL(new NextRequest('https://ledger.example.test/api/auth',{method:'POST',
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'login',...credentials})}));
+      expect(res.status).toBe(401);
+    }
+    expect((await lookup(0)).password.startsWith('$2')).toBe(true);
+    expect((await lookup(1)).password.startsWith('w1:')).toBe(true);
+    const {session}=await signIn(1);
+    const next=randomUUID();
+    await call('password',{oldPassword:secrets[1],newPassword:next},200,headers(session));
+    await call('introspect',{},401,headers(session));
+    expect((await lookup(1)).password.startsWith('$2')).toBe(true);
+    expect(await run(0,ready.revision)).toEqual(links);
+    await signIn(0);
+    await signIn(1,secrets[1],401);
+    await signIn(1,next);
+    await deleteManagedUser(root,(await lookup(1)).id);
+    await signIn(1,next,401);
+  } finally {rmSync(dir,{recursive:true,force:true});}
+},45000);

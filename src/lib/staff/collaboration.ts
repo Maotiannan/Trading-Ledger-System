@@ -14,6 +14,7 @@ import { StaffUnauthorized } from './credentials';
 import { StaffDenied, staffSessionId } from './session';
 import { allowsRead, staffSnapshot } from './policy';
 import { collaborationScope, collaborationSelect, personView, representsStaff, canHandOver } from './collaboration-policy';
+import { importedPrefix, importScopeSelect, isImportedEditor, verifyImportedPassword } from './collaboration-password';
 
 const kind = 'collaboration.session.v1';
 const createKind = 'collaboration.create.v1';
@@ -82,18 +83,29 @@ export async function confirmCollaboration(request: NextRequest) {
 async function login(request: NextRequest, body: unknown) {
   const {username,password} = z.strictObject({username:id,password:z.string().min(1)}).parse(body);
   const matches = await db.user.findMany({
-    where:{OR:[{email:username},{collaborationLogin:username}]},select:{id:true,email:true},take:2,
+    where:{OR:[{email:username},{collaborationLogin:username}]},
+    select:{id:true,email:true,password:true,sessionVersion:true,...importScopeSelect},take:2,
   });
   const match = matches.length === 1 ? matches[0] : null;
   const staffKey = 'collaboration:' + digest(match?.id ?? username.normalize('NFKC').toLowerCase());
   await enforceRateLimit('login',request,{staffKey});
-  const user = await validateUser(match?.email ?? username,password);
+  const imported = match?.password.startsWith(importedPrefix) ? match : null;
+  if (imported && !await verifyImportedPassword(imported,password)) throw new StaffUnauthorized();
+  const user = imported ?? await validateUser(match?.email ?? username,password);
   if (!user || user.id !== match?.id) throw new StaffUnauthorized();
+  // At the bcrypt boundary an appended suffix could become indistinguishable.
+  const upgrade = imported && Buffer.byteLength(password) < 72 ? await hashPassword(password) : null;
   return runInTransaction(async tx => {
     await tx.$queryRaw`SELECT id FROM User WHERE id = ${user.id} FOR UPDATE`;
     const scope = collaborationScope(await tx.user.findMany({select:collaborationSelect}),user.id);
     if (!scope) throw new StaffDenied();
     if (scope.actor.sessionVersion !== user.sessionVersion) throw new StaffUnauthorized();
+    if (imported) {
+      const live = await tx.user.findUnique({where:{id:user.id},select:{password:true}});
+      if (!isImportedEditor(scope.actor) || scope.actor.collaborationLegacyId !== imported.collaborationLegacyId ||
+          scope.actor.email !== imported.email || live?.password !== imported.password) throw new StaffUnauthorized();
+      if (upgrade) await tx.user.update({where:{id:user.id},data:{password:upgrade},select:{id:true}});
+    }
     const session = randomBytes(32).toString('base64url');
     const expires = Date.now() + 30 * 86400000;
     await tx.mutationIntent.create({data:{
@@ -159,7 +171,7 @@ export async function collaborationAction(request: NextRequest, action: string) 
       await tx.$queryRaw`SELECT id FROM User WHERE id = ${actor.id} FOR UPDATE`;
       await tx.$queryRaw`SELECT id FROM MutationIntent WHERE id = ${key} FOR UPDATE`;
       if ((await load(tx,key)).actor.id !== actor.id) throw new StaffUnauthorized();
-    });
+    }, 'collaboration');
     return {success:true};
   }
   return runInTransaction(async tx=>{

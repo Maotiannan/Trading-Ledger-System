@@ -15,6 +15,7 @@ import {
 jest.mock('@/lib/db', () => ({
   db: (() => {
     const mockedDb: Record<string, unknown> = {
+    $queryRaw: jest.fn(),
     user: { findMany: async () => [
       { id: 'admin-1', role: 'ADMIN', level: 1, ledgerAccess: true },
       { id: 'sales-1', role: 'SALES', level: 3, parentId: 'admin-1', ledgerAccess: true },
@@ -94,6 +95,7 @@ function makeUser(overrides: Partial<{
 }
 
 const mockDb = db as unknown as {
+  $queryRaw: jest.Mock;
   $transaction: jest.Mock;
   customer: { findFirst: jest.Mock; findMany: jest.Mock };
   order: { findUnique: jest.Mock };
@@ -114,10 +116,17 @@ const mockRecordAuditEvent = recordAuditEvent as jest.Mock;
 const mockFindOrderIdByNoOrAlias = findOrderIdByNoOrAlias as jest.Mock;
 const mockGetHierarchyScope = getHierarchyScope as jest.Mock;
 const mockGetSystemSettingsWithDefaults = getSystemSettingsWithDefaults as jest.Mock;
+const syncSource = { provider: 'MU_CONTRACT' };
+const manualRows = [
+  { externalSourceLinks: { none: syncSource } },
+  { id: { in: [] }, externalSourceLinks: { some: { ...syncSource, linkMode: 'MANUAL_ATTACHED' } } },
+];
+const visibleOwners = { in: ['sales-1', 'user-1'] };
 
 describe('order-tracker-service', () => {
   beforeEach(() => {
     jest.resetAllMocks();
+    mockDb.$queryRaw.mockResolvedValue([]);
     mockDb.$transaction.mockImplementation(async (callback: (tx: typeof mockDb) => Promise<unknown>) => (
       callback(mockDb)
     ));
@@ -148,7 +157,7 @@ describe('order-tracker-service', () => {
     await expect(deleteOrderTracker(makeUser({ role: UserRole.ADMIN }), 'outside-scope')).rejects.toMatchObject({ status: 404 });
     expect(mockDb.orderTracker.findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: { AND: [{ id: 'outside-scope' }, expect.objectContaining({ OR: expect.arrayContaining([
-        { customer: { ownerId: { in: ['sales-1', 'user-1'] } } },
+        { customer: { ownerId: visibleOwners }, OR: manualRows },
       ]) })] },
     }));
     expect(mockDb.orderTracker.updateMany).not.toHaveBeenCalled();
@@ -163,7 +172,7 @@ describe('order-tracker-service', () => {
     expect(result.data.id).toBe('tracker-1');
     expect(mockDb.$transaction).toHaveBeenCalledTimes(1);
     expect(mockDb.orderTracker.updateMany).toHaveBeenCalledWith({
-      where: { id: 'tracker-1', archivedAt: null },
+      where: { id: 'tracker-1', archivedAt: null, AND: mockDb.orderTracker.findFirst.mock.calls[0][0].where.AND[1] },
       data: { archivedAt: expect.any(Date), archiveReason: 'ADMIN_DELETED',
         normalizedOrderNo: '__archived__:admin:tracker-1', updatedBy: 'sales-1' },
     });
@@ -199,6 +208,13 @@ describe('order-tracker-service', () => {
     await expect(updateOrderTracker(makeUser({ role: UserRole.ADMIN }), 'tracker-1', { piStatus: 'false' }))
       .rejects.toMatchObject({ status: 400 });
     expect(mockDb.orderTracker.update).not.toHaveBeenCalled();
+  });
+
+  it('does not return the stored order number in a duplicate error', async () => {
+    mockDb.orderTracker.findFirst.mockResolvedValueOnce({ id: 'hidden', orderNo: 'Ab-01' });
+    const result = createOrderTracker(makeUser(), { orderNo: 'AB-01' });
+    await expect(result).rejects.toMatchObject({ status: 409 });
+    await expect(result).rejects.not.toHaveProperty('detail.existingOrderNo');
   });
 
   it('allows creating an Orders-page record even when the order already exists in finance orders or aliases', async () => {
@@ -413,11 +429,11 @@ describe('order-tracker-service', () => {
     }));
   });
 
-  it('excludes archived rows and allows ADMIN to see unresolved synchronized rows', async () => {
+  it('retains unassigned automatic PIs for a level-one root admin and excludes archives', async () => {
     mockDb.orderTracker.findMany.mockResolvedValueOnce([]);
     mockDb.receipt.findMany.mockResolvedValueOnce([]);
 
-    await listOrderTrackers(makeUser({ id: 'admin-1', role: UserRole.ADMIN }), {});
+    await listOrderTrackers(makeUser({ id: 'admin-1', role: UserRole.ADMIN, level: 1, parentId: null }), {});
 
     expect(mockDb.orderTracker.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
@@ -425,14 +441,7 @@ describe('order-tracker-service', () => {
           { archivedAt: null },
           expect.objectContaining({
             OR: expect.arrayContaining([
-              expect.objectContaining({
-                externalSourceLinks: {
-                  some: expect.objectContaining({
-                    provider: 'MU_CONTRACT',
-                    customerMatchStatus: { not: 'MATCHED' },
-                  }),
-                },
-              }),
+              { managedById: null, id: { notIn: [] }, externalSourceLinks: { some: syncSource } },
             ]),
           }),
         ]),
@@ -440,16 +449,26 @@ describe('order-tracker-service', () => {
     }));
   });
 
-  it('does not add the global unresolved-source visibility path for SALES', async () => {
-    mockDb.orderTracker.findMany.mockResolvedValueOnce([]);
-    mockDb.receipt.findMany.mockResolvedValueOnce([]);
+  it.each([[UserRole.ADMIN, 2], [UserRole.SALES, 3], [UserRole.USER, 4]] as const)(
+    'does not give %s global PI visibility or use a sync creator as owner', async (role, level) => {
+      mockDb.orderTracker.findMany.mockResolvedValueOnce([]);
+      mockDb.receipt.findMany.mockResolvedValueOnce([]);
 
-    await listOrderTrackers(makeUser(), {});
+      await listOrderTrackers(makeUser({ role, level }), {});
 
-    const where = mockDb.orderTracker.findMany.mock.calls[0][0].where;
-    expect(JSON.stringify(where)).not.toContain('externalSourceLinks');
-    expect(JSON.stringify(where)).toContain('archivedAt');
-  });
+      const where = mockDb.orderTracker.findMany.mock.calls[0][0].where;
+      expect(where.AND[0]).toEqual({ archivedAt: null });
+      expect(where.AND[1].OR).toEqual([
+        { OR: [
+          { managedById: visibleOwners },
+          expect.objectContaining({ managedById: null, createdBy: visibleOwners, OR: manualRows }),
+        ] },
+        { customer: { ownerId: visibleOwners }, OR: manualRows },
+        { managedById: null, id: { notIn: [] }, customer: { ownerId: visibleOwners }, needsCustomerFix: false,
+          externalSourceLinks: { some: { ...syncSource, customerMatchStatus: 'MATCHED' } } },
+      ]);
+    },
+  );
 
   it('serializes synchronized PI metadata and an open source conflict without N+1 queries', async () => {
     const piCreatedAt = new Date('2026-07-18T00:30:00.000Z');
@@ -500,7 +519,7 @@ describe('order-tracker-service', () => {
     expect(mockDb.integrationSyncConflict.findMany).toHaveBeenCalledTimes(1);
   });
 
-  it('allows only ADMIN to see direct resolution on unmatched synchronized rows', async () => {
+  it('lets the root admin resolve an unmatched automatic row without a business owner', async () => {
     mockDb.orderTracker.findMany.mockResolvedValueOnce([{
       id: 'tracker-unmatched',
       orderNo: 'AB-12',
@@ -523,6 +542,7 @@ describe('order-tracker-service', () => {
       customer: null,
       externalSourceLinks: [{
         externalId: 'pi-1',
+        linkMode: 'SYNC_CREATED',
         active: true,
         customerMatchStatus: 'UNMATCHED',
       }],
@@ -530,7 +550,7 @@ describe('order-tracker-service', () => {
     mockDb.receipt.findMany.mockResolvedValueOnce([]);
 
     const result = await listOrderTrackers(
-      makeUser({ id: 'admin-1', role: UserRole.ADMIN }),
+      makeUser({ id: 'admin-1', role: UserRole.ADMIN, level: 1, parentId: null }),
       {},
     );
 
@@ -575,7 +595,7 @@ describe('order-tracker-service', () => {
     });
 
     expect(mockDb.orderTracker.update).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 'tracker-1', archivedAt: null },
+      where: { id: 'tracker-1', archivedAt: null, AND: mockDb.orderTracker.findUnique.mock.calls[0][0].where.AND },
       data: expect.objectContaining({
         status: 'Confirmed',
         remark: 'Customer confirmed',
@@ -653,7 +673,7 @@ describe('order-tracker-service', () => {
     );
 
     expect(mockDb.orderTracker.update).toHaveBeenCalledWith({
-      where: { id: 'tracker-1' },
+      where: { id: 'tracker-1', archivedAt: null, AND: mockDb.orderTracker.findUnique.mock.calls[0][0].where.AND },
       data: {
         customerId: 'customer-2',
         customerMark: 'AB',
@@ -666,7 +686,7 @@ describe('order-tracker-service', () => {
     });
     expect(mockDb.orderTracker.update.mock.calls[0][0].data).not.toHaveProperty('financeOrderId');
     expect(mockDb.externalOrderSourceLink.update).toHaveBeenCalledWith({
-      where: { id: 'source-link-1' },
+      where: { id: 'source-link-1', orderTrackerId: 'tracker-1', customerMatchStatus: 'CONFLICT' },
       data: {
         customerMatchStatus: 'MATCHED',
         humanEditedAt: expect.any(Date),

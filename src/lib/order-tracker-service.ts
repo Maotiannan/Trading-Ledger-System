@@ -23,7 +23,9 @@ import { serializeOrderTokens } from '@/lib/tokenizer';
 import { runInTransaction } from '@/lib/transaction';
 import { getHierarchyScope } from '@/lib/user-hierarchy';
 import { MU_CONTRACT_PROVIDER } from '@/lib/integrations/mu-contract-constants';
-import { ORDER_TRACKER_ADMIN_DELETE_REASON } from '@/lib/order-tracker-lifecycle';
+import {
+  manualAttachments, manualTrackerWhere, ORDER_TRACKER_ADMIN_DELETE_REASON, piSource, trackerCustodyWhere,
+} from '@/lib/order-tracker-lifecycle';
 
 const DEFAULT_ORDER_TRACKER_STATUS = 'In progress';
 const DEFAULT_STATUS_OPTIONS = [DEFAULT_ORDER_TRACKER_STATUS, 'Confirmed', 'Canceled'];
@@ -85,27 +87,37 @@ function normalizeTrackerOrderNo(value: string): string {
   return normalizeOrderIdentifier(value);
 }
 
+function isRoot(user: CurrentUser) {
+  return user.role === UserRole.ADMIN && user.level === 1 && user.parentId === null;
+}
+
 function buildTrackerVisibilityWhere(
-  ownerIds: string[],
-  role: UserRole,
+  ownerIds: string[], user: CurrentUser, attachments: ReadonlySet<string>,
 ): Prisma.OrderTrackerWhereInput {
-  const scopedRows: Prisma.OrderTrackerWhereInput[] = [
-    managedOwnershipWhere(ownerIds),
-    { customer: { ownerId: { in: ownerIds } } },
-  ];
-  if (role === UserRole.ADMIN) {
-    scopedRows.push({
-      externalSourceLinks: {
-        some: {
-          provider: MU_CONTRACT_PROVIDER,
-          customerMatchStatus: { not: ExternalCustomerMatchStatus.MATCHED },
-        },
-      },
-    });
-  }
-  return { OR: scopedRows, AND: [{ OR: [
-    {financeOrderId:null}, {financeOrder:{billingKey:''}}, managedOwnershipWhere(ownerIds),
-  ] }] };
+  const customer = { ownerId: { in: ownerIds } };
+  // PI v1 carries no employee identity. Without explicit custody a confirmed
+  // customer is the only branch evidence; unknowns stay with the root admin.
+  const implicitPi: Prisma.OrderTrackerWhereInput = isRoot(user)
+    ? { externalSourceLinks: { some: piSource } }
+    : { customer, needsCustomerFix: false,
+        externalSourceLinks: { some: { ...piSource, customerMatchStatus: 'MATCHED' } } };
+  const ordinaryFinance = [{ financeOrderId: null }, { financeOrder: { billingKey: '' } }];
+  return {
+    OR: [
+      trackerCustodyWhere(ownerIds, attachments),
+      { customer, ...manualTrackerWhere(attachments) },
+      { managedById: null, id: { notIn: [...attachments] }, ...implicitPi },
+    ],
+    AND: [
+      // A V3 order can have a different owner than the tracker or customer.
+      { OR: [...ordinaryFinance, { financeOrder: managedOwnershipWhere(ownerIds) }] },
+      { OR: [
+        // Prisma emits LIKE for startsWith; the reserved underscores are literal.
+        { NOT: { normalizedOrderNo: { startsWith: '\\_\\_billing\\_\\_:' } }, OR: ordinaryFinance },
+        managedOwnershipWhere(ownerIds),
+      ] },
+    ],
+  };
 }
 
 async function loadHierarchy(currentUser: CurrentUser) {
@@ -126,35 +138,12 @@ function sanitizeStatus(value: unknown, options: string[], fallback = DEFAULT_OR
   return status;
 }
 
-function canEditBaseFields(
-  currentUser: CurrentUser,
-  scope: Awaited<ReturnType<typeof loadHierarchy>>,
-  target: { normalizedOrderNo?:string; createdBy: string; managedById?: string | null; customer?: { ownerId: string } | null },
-): boolean {
-  if ((target.managedById || target.createdBy) === currentUser.id) return true;
-  if (scope.ownerVisibleIds.has(target.managedById || target.createdBy)) return true;
-  if (!target.normalizedOrderNo?.startsWith('__billing__:') && target.customer?.ownerId && scope.ownerVisibleIds.has(target.customer.ownerId)) return true;
-  return false;
-}
-
-function canEditAdminFields(
-  currentUser: CurrentUser,
-  scope: Awaited<ReturnType<typeof loadHierarchy>>,
-  target: { normalizedOrderNo?:string; createdBy: string; managedById?: string | null; customer?: { ownerId: string } | null },
-): boolean {
-  if (currentUser.role !== UserRole.ADMIN) return false;
-  if ((target.managedById || target.createdBy) === currentUser.id) return true;
-  if (scope.ownerVisibleIds.has(target.managedById || target.createdBy)) return true;
-  if (!target.normalizedOrderNo?.startsWith('__billing__:') && target.customer?.ownerId && scope.ownerVisibleIds.has(target.customer.ownerId)) return true;
-  return false;
-}
-
 function serializeTracker(
   row: Record<string, unknown>,
   depositAmount: number,
   currentUser: CurrentUser,
-  baseEditable: boolean,
-  adminEditable: boolean,
+  ownerIds: ReadonlySet<string>,
+  attachments: ReadonlySet<string>,
   conflictingSourcePiIds: ReadonlySet<string>,
 ) {
   const externalSourceLinks = Array.isArray(row.externalSourceLinks)
@@ -163,7 +152,7 @@ function serializeTracker(
   const source = externalSourceLinks[0] || null;
   const { externalSourceLinks: _hiddenSourceLinks, ...publicRow } = row;
   const customer = row.customer && typeof row.customer === 'object'
-    ? row.customer as { mark: string | null }
+    ? row.customer as { mark: string | null; ownerId: string }
     : null;
   const financeOrder = row.financeOrder && typeof row.financeOrder === 'object'
     ? row.financeOrder as Record<string, unknown>
@@ -172,7 +161,12 @@ function serializeTracker(
     ? financeOrder.invoice as Record<string, unknown>
     : null;
   const moved=financeOrder?.relocations as {customer:{mark:string}}[]|undefined;
-  const canResolveSourceCustomer = currentUser.role === UserRole.ADMIN && adminEditable
+  const isAutomatic = source && !(source.linkMode === 'MANUAL_ATTACHED' && attachments.has(String(row.id)));
+  const custodian = row.managedById ?? (isAutomatic ? null : row.createdBy);
+  const ownerId = custodian ?? (source?.customerMatchStatus === 'MATCHED' && !row.needsCustomerFix ? customer?.ownerId : null);
+  const adminEditable = currentUser.role === UserRole.ADMIN;
+  const canResolveSourceCustomer = adminEditable
+    && (typeof custodian === 'string' ? ownerIds.has(custodian) : isRoot(currentUser))
     && (source?.customerMatchStatus === ExternalCustomerMatchStatus.UNMATCHED
       || source?.customerMatchStatus === ExternalCustomerMatchStatus.CONFLICT);
   return {
@@ -198,10 +192,10 @@ function serializeTracker(
       ? conflictingSourcePiIds.has(source.externalId)
       : false,
     canResolveSourceCustomer,
-    canDelete: adminEditable || canResolveSourceCustomer,
-    canEdit: baseEditable,
+    canDelete: adminEditable,
+    canEdit: true,
     canEditAdminFields: adminEditable,
-    isMine: (row.managedById || row.createdBy) === currentUser.id,
+    isMine: ownerId === currentUser.id,
   };
 }
 
@@ -363,10 +357,11 @@ export async function listOrderTrackers(
   const statusOptions = await getStatusOptions();
   const search = trimStr(filters.search);
   const status = trimStr(filters.status);
+  const attachments = await manualAttachments(db);
   const where: Prisma.OrderTrackerWhereInput = {
     AND: [
       { archivedAt: null },
-      buildTrackerVisibilityWhere(ownerIds, currentUser.role),
+      buildTrackerVisibilityWhere(ownerIds, currentUser, attachments),
       status ? { status } : {},
       search
         ? {
@@ -396,6 +391,7 @@ export async function listOrderTrackers(
         where: { provider: MU_CONTRACT_PROVIDER },
         select: {
           externalId: true,
+          linkMode: true,
           piCreatedAt: true,
           officialAmount: true,
           currency: true,
@@ -429,14 +425,12 @@ export async function listOrderTrackers(
   const conflictingSourcePiIds = new Set(sourceConflicts.map((row) => row.sourcePiId));
 
   const data = rows.map((row) => {
-    const baseEditable = canEditBaseFields(currentUser, scope, row);
-    const adminEditable = canEditAdminFields(currentUser, scope, row);
     return serializeTracker(
       row as unknown as Record<string, unknown>,
       depositAmounts.get(row.id) || 0,
       currentUser,
-      baseEditable,
-      adminEditable,
+      scope.ownerVisibleIds,
+      attachments,
       conflictingSourcePiIds,
     );
   });
@@ -514,10 +508,10 @@ export async function createOrderTracker(currentUser: CurrentUser, payload: Orde
 
   const existingTracker = await db.orderTracker.findFirst({
     where: { normalizedOrderNo },
-    select: { id: true, orderNo: true },
+    select: { id: true },
   });
   if (existingTracker) {
-    conflict('该 ORDER NO 已存在于 Orders 页面', { orderNo, existingOrderNo: existingTracker.orderNo });
+    conflict('该 ORDER NO 已存在于 Orders 页面', { orderNo });
   }
 
   const scope = await loadHierarchy(currentUser);
@@ -604,11 +598,14 @@ export async function resolveSynchronizedOrderCustomer(
   const id = trimStr(idInput);
   const customerId = trimStr(customerIdInput);
   if (!id || !customerId) badRequest('ORDER ID和CUSTOMER不能为空');
-  const scope = await loadHierarchy(currentUser);
-
   return runInTransaction(async (tx) => {
+    const scope = await getHierarchyScope(currentUser, tx);
+    const ownerIds = [...scope.ownerVisibleIds];
+    const attachments = await manualAttachments(tx, id);
+    const access = buildTrackerVisibilityWhere(ownerIds, currentUser, attachments);
+    const conditions = isRoot(currentUser) ? [access] : [access, trackerCustodyWhere(ownerIds, attachments)];
     const target = await tx.orderTracker.findUnique({
-      where: { id },
+      where: { id, AND: conditions },
       include: {
         externalSourceLinks: {
           where: { provider: MU_CONTRACT_PROVIDER },
@@ -621,13 +618,13 @@ export async function resolveSynchronizedOrderCustomer(
         },
       },
     });
-    if (!target || target.archivedAt) notFound('Order不存在');
+    if (!target) forbidden('无权修改此订单');
+    if (target.archivedAt) notFound('Order不存在');
     const sourceLink = target.externalSourceLinks[0];
     if (!sourceLink || sourceLink.customerMatchStatus === ExternalCustomerMatchStatus.MATCHED) {
       conflict('只有待匹配或匹配冲突的同步Order可直接选择客户');
     }
 
-    if (!scope.ownerVisibleIds.has(target.managedById || target.createdBy)) forbidden('无权修改此订单');
     const customer = await tx.customer.findFirst({
       where: {
         AND: [
@@ -665,7 +662,7 @@ export async function resolveSynchronizedOrderCustomer(
     };
     const editedAt = new Date();
     const updated = await tx.orderTracker.update({
-      where: { id },
+      where: { id, archivedAt: null, AND: conditions },
       data: {
         customerId: customer.id,
         customerMark: customer.mark,
@@ -677,7 +674,7 @@ export async function resolveSynchronizedOrderCustomer(
       },
     });
     await tx.externalOrderSourceLink.update({
-      where: { id: sourceLink.id },
+      where: { id: sourceLink.id, orderTrackerId: id, customerMatchStatus: sourceLink.customerMatchStatus },
       data: {
         customerMatchStatus: ExternalCustomerMatchStatus.MATCHED,
         humanEditedAt: editedAt,
@@ -721,15 +718,14 @@ export async function updateOrderTracker(currentUser: CurrentUser, idInput: unkn
   const id = trimStr(idInput);
   if (!id) badRequest('ORDER ID不能为空');
 
-  const target = await db.orderTracker.findUnique({
-    where: { id },
-    include: { customer: { select: { ownerId: true } } },
-  });
-  if (!target || target.archivedAt) notFound('Order不存在');
-
   const scope = await loadHierarchy(currentUser);
-  const baseEditable = canEditBaseFields(currentUser, scope, target);
-  const adminEditable = canEditAdminFields(currentUser, scope, target);
+  const access = buildTrackerVisibilityWhere([...scope.ownerVisibleIds], currentUser, await manualAttachments(db, id));
+  const target = await db.orderTracker.findUnique({
+    where: { id, AND: access },
+    select: { status: true, archivedAt: true, confirmedAt: true },
+  });
+  if (!target) forbidden();
+  if (target.archivedAt) notFound('Order不存在');
 
   const statusOptions = await getStatusOptions();
   const data: Prisma.OrderTrackerUncheckedUpdateInput = {
@@ -738,7 +734,6 @@ export async function updateOrderTracker(currentUser: CurrentUser, idInput: unkn
   let statusTransitionMetadata: Record<string, unknown> | null = null;
 
   if (payload.status !== undefined || payload.remark !== undefined) {
-    if (!baseEditable) forbidden();
     if (payload.status !== undefined) {
       const nextStatus = sanitizeStatus(payload.status, statusOptions, target.status);
       data.status = nextStatus;
@@ -768,7 +763,7 @@ export async function updateOrderTracker(currentUser: CurrentUser, idInput: unkn
   }
 
   if (payload.piStatus !== undefined || payload.systemNote !== undefined) {
-    if (!adminEditable) forbidden('只有上级ADMIN可修改PI STATUS和SYSTEM NOTED');
+    if (currentUser.role !== UserRole.ADMIN) forbidden('只有上级ADMIN可修改PI STATUS和SYSTEM NOTED');
     if (payload.piStatus !== undefined) {
       if (typeof payload.piStatus !== 'boolean') badRequest('PI STATUS must be a boolean');
       data.piStatus = payload.piStatus;
@@ -786,7 +781,7 @@ export async function updateOrderTracker(currentUser: CurrentUser, idInput: unkn
   const humanEditedAt = new Date();
   const updated = await runInTransaction(async (tx) => {
     const row = await tx.orderTracker.update({
-      where: { id, archivedAt: null },
+      where: { id, archivedAt: null, AND: access },
       data,
     });
     await tx.externalOrderSourceLink.updateMany({
@@ -817,14 +812,11 @@ export async function deleteOrderTracker(currentUser: CurrentUser, idInput: unkn
   if (currentUser.role !== UserRole.ADMIN) forbidden();
   const id = trimStr(idInput);
   if (!id) badRequest('ORDER ID不能为空');
-  const scope = await loadHierarchy(currentUser);
-
   return runInTransaction(async (tx) => {
+    const scope = await getHierarchyScope(currentUser, tx);
+    const access = buildTrackerVisibilityWhere([...scope.ownerVisibleIds], currentUser, await manualAttachments(tx, id));
     const target = await tx.orderTracker.findFirst({
-      where: { AND: [
-        { id },
-        buildTrackerVisibilityWhere(Array.from(scope.ownerVisibleIds), currentUser.role),
-      ] },
+      where: { AND: [{ id }, access] },
     });
     if (!target) notFound('Order不存在');
     if (target.archivedAt) return { data: { id }, message: 'Order deleted' };
@@ -837,7 +829,7 @@ export async function deleteOrderTracker(currentUser: CurrentUser, idInput: unkn
       updatedBy: currentUser.id,
     };
     const changed = await tx.orderTracker.updateMany({
-      where: { id, archivedAt: null },
+      where: { id, archivedAt: null, AND: access },
       data: archiveData,
     });
     if (changed.count === 0) return { data: { id }, message: 'Order deleted' };

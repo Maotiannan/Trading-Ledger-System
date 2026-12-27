@@ -56,6 +56,7 @@ type TrackerRow = NonNullable<SourceLinkWithOrder['orderTracker']>;
 type AppliedTarget = {
   orderTrackerId: string | null;
   linkMode: ExternalOrderLinkMode;
+  previousEdit?: Pick<SourceLinkWithOrder, 'humanEditedAt' | 'humanEditedBy'>;
   customerMatchStatus: ExternalCustomerMatchStatus;
   customerConflictEvidence?: unknown;
   takeover?: MuContractSourceTakeover;
@@ -191,6 +192,7 @@ async function persistLink(
     orderTrackerId: target.orderTrackerId,
     linkMode: target.linkMode,
     customerMatchStatus: target.customerMatchStatus,
+    ...target.previousEdit,
   };
 
   if (existing) {
@@ -289,6 +291,9 @@ async function claimOrderTrackerSource(
       orderTrackerId: true,
       active: true,
       officialAmount: true,
+      linkMode: true,
+      humanEditedAt: true,
+      humanEditedBy: true,
     },
   });
   if (!link || link.externalId === state.source.piId) {
@@ -308,6 +313,14 @@ async function claimOrderTrackerSource(
 
   return {
     blockingLink: null,
+    // Replacing an inactive PI does not make an automatic tracker manual.
+    // Preserve the edit guard as well, so a later rename cannot replace it.
+    provenance: link.linkMode === ExternalOrderLinkMode.SYNC_CREATED ? {
+      linkMode: link.linkMode,
+      previousEdit: link.humanEditedAt
+        ? { humanEditedAt: link.humanEditedAt, humanEditedBy: link.humanEditedBy }
+        : undefined,
+    } : undefined,
     takeover: {
       orderTrackerId,
       normalizedOrderNo: normalizeOrderIdentifier(state.order.orderNo),
@@ -350,6 +363,7 @@ async function createOrAttachTarget(
     target: {
       orderTrackerId: row.id,
       linkMode: ExternalOrderLinkMode.MANUAL_ATTACHED,
+      ...sourceClaim.provenance,
       customerMatchStatus: customerStatusForTracker(row),
       takeover: sourceClaim.takeover,
     },
@@ -423,6 +437,7 @@ async function applyExistingLinkedOrder(
         target: {
           orderTrackerId: targetRow.id,
           linkMode: ExternalOrderLinkMode.MANUAL_ATTACHED,
+          ...sourceClaim.provenance,
           customerMatchStatus: customerStatusForTracker(targetRow),
           takeover: sourceClaim.takeover,
         },

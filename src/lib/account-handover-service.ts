@@ -4,6 +4,7 @@ import { db } from '@/lib/db';
 import { createApiError } from '@/lib/api-error';
 import { getHierarchyScope } from '@/lib/user-hierarchy';
 import { managedOwnershipWhere } from '@/lib/resource-visibility';
+import { manualAttachments, trackerCustodyWhere } from '@/lib/order-tracker-lifecycle';
 import type { CurrentUser } from '@/lib/request-auth';
 import { runInTransaction, type DbTransactionClient } from '@/lib/transaction';
 import { executeMutationIntent } from '@/lib/mutation-intent';
@@ -30,13 +31,15 @@ async function targets(user: CurrentUser, sourceId: string, recipientId: string,
 
 async function inventory(tx: DbTransactionClient | typeof db, sourceId: string) {
   const resources: Record<string, Rows> = {};
+  const trackers = trackerCustodyWhere([sourceId], await manualAttachments(tx));
+  const custody = (model: typeof models[number]) => model === 'orderTracker' ? trackers : managedOwnershipWhere([sourceId]);
   for (const model of models) {
-    resources[model] = await (tx[model] as unknown as CustodyDelegate).findMany({ where: managedOwnershipWhere([sourceId]),
+    resources[model] = await (tx[model] as unknown as CustodyDelegate).findMany({ where: custody(model),
       select: { id: true, updatedAt: true }, orderBy: { id: 'asc' } });
   }
   resources.customer = await tx.customer.findMany({ where: { ownerId: sourceId }, select: { id: true, updatedAt: true }, orderBy: { id: 'asc' } });
   const fingerprint = createHash('sha256').update(JSON.stringify(resources)).digest('hex');
-  return { resources, fingerprint, counts: Object.fromEntries(Object.entries(resources).map(([key, rows]) => [key, rows.length])) };
+  return { resources, custody, fingerprint, counts: Object.fromEntries(Object.entries(resources).map(([key, rows]) => [key, rows.length])) };
 }
 
 export async function previewAccountHandover(user: CurrentUser, sourceId: string, recipientId: string) {
@@ -56,7 +59,7 @@ export async function confirmAccountHandover(user: CurrentUser, input: { sourceI
     if (before.fingerprint !== input.fingerprint) throw createApiError({ code: 'CONFLICT', status: 409, message: '交接范围已变化，请重新预览' });
     for (const model of models) for (const row of before.resources[model]) {
       const changed = await (tx[model] as unknown as CustodyDelegate).updateMany({
-        where: { id: row.id, updatedAt: row.updatedAt, ...managedOwnershipWhere([input.sourceId]) }, data: { managedById: input.recipientId },
+        where: { id: row.id, updatedAt: row.updatedAt, ...before.custody(model) }, data: { managedById: input.recipientId },
       });
       if (changed.count !== 1) throw createApiError({ code: 'CONFLICT', status: 409, message: '交接范围已变化，请重新预览' });
     }

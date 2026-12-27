@@ -20,6 +20,7 @@ import { GET as readOrders, POST as writeOrder } from '@/app/api/orders/route';
 import { GET as readAgents, POST as writeAgent } from '@/app/api/agent/route';
 import { verify, createHash } from 'crypto';
 import { migratePassword } from '@/lib/auth';
+import { applyMuContractOrderState } from '@/lib/integrations/mu-contract-order-applier';
 
 let actor: Awaited<ReturnType<typeof db.user.create>>;
 let password: string;
@@ -42,6 +43,230 @@ beforeAll(async () => {
   actor = await db.user.create({ data: { email: `${label()}@example.invalid`, password, role: 'ADMIN', level: 1 } });
 });
 afterAll(async () => { await db.$disconnect(); });
+
+describe('Orders synchronization isolation', () => {
+  const admin = () => db.user.create({ data: {
+    email: `${label()}@example.invalid`, password, role: 'ADMIN', level: 2, parentId: actor.id,
+  } });
+  async function buyer(parentId: string, alias = label()) {
+    const owner = await db.user.create({ data: {
+      email: `${label()}@example.invalid`, password, role: 'SALES', level: 3, parentId,
+    } });
+    const mark = label();
+    return db.customer.create({ data: {
+      mark, normalizedMark: mark, orderName: alias, name: 'Test', phone: '', city: '',
+      createdBy: actor.id, ownerId: owner.id,
+      orderNames: { create: { orderName: alias, normalizedOrderName: alias, isPrimary: true } },
+    } });
+  }
+  async function sync(actorId: string, orderNo: string, version = 1, piId = orderNo) {
+    const result = await db.$transaction(tx => applyMuContractOrderState(tx, {
+      actorId, cursor: String(version), state: {
+        cursor: String(version), eventId: crypto.randomUUID(), eventType: 'PI_ORDER_LINKED',
+        reason: 'ORDER_ASSIGNED', occurredAt: '2026-07-18T08:00:00.000Z',
+        source: { system: 'MU_CONTRACT', piId, version },
+        order: { orderNo, previousOrderNo: null, piCreatedAt: '2026-07-01T09:00:00.000Z', active: true, deletedAt: null },
+        officialAmount: null,
+      },
+    }));
+    return result.orderTrackerId!;
+  }
+  async function list(userId: string, search = '') {
+    const response = await readOrders(new NextRequest('http://isolated.local/api/orders?search=' + encodeURIComponent(search), {
+      headers: { cookie: `tls_session=${createSessionToken(userId)}` },
+    }));
+    expect(response.status).toBe(200);
+    return (await response.json()).data as { id: string; sourceMatchStatus: string; isMine: boolean }[];
+  }
+  async function write(userId: string, orderId: string, fields: object) {
+    const response = await writeOrder(new NextRequest('http://isolated.local/api/orders', {
+      method: 'POST', headers: { cookie: `tls_session=${createSessionToken(userId)}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ orderId, ...fields }),
+    }));
+    return response.status;
+  }
+
+  test('unassigned and ambiguous PIs are for the root, never every administrator or the sync runner', async () => {
+    const [runner, other] = await Promise.all([admin(), admin()]);
+    const prefix = label();
+    const customer = await buyer(other.id, prefix);
+    await buyer(runner.id, prefix);
+    const conflict = await sync(runner.id, prefix + '-01');
+    const unmatched = await sync(runner.id, label() + '-02');
+    const rootRows = await list(actor.id);
+    for (const [id, status] of [[unmatched, 'UNMATCHED'], [conflict, 'CONFLICT']]) {
+      expect(rootRows.find(row => row.id === id)).toMatchObject({
+        sourceMatchStatus: status, canResolveSourceCustomer: true, isMine: false,
+      });
+    }
+    for (const user of [runner, other]) {
+      expect((await list(user.id)).filter(row => [conflict, unmatched].includes(row.id))).toEqual([]);
+      expect(await list(user.id, prefix)).toEqual([]);
+    }
+    expect(await write(actor.id, unmatched, { action: 'resolve-source-customer', customerId: customer.id })).toBe(200);
+    expect((await list(other.id)).find(row => row.id === unmatched)).toMatchObject({ sourceMatchStatus: 'MATCHED' });
+    expect((await list(runner.id)).some(row => row.id === unmatched)).toBe(false);
+  });
+
+  test('direct requests cannot claim, edit or archive unowned PIs or transfer them with the runner', async () => {
+    const [runner, other] = await Promise.all([admin(), admin()]);
+    const mine = await buyer(runner.id);
+    const id = await sync(runner.id, label() + '-03');
+    const before = await db.orderTracker.findUniqueOrThrow({ where: { id }, include: { externalSourceLinks: true } });
+    const results = [
+      await write(other.id, id, { action: 'delete' }),
+      await write(runner.id, id, { action: 'update', remark: 'not permitted' }),
+      await write(runner.id, id, { action: 'resolve-source-customer', customerId: mine.id }),
+      await write(runner.id, id, { action: 'delete' }),
+    ];
+    expect(results).toEqual([404, 403, 403, 404]);
+    expect((await previewAccountHandover(actor, runner.id, other.id)).counts.orderTracker).toBe(0);
+    expect(await db.orderTracker.findUniqueOrThrow({ where: { id }, include: { externalSourceLinks: true } })).toEqual(before);
+  });
+
+  test('inactive PI replacement preserves automatic isolation, explicit custody and manual attachment', async () => {
+    const [runner, branch] = await Promise.all([admin(), admin()]);
+    const buyerB = await buyer(branch.id);
+    const orderNo = label() + '-05';
+    const id = await sync(runner.id, orderNo);
+    expect(await write(actor.id, id, { action: 'update', remark: 'Root reviewed' })).toBe(200);
+    const previous = await db.externalOrderSourceLink.update({
+      where: { provider_orderTrackerId: { provider: 'MU_CONTRACT', orderTrackerId: id } },
+      data: { active: false, sourceDeletedAt: new Date() },
+    });
+    expect(await sync(runner.id, orderNo, 1, label())).toBe(id);
+    expect(await db.externalOrderSourceLink.findFirstOrThrow({ where: { orderTrackerId: id } }))
+      .toMatchObject({ linkMode: 'SYNC_CREATED', humanEditedBy: actor.id, humanEditedAt: previous.humanEditedAt });
+    expect(await list(runner.id, orderNo)).toEqual([]);
+    await db.orderTracker.update({ where: { id }, data: { managedById: buyerB.ownerId } });
+    expect(await list(branch.id, orderNo)).toMatchObject([{ id, canResolveSourceCustomer: true }]);
+    expect(await write(branch.id, id, { action: 'resolve-source-customer', customerId: buyerB.id })).toBe(200);
+    expect(await list(runner.id, orderNo)).toEqual([]);
+    expect(await list(buyerB.ownerId, orderNo)).toMatchObject([{ id, isMine: true }]);
+
+    const manualNo = label() + '-06';
+    const manual = await db.orderTracker.create({ data: {
+      orderNo: manualNo, normalizedOrderNo: manualNo, createdBy: buyerB.ownerId, customerId: buyerB.id,
+    } });
+    expect(await sync(runner.id, manualNo)).toBe(manual.id);
+    expect(await list(branch.id, manualNo)).toMatchObject([{ id: manual.id, canEditAdminFields: true }]);
+    expect(await list(buyerB.ownerId, manualNo)).toMatchObject([{ id: manual.id, isMine: true }]);
+    expect(await list(runner.id, manualNo)).toEqual([]);
+  });
+
+  test('a leftover customer is not a grant for a pending or explicitly reassigned PI', async () => {
+    const [runner, branch] = await Promise.all([admin(), admin()]);
+    const customer = await buyer(branch.id);
+    const orderNo = label() + '-07';
+    const id = await sync(runner.id, orderNo);
+    await db.orderTracker.update({ where: { id }, data: { customerId: customer.id } });
+    expect(await list(branch.id, orderNo)).toEqual([]);
+    expect(await write(branch.id, id, { action: 'delete' })).toBe(404);
+    expect(await write(actor.id, id, { action: 'resolve-source-customer', customerId: customer.id })).toBe(200);
+    await db.orderTracker.update({ where: { id }, data: { managedById: runner.id } });
+    expect(await list(branch.id, orderNo)).toEqual([]);
+    expect(await list(runner.id, orderNo)).toMatchObject([{ id, isMine: true }]);
+  });
+
+  test('manual customer access cannot grant a reserved billing tracker, even if its finance link is absent', async () => {
+    const [runner, branch] = await Promise.all([admin(), admin()]);
+    const customer = await buyer(branch.id);
+    const prefix = label();
+    const manualNo = 'xxbillingxx:' + prefix;
+    for (const normalizedOrderNo of ['__billing__:' + prefix, manualNo]) {
+      await db.orderTracker.create({ data: {
+        orderNo: normalizedOrderNo, normalizedOrderNo, createdBy: runner.id, customerId: customer.id,
+      } });
+    }
+    expect(await list(branch.id, prefix)).toMatchObject([{ orderNo: manualNo }]);
+    expect(await list(runner.id, prefix)).toHaveLength(2);
+  });
+
+  test('a legacy replacement marked as manual cannot confer authority without a manual creation record', async () => {
+    const [runner, branch] = await Promise.all([admin(), admin()]);
+    const customer = await buyer(branch.id);
+    const orderNo = label() + '-08';
+    const id = await sync(runner.id, orderNo);
+    await db.externalOrderSourceLink.update({
+      where: { provider_orderTrackerId: { provider: 'MU_CONTRACT', orderTrackerId: id } },
+      data: { active: false, sourceDeletedAt: new Date() },
+    });
+    expect(await sync(runner.id, orderNo, 1, label())).toBe(id);
+    // Reproduce a takeover written by versions before 1.0.283.
+    await db.externalOrderSourceLink.update({
+      where: { provider_orderTrackerId: { provider: 'MU_CONTRACT', orderTrackerId: id } },
+      data: { linkMode: 'MANUAL_ATTACHED' },
+    });
+    expect(await list(runner.id, orderNo)).toEqual([]);
+    expect(await write(runner.id, id, { action: 'delete' })).toBe(404);
+    expect(await write(actor.id, id, { action: 'resolve-source-customer', customerId: customer.id })).toBe(200);
+    expect(await list(branch.id, orderNo)).toMatchObject([{ id, sourceMatchStatus: 'MATCHED' }]);
+    expect(await list(runner.id, orderNo)).toEqual([]);
+    expect((await previewAccountHandover(actor, runner.id, branch.id)).counts.orderTracker).toBe(0);
+  });
+
+  test('an independently managed V3 finance order cannot be read via an automatic tracker', async () => {
+    const [runner, branch] = await Promise.all([admin(), admin()]);
+    const customer = await buyer(runner.id);
+    const orderNo = customer.orderName + '-09';
+    const invoice = await db.invoice.create({ data: { invNo: label(), createdBy: branch.id } });
+    const order = await db.order.create({ data: {
+      orderNo, customerId: customer.id, invoiceId: invoice.id, createdBy: actor.id,
+      managedById: branch.id, amount: 100, orderBalance: 90, billingKey: label(),
+    } });
+    const id = await sync(runner.id, orderNo);
+    expect((await db.orderTracker.findUniqueOrThrow({ where: { id } })).financeOrderId).toBe(order.id);
+    expect(await list(runner.id, orderNo)).toEqual([]);
+    expect(await write(runner.id, id, { action: 'update', remark: 'no' })).toBe(403);
+    expect(await write(runner.id, id, { action: 'delete' })).toBe(404);
+    expect(await list(actor.id, orderNo)).toMatchObject([{ id, orderBalance: 90 }]);
+  });
+
+  test('rename tombstones are not handed over as manual orders; audited manual attachments still are', async () => {
+    const [runner, branch] = await Promise.all([admin(), admin()]);
+    const customer = await buyer(branch.id);
+    const from = label() + '-10';
+    const id = await sync(runner.id, from);
+    const to = label() + '-11';
+    const manual = await db.orderTracker.create({ data: {
+      orderNo: to, normalizedOrderNo: to, createdBy: runner.id, customerId: customer.id,
+    } });
+    await db.auditLog.create({ data: {
+      actorId: runner.id, targetId: manual.id, action: 'ORDER_TRACKER_CREATE', targetType: 'ORDER_TRACKER',
+    } });
+    expect(await sync(runner.id, to, 2, from)).toBe(manual.id);
+    expect(await list(runner.id, to)).toMatchObject([{ id: manual.id, isMine: true }]);
+    const preview = await previewAccountHandover(actor, runner.id, branch.id);
+    expect(preview.counts.orderTracker).toBe(1);
+    await confirmAccountHandover(actor, { sourceId: runner.id, recipientId: branch.id, fingerprint: preview.fingerprint, requestId: label() });
+    expect(await db.orderTracker.findUniqueOrThrow({ where: { id } })).toMatchObject({
+      managedById: null, createdBy: runner.id, archivedAt: expect.any(Date),
+    });
+    expect(await db.orderTracker.findUniqueOrThrow({ where: { id: manual.id } })).toMatchObject({
+      managedById: branch.id, createdBy: runner.id,
+    });
+  });
+
+  test('matched automatic PIs follow the customer branch, not the puller, even after replay and handover', async () => {
+    const [runner, branch] = await Promise.all([admin(), admin()]);
+    const customer = await buyer(branch.id);
+    const orderNo = customer.orderName + '-04';
+    const id = await sync(runner.id, orderNo);
+    expect(await sync(runner.id, orderNo, 2)).toBe(id);
+    expect(await list(runner.id, orderNo)).toEqual([]);
+    expect(await list(branch.id, orderNo)).toMatchObject([{ id, sourceMatchStatus: 'MATCHED', isMine: false, canEditAdminFields: true }]);
+    expect(await list(customer.ownerId, orderNo)).toMatchObject([{ id, isMine: true, canDelete: false }]);
+    expect(await write(runner.id, id, { action: 'update', piStatus: true })).toBe(403);
+    expect(await write(branch.id, id, { action: 'update', piStatus: true })).toBe(200);
+    expect(await write(runner.id, id, { action: 'delete' })).toBe(404);
+    const preview = await previewAccountHandover(actor, runner.id, branch.id);
+    expect(preview.counts.orderTracker).toBe(0);
+    await confirmAccountHandover(actor, { sourceId: runner.id, recipientId: branch.id, fingerprint: preview.fingerprint, requestId: label() });
+    expect(await db.orderTracker.findUniqueOrThrow({ where: { id } })).toMatchObject({
+      createdBy: runner.id, managedById: null, customerId: customer.id, piStatus: true,
+    });
+  });
+});
 
 test('disabling a user revokes login, cookies and personal Excel access without rewriting hierarchy or history', async () => {
   const source = await child();

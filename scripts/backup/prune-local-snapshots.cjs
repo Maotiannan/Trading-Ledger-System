@@ -29,7 +29,7 @@ function removeRetired(directory) {
   fs.rmdirSync(directory);
 }
 
-function prune(root, published, days) {
+function prune(root, published, days, publishMethod) {
   const day = 86400000;
   const relative = path.relative(root, published);
   if (!Number.isSafeInteger(days) || days < 1 || path.basename(root) !== 'snapshots' ||
@@ -84,7 +84,21 @@ function prune(root, published, days) {
           if (stat.mtimeMs > cutoff && !isRetiredShell(dir)) continue;
           target = path.join(parent, '.retiring-' + name);
           if (fs.lstatSync(target, { throwIfNoEntry: false })) throw new Error('retirement target already exists');
-          fs.renameSync(dir, target);
+          try {
+            fs.renameSync(dir, target);
+          } catch (error) {
+            // Only this run's verified fallback establishes a directory rename restriction.
+            // Never start deleting in place, even if a remote handle stays open.
+            if (error.code !== 'EACCES' || publishMethod !== 'manifest-after-eacces') throw error;
+            fs.accessSync(parent, fs.constants.W_OK | fs.constants.X_OK);
+            const current = fs.lstatSync(dir);
+            if (!current.isDirectory() || current.dev !== stat.dev || current.ino !== stat.ino ||
+                current.mtimeMs !== stat.mtimeMs || fs.lstatSync(target, { throwIfNoEntry: false })) throw error;
+            verifyPublication();
+            pending = true;
+            console.error('WARN: expired snapshot rename denied (EACCES); retained for next publication: ' + dir);
+            continue;
+          }
         }
         removeRetired(target);
         console.error('Removed expired snapshot: ' + path.relative(root, dir));
@@ -108,7 +122,7 @@ function prune(root, published, days) {
 }
 
 try {
-  process.exitCode = prune(process.argv[2], process.argv[3], Number(process.argv[4]));
+  process.exitCode = prune(process.argv[2], process.argv[3], Number(process.argv[4]), process.argv[5]);
 } catch (error) {
   console.error('ERROR: snapshot retention: ' + error.message);
   process.exitCode = 1;

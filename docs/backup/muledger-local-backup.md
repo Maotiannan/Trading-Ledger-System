@@ -10,7 +10,9 @@ Uploads and snapshots are on the same NAS. This protects against application mis
 
 The maintained entry point is `scripts/backup/run-muledger-local-backup-docker.sh`. Use the mode-600 site environment at `~/.muledger-backup/muledger-backup.env`; the [example](../../scripts/backup/muledger-backup.env.example) documents required variables. Verify that the configured SMB mount is active, the database is the intended MuLedger database, and the upload path matches the running app. Never substitute an empty local directory for an unavailable NAS.
 
-The isolated backup container mounts the checkout and upload source read-only, with only the NAS backup destination writable. The job stages the SQL dump and media archive, verifies both and publishes by rename into `snapshots/YYYY/MM/DD/muledger-YYYYMMDD-HHMMSS/`. A manifest records sizes, hashes and media count. Keep the atomic NAS lock directory empty; do not clear a lock unless the owning job has been proved inactive.
+The isolated backup container mounts the checkout and upload source read-only, with only the NAS backup destination writable. Keep this Docker entry point for headless jobs: the host shell may lack network-volume access. Connection fields pass over a private process pipe, not a file in the snapshot. Keep the atomic NAS lock directory empty; do not clear a lock unless the owning job has been proved inactive.
+
+The job stages and verifies the SQL dump and media archive before publishing into `snapshots/YYYY/MM/DD/muledger-YYYYMMDD-HHMMSS/`. Normally one directory rename publishes the snapshot. If SMB denies that rename with `EACCES` while the target is absent, the same locked worker exclusively creates the destination, renames the two archives and their checksums, verifies the destination sizes and hashes against the original manifest, and atomically renames `manifest.json` **last**. Only reads of newly moved files retry transient `ENOENT`. Never infer success from the directory alone: require the publication receipt and verify the manifest, checksums and archives. The format, backup paths, scope, retention and offsite reader are unchanged.
 
 | Command from main | Purpose |
 | --- | --- |
@@ -35,6 +37,10 @@ Check `~/.muledger-backup/status.json` and `~/.muledger-backup/logs/launchd.{out
 Retention lists names first, without asking SMB to stat every entry. It skips whole local-calendar years, months or days newer than the cutoff **before opening them**. On the cutoff day both the existing name/date and age checks still apply. It never follows directory symlinks or removes unrecognized entries. `LOCAL_RETENTION_DAYS=0` disables retention.
 
 A previously listed, entirely expired date branch may disappear only if the backup root and current publication still pass their checks. Losing either of those, the cutoff branch being scanned, or the published manifest is an error, as are access and I/O failures on the necessary paths. Busy expired entries are deferred, not reported as cleaned. A successful cleanup is **not** an inventory or restore test of the retained backups. If a historical publication appears missing, compare its directory and manifest from the scheduled runner's read-only mount with the host view, then investigate any discrepancy separately.
+
+Only if this run used the verified fallback, a second `EACCES` while renaming an expired directory for retirement may defer cleanup (75). The parent must remain writable and searchable, the old directory unchanged, the retirement target absent and the new publication intact. Leave the expired point untouched and retry after the next publication. Investigate recurring deferrals and available capacity; other permission errors remain failures.
+
+An interrupted per-file publication can leave a reserved directory without a manifest. Never promote that directory, restore it, remove SMB-owned pending files, or substitute it for a successful point. Retain the last verified snapshot. Test changes with synthetic data on an isolated target, including denial of directory rename, failed file moves, delayed opens, corrupt contents and collisions. Verify a successful publication again from a separate reader, including the offsite recovery input. Do not roll the scheduler back to an implementation that writes connection files on the NAS.
 
 ## Restore and change gate
 

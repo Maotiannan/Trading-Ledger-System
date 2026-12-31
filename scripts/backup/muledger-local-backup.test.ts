@@ -121,6 +121,163 @@ function createSnapshotDirectory(backup: string, stamp: string): string {
 describe('MULEDGER NAS local backup', () => {
   jest.setTimeout(30_000);
 
+  it('passes escaped connection fields without writing a connection file in staging', () => {
+    const f = fixture();
+    try {
+      const dump = path.join(f.bin, 'check-connection');
+      writeFileSync(dump, `#!/bin/sh
+set -eu
+test "$MYSQL_PWD" = "$EXPECTED"
+test "$3" = "--user=backup example"
+printf '%s\\n' 'CREATE TABLE demo(id INT);'
+`, { mode: 0o700 });
+      const secret = "test' $() \\\\ :; \n end";
+      const marker = path.join(f.root, 'connection-was-file');
+      const observe = path.join(f.root, 'observe.cjs');
+      writeFileSync(observe, `
+        const fs = require('node:fs');
+        if (fs.existsSync('/dev/stdout') && fs.fstatSync(1).isFile()) {
+          const root = process.env.MULEDGER_LOCAL_BACKUP_ROOT + '/.staging';
+          if (fs.existsSync(root) && fs.readdirSync(root).some(d => fs.existsSync(root+'/'+d+'/db.env')))
+            fs.writeFileSync(process.env.MARKER, 'file');
+        }
+      `);
+      const result = runBackup(f, [], {
+        DATABASE_URL: 'mysql://backup%20example:' + encodeURIComponent(secret) + '@127.0.0.1/trading_ledger',
+        NODE_OPTIONS: '--require=' + observe, MARKER: marker, EXPECTED: secret, MYSQLDUMP_BIN: dump,
+      });
+      expect(result.status).toBe(0);
+      expect(existsSync(marker)).toBe(false);
+      expect(result.stdout + result.stderr).not.toContain(secret);
+      const bad = runBackup(f, [], { DATABASE_URL: 'not-a-url-with-private-data' });
+      expect(bad.status).not.toBe(0);
+      expect(bad.stdout + bad.stderr).not.toContain('not-a-url-with-private-data');
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  it.each(['success', 'delayed-open', 'missing', 'write-failure', 'corrupt', 'collision', 'io-error', 'manifest-failure'])(
+    'commits only a complete snapshot when SMB denies directory rename: %s',
+    scenario => {
+      const f = fixture();
+      try {
+        const older = createSnapshotDirectory(f.backup, '20200101-010000');
+        execFileSync('touch', ['-t', '202001010000', older]);
+        const hook = path.join(f.root, 'inject.cjs');
+        const events = path.join(f.root, 'events');
+        writeFileSync(hook, `
+          const fs = require('node:fs'), path = require('node:path');
+          const rename = fs.renameSync, mode = process.env.SCENARIO;
+          const fail = code => { throw Object.assign(new Error(code), {code}); };
+          const open = fs.openSync;
+          let delayed = false;
+          fs.openSync = function(p,...args) {
+            if (typeof p === 'string' && p.includes('/snapshots/') && p.endsWith('.sql.gz')) {
+              if (mode==='missing') fail('ENOENT');
+              if (mode==='delayed-open' && !delayed) {
+                delayed = true;
+                fs.appendFileSync(process.env.EVENTS, 'delayed\\n');
+                fail('ENOENT');
+              }
+            }
+            return open(p,...args);
+          };
+          fs.renameSync = function (src,dst) {
+            if (!src.includes('/.staging/') || !dst.includes('/snapshots/')) return rename(src,dst);
+            if (fs.statSync(src).isDirectory()) {
+              fs.appendFileSync(process.env.EVENTS, 'directory\\n');
+              if (mode === 'collision') {
+                fs.mkdirSync(dst);
+                fs.writeFileSync(dst+'/sentinel', 'untouched');
+              }
+              fail(mode==='io-error'?'EIO':'EACCES');
+            }
+            const name = path.basename(dst);
+            if (mode==='write-failure' && name.endsWith('.tar.gz')) fail('EACCES');
+            if (name==='manifest.json') {
+              if (mode==='manifest-failure') fail('EACCES');
+              const p = path.dirname(dst);
+              if (!fs.existsSync(p+'/manifest.json.sha256') || ['database','media'].some(d=>fs.readdirSync(p+'/'+d).length!==2)) fail('PREMATURE');
+            }
+            fs.appendFileSync(process.env.EVENTS, name+'\\n');
+            rename(src,dst);
+            if (mode==='corrupt' && name.endsWith('.sql.gz')) fs.appendFileSync(dst,'x');
+          };
+        `);
+        const result = runBackup(f, [], {
+          NODE_OPTIONS: '--require=' + hook, SCENARIO: scenario, EVENTS: events,
+        });
+        expect(existsSync(events)).toBe(true);
+        const calls = readFileSync(events, 'utf8').trim().split('\n');
+        const points = findSnapshots(f.backup).filter(p => p !== older);
+        if (scenario === 'success' || scenario === 'delayed-open') {
+          expect(result.status).toBe(0);
+          expect(result.stdout).toMatch(/^PUBLISHED_SNAPSHOT=snapshots\//m);
+          expect(calls.at(-1)).toBe('manifest.json');
+          expect(calls.filter(name => name.endsWith('.sql.gz'))).toHaveLength(1);
+          if (scenario === 'delayed-open') expect(calls).toContain('delayed');
+          expect(points).toHaveLength(1);
+          expect(runBackup(f, ['--verify', points[0]]).status).toBe(0);
+          expect(existsSync(older)).toBe(false);
+        } else {
+          expect(result.status).not.toBe(0);
+          expect(result.stdout).not.toContain('PUBLISHED_SNAPSHOT=');
+          expect(existsSync(older)).toBe(true);
+          expect(points.every(p => !existsSync(path.join(p, 'manifest.json')))).toBe(true);
+          if (scenario === 'collision')
+            expect(readFileSync(path.join(points[0], 'sentinel'), 'utf8')).toBe('untouched');
+          if (scenario === 'io-error') expect(calls).toEqual(['directory']);
+        }
+        expect(existsSync(path.join(f.backup, '.backup.lock'))).toBe(false);
+      } finally {
+        f.cleanup();
+      }
+    },
+  );
+
+  it.each([
+    ['shared-denial', 75], ['retirement-only', 1], ['lost-parent-access', 1],
+    ['target-appeared', 1], ['retirement-io', 1],
+  ] as const)('protects an expired point on retirement failure: %s', (scenario, code) => {
+    const f = fixture();
+    try {
+      const old = createSnapshotDirectory(f.backup, '20200101-010001');
+      utimesSync(old, 1600000000, 1600000000);
+      const hook = path.join(f.root, 'deny.cjs');
+      writeFileSync(hook, `
+        const fs = require('node:fs'), mode = process.env.SCENARIO;
+        const rename = fs.renameSync, access = fs.accessSync;
+        const fail = code => { throw Object.assign(new Error(code), {code}); };
+        fs.renameSync = function(src,dst) {
+          if (dst.endsWith('/.retiring-muledger-20200101-010001')) {
+            if (mode === 'target-appeared') fs.mkdirSync(dst);
+            fail(mode === 'retirement-io' ? 'EIO' : 'EACCES');
+          }
+          if (mode !== 'retirement-only' && src.includes('/.staging/') && fs.statSync(src).isDirectory())
+            fail('EACCES');
+          return rename(src,dst);
+        };
+        fs.accessSync = function(p,...args) {
+          if (mode === 'lost-parent-access' && p.endsWith('/2020/01/01')) fail('EACCES');
+          return access(p,...args);
+        };
+      `);
+      const result = runBackup(f, [], { NODE_OPTIONS: '--require=' + hook, SCENARIO: scenario });
+      expect(result.status).toBe(code);
+      expect(result.stdout).toMatch(/^PUBLISHED_SNAPSHOT=snapshots\//m);
+      expect(readFileSync(path.join(old, 'sentinel.txt'), 'utf8')).toBe('20200101-010001');
+      const point = findSnapshots(f.backup).find(p => p !== old)!;
+      expect(runBackup(f, ['--verify', point]).status).toBe(0);
+      if (code === 75) {
+        expect(result.stderr).toContain('EACCES');
+        renameSync(point, path.join(f.root, 'first-point'));
+        expect(runBackup(f).status).toBe(0);
+        expect(existsSync(old)).toBe(false);
+      }
+    } finally { f.cleanup(); }
+  });
+
   it.each(['expired', 'root', 'publication', 'manifest', 'EACCES', 'EIO'])('handles a disappearing retention path: %s', (scenario) => {
     const f = fixture();
     try {

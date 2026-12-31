@@ -236,6 +236,7 @@ verify_snapshot_payload() {
   [ -f "$manifest" ] || fail "Snapshot manifest is missing: $manifest"
   [ -f "$manifest.sha256" ] || fail "Snapshot manifest checksum is missing"
   verify_checksum "$manifest"
+  verified_manifest_hash="$(sha256_value "$manifest")"
 
   database_relative="$(node -e '
     const fs = require("fs");
@@ -363,32 +364,32 @@ timestamp="$(date '+%Y%m%d-%H%M%S')"
 day_path="$(date '+%Y/%m/%d')"
 staging_root="$BACKUP_ROOT_RESOLVED/.staging"
 mkdir -p "$staging_root"
-STAGING_DIR="$staging_root/muledger-$timestamp-$$"
-mkdir -p "$STAGING_DIR/database" "$STAGING_DIR/media"
+stage="$staging_root/muledger-$timestamp-$$"
+mkdir "$stage"
+STAGING_DIR="$stage"
+mkdir "$STAGING_DIR/database" "$STAGING_DIR/media"
 
 parse_database_url() {
-  database_url="$1"
-  DATABASE_URL="$database_url" node > "$STAGING_DIR/db.env" <<'NODE'
-const raw = process.env.DATABASE_URL || '';
-const url = new URL(raw);
-if (!['mysql:', 'mariadb:'].includes(url.protocol)) {
-  console.error('DATABASE_URL must use mysql or mariadb');
-  process.exit(1);
+  # A deleted connection file can persist on SMB until the VM releases its handle.
+  {
+    IFS= read -r -d '' DB_HOST &&
+    IFS= read -r -d '' DB_PORT &&
+    IFS= read -r -d '' DB_USER &&
+    IFS= read -r -d '' DB_PASSWORD &&
+    IFS= read -r -d '' DB_NAME
+  } < <(DATABASE_URL="$1" node <<'NODE'
+try {
+  const url = new URL(process.env.DATABASE_URL);
+  const fields = [url.hostname, url.port || '3306', decodeURIComponent(url.username),
+    decodeURIComponent(url.password), decodeURIComponent(url.pathname.replace(/^\/+/, ''))];
+  if (!['mysql:', 'mariadb:'].includes(url.protocol) ||
+      fields.some((v, i) => v.includes('\0') || (!v && i !== 3))) process.exit(1);
+  process.stdout.write(fields.join('\0') + '\0');
+} catch {
+  process.exit(1); // A URL exception can include the input.
 }
-const quote = (value) => `'${String(value).replace(/'/g, `'\\''`)}'`;
-const values = {
-  DB_HOST: url.hostname,
-  DB_PORT: url.port || '3306',
-  DB_USER: decodeURIComponent(url.username),
-  DB_PASSWORD: decodeURIComponent(url.password),
-  DB_NAME: decodeURIComponent(url.pathname.replace(/^\/+/, '')),
-};
-if (!values.DB_HOST || !values.DB_USER || !values.DB_NAME) process.exit(1);
-for (const [key, value] of Object.entries(values)) console.log(`${key}=${quote(value)}`);
 NODE
-  # shellcheck disable=SC1091
-  . "$STAGING_DIR/db.env"
-  rm -f "$STAGING_DIR/db.env"
+  )
 }
 
 dump_database() {
@@ -424,7 +425,7 @@ dump_database() {
   else
     require_cmd docker
     log "Using Docker image $MYSQLDUMP_DOCKER_IMAGE as a database client only"
-    if ! docker run --rm -e MYSQL_PWD="$DB_PASSWORD" "$MYSQLDUMP_DOCKER_IMAGE" \
+    if ! MYSQL_PWD="$DB_PASSWORD" docker run --rm -e MYSQL_PWD "$MYSQLDUMP_DOCKER_IMAGE" \
       mariadb-dump "${dump_args[@]}" | gzip -9 > "$database_dump"; then
       fail "Database dump failed"
     fi
@@ -495,11 +496,11 @@ final_parent="$BACKUP_ROOT_RESOLVED/snapshots/$day_path"
 final_snapshot="$final_parent/muledger-$timestamp"
 [ ! -e "$final_snapshot" ] || fail "Snapshot already exists: $final_snapshot"
 mkdir -p "$final_parent"
-mv "$STAGING_DIR" "$final_snapshot"
+publish_method="$(node "$ROOT_DIR/scripts/backup/publish-local-snapshot.cjs" "$STAGING_DIR" "$final_snapshot" "$verified_manifest_hash")"
 STAGING_DIR=""
 printf 'PUBLISHED_SNAPSHOT=%s\n' "${final_snapshot#"$BACKUP_ROOT_RESOLVED"/}"
 log "Snapshot published: $final_snapshot"
 if [ "$LOCAL_RETENTION_DAYS" -gt 0 ]; then
-  node "$ROOT_DIR/scripts/backup/prune-local-snapshots.cjs" "$BACKUP_ROOT_RESOLVED/snapshots" "$final_snapshot" "$LOCAL_RETENTION_DAYS"
+  node "$ROOT_DIR/scripts/backup/prune-local-snapshots.cjs" "$BACKUP_ROOT_RESOLVED/snapshots" "$final_snapshot" "$LOCAL_RETENTION_DAYS" "$publish_method"
 fi
 log "Local backup completed"

@@ -1,3 +1,4 @@
+import {activeSettlements, creditRounding} from '../settlement/balance';
 import { Prisma } from '@prisma/client';
 import type { DbTransactionClient } from '@/lib/transaction';
 import { normalizeOrderIdentifier } from '@/lib/order-name-kernel';
@@ -115,6 +116,7 @@ export async function resolveSources(tx: Tx, input: FinancialSnapshot, persist =
 // Returned lots are spendable by explicit transfer, never by matching a prior source.
 export const returnedCreditPrefix = 'relocation-return-';
 export const creditInclude = {
+  settlements: activeSettlements,
   funding: { include: { receipt: true } }, allocations: { where: { state: { in: ['APPLIED', 'RESERVED'] as string[] } } },
 } as const;
 export type CreditRow = Prisma.PrepaymentCreditGetPayload<{ include: typeof creditInclude }>;
@@ -144,7 +146,7 @@ export async function listGroupCandidates(tx: Tx, snapshot: FinancialSnapshot, g
   }, include: creditInclude });
   const possibleOrders = [...new Set([...orderIds, ...(linked ? [linked.orderId] : [])])];
   const legacy = await tx.receipt.findMany({ where: { orderId: { in: possibleOrders }, funding: null,
-    status: { not: 'SIGNING_PENDING' }, usd: { gt: 0 } }, include: { order: { include: { invoice: true } }, generatedByBalanceTransfer: true } });
+    status: { not: 'SIGNING_PENDING' }, usd: { gt: 0 } }, include: { order: { include: { invoice: true,settlements:activeSettlements } }, generatedByBalanceTransfer: true } });
   const receiptIds = [...credits.flatMap(row => row.funding.receiptId ? [row.funding.receiptId] : []), ...legacy.map(row => row.id)];
   const pending = new Set((await tx.deletionRequest.findMany({ where: { targetType: 'RECEIPT', status: 'PENDING', targetId: { in: receiptIds } }, select: { targetId: true } })).map(row => row.targetId));
   const candidates: Candidate[] = credits.map(row => {
@@ -152,7 +154,7 @@ export async function listGroupCandidates(tx: Tx, snapshot: FinancialSnapshot, g
     const own = row.allocations.filter(a => a.state === 'APPLIED' && a.invoiceBatchId === snapshot.invoiceBatchId && a.billingGroupId === group.billingGroupId).reduce((sum, a) => sum.plus(a.amount), new Prisma.Decimal(0));
     const reserved = row.allocations.filter(a => a.state === 'RESERVED').reduce((sum, a) => sum.plus(a.amount), new Prisma.Decimal(0));
     const active = row.funding.active && row.funding.receipt && row.funding.receipt.status !== 'SIGNING_PENDING';
-    const available = active && !pending.has(row.funding.originalReceiptId) ? row.amount.minus(applied).minus(reserved) : new Prisma.Decimal(0);
+    const available = active && !pending.has(row.funding.originalReceiptId) ? row.amount.minus(applied).minus(reserved).minus(creditRounding(row)) : new Prisma.Decimal(0);
     if (available.isNegative()) conflict('Credit allocations exceed the real receipt.', 'PREPAYMENT_INTEGRITY_CONFLICT');
     return { creditId: row.id, receiptId: row.funding.originalReceiptId, receiptNo: row.funding.receipt?.receiptNo || null,
       sourceOrderNo: row.funding.receipt?.orderNo || '', originCustomerId: row.funding.originalCustomerId,
@@ -166,6 +168,7 @@ export async function listGroupCandidates(tx: Tx, snapshot: FinancialSnapshot, g
     const isTarget = linked?.orderId === receipt.orderId;
     const isPool = poolNames.includes(receipt.order.invoice.invNo) && receipt.order.amount.equals(0);
     if (!isTarget && !isPool) continue;
+    if (isPool && receipt.order.settlements?.length) continue;
     const transfers = await tx.balanceTransfer.count({ where: { OR: [{ fromOrderId: receipt.order.id }, { toOrderId: receipt.order.id }] } });
     if (transfers) conflict('Legacy transfers require explicit reconciliation before enabling allocation.', 'PREPAYMENT_LEGACY_TRANSFER_CONFLICT');
     const source = sources.find(row => row.orderId === receipt.orderId);

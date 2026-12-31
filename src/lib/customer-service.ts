@@ -351,7 +351,7 @@ export async function updateCustomerRecord(
   try {
     let ownerId = existing.ownerId;
     let phoneConflict = false;
-    const updated = await runInTransaction(async (tx) => {
+    const updated = await runFinancialTransaction(async (tx) => {
       ownerId = await resolveCustomerOwnerId(currentUser, requestedOwnerId, tx, existing.ownerId);
       const duplicates = await findDuplicateCustomersInScope(ownerId, {
         mark: payload.mark!,

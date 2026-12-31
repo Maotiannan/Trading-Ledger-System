@@ -7,6 +7,7 @@ import { isApiError } from '../api-error';
 import { addMoney, toDecimal } from '../money';
 import { conflict, denied, fingerprint, ledgerUser, profile, readBook, type Book, zero } from './book';
 import type { Stored } from './service';
+import { lotDue, projectedDue, relocationRules } from './settlement';
 
 export const approvedBy = (u: CurrentUser) => u.role === 'ADMIN' && [1, 2].includes(u.level);
 
@@ -204,7 +205,15 @@ export async function reviewContext(tx: Tx, user: CurrentUser, row: OrderRelocat
         })
       : null;
   const ownerChanged = owner.id !== row.requesterId;
-  const reviewRevision = fingerprint([row.id, row.revision, book.revision, target, owner.id]);
+  const rules = await relocationRules(tx, book.customer.ownerId, target.ownerId);
+  const inherited = addMoney(move?.payments.filter(p=>p.kind==='INHERITED').map(p=>p.amount) ?? []);
+  const projected = move ? {
+    originalDue: projectedDue(original.amount, original.paid, rules.source).toFixed(2),
+    targetDue: (recipientShare?.due || zero).minus(lotDue(book.order, move).due)
+      .plus(projectedDue(move.amount, paid, rules.target)).toFixed(2),
+    inheritedSurplus: inherited.gt(move.amount) ? inherited.minus(move.amount).toFixed(2) : '0.00',
+  } : null;
+  const reviewRevision = fingerprint([row.id, row.revision, book.revision, target, owner.id, rules, projected]);
   const labelsChanged =
     financial &&
     (book.view.orderNo !== (row.preview as { orderNo: string }).orderNo ||
@@ -260,6 +269,7 @@ export async function reviewContext(tx: Tx, user: CurrentUser, row: OrderRelocat
     .map((p) => p.r.receiptNo || p.r.id);
   const current = {
     reviewRevision,
+    projected,
     canReview,
     financial,
     canReject: canReject && problemReceipts.length === 0,
@@ -308,7 +318,8 @@ export async function adjustPayments(tx: Tx, ctx: Review, assignments: Record<st
     delta = delta.plus(to === c.targetId ? amount : amount.negated());
     return [{ payment, amount, to }];
   });
-  if (delta.gt(move.amount.minus(c.applied)) || delta.negated().gt(c.originalDue))
+  if ((delta.gt(0) && delta.gt(move.amount.minus(c.applied))) ||
+      (delta.lt(0) && delta.negated().gt(c.originalDue)))
     conflict('归属金额超过剩余份额 / Payment exceeds remaining share');
   for (const { payment, amount, to } of changes) {
     const source = payment.attribution.find((a) => a.relocationId === move.id);

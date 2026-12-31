@@ -15,7 +15,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { MoneyInput } from '@/components/workspace/modules/shared/money-input';
-import { formatOrderNameDisplay, formatUsdAmount } from '@/lib/display-format';
+import { formatOrderNameDisplay, formatLedgerUsd } from '@/lib/display-format';
 import { Loader2, Plus, Trash2, ArrowRight, ChevronDown, ChevronRight, Pencil } from 'lucide-react';
 import type { BranchAdminOption, TransferFromOrder } from '../types';
 import { SheetClose } from '@/components/ui/sheet';
@@ -93,12 +93,12 @@ function InvoiceControls({ invoice, isAdmin, isManager, tx, onSourceChanged, onO
     </div>
     <div className={styles.invoiceMore}>
       <ListMore label={tx('更多操作', 'More actions') + ' ' + invoice.invNo} title={invoice.invNo}
-        description={invoice.depositPool ? tx('定金池', 'Deposit pool') : tx('总金额', 'Total') + ' · ' + formatUsdAmount(invoice.invAmount)}>
+        description={invoice.depositPool ? tx('定金池', 'Deposit pool') : tx('总金额', 'Total') + ' · ' + formatLedgerUsd(invoice.invAmount)}>
         <MoreFields fields={[
           ...(invoice.alias ? [[tx('别称', 'Alias'), invoice.alias] as [string, string]] : []),
           [tx('发货日期', 'Ship date'), formatAppDate(invoice.shipDate)],
           [tx('放单日期', 'Release date'), formatAppDate(invoice.releaseDate)],
-          [invoice.depositPool ? tx('可用余额', 'Available') : tx('未收金额', 'Outstanding'), formatUsdAmount(invoice.depositPool?.availableTotal ?? invoice.invBalance)],
+          [invoice.depositPool ? tx('可用余额', 'Available') : tx('未收金额', 'Outstanding'), formatLedgerUsd(invoice.depositPool?.availableTotal ?? invoice.invBalance)],
           ...(invoice.source ? [
             [tx('预计到港', 'ETA'), formatAppDate(invoice.estimatedArrivalDate)],
             ...(invoice.source.containerNo ? [[tx('集装箱号', 'Container No.'), invoice.source.containerNo]] : []),
@@ -314,7 +314,7 @@ export function InvoiceList({
               <div className={styles.invoiceAmounts + " flex shrink-0 flex-wrap items-center justify-end gap-x-3 text-sm tabular-nums"}>
                 <div className="flex flex-wrap items-baseline gap-x-1 text-right sm:block">
                   <div className={invoice.depositPool ? "text-muted-foreground" : styles.desktop + " text-gray-500"}>{invoice.depositPool ? tx('预留 / 冻结', 'Reserved / Held') : tx('总金额', 'Total Amount')}</div>
-                  <div className="font-semibold">{invoice.depositPool ? `${formatUsdAmount(invoice.depositPool.reservedTotal)} / ${formatUsdAmount(invoice.depositPool.heldTotal)}` : formatUsdAmount(invoice.invAmount)}</div>
+                  <div className="font-semibold">{invoice.depositPool ? `${formatLedgerUsd(invoice.depositPool.reservedTotal)} / ${formatLedgerUsd(invoice.depositPool.heldTotal)}` : formatLedgerUsd(invoice.invAmount)}</div>
                 </div>
                 <div className="flex flex-wrap items-baseline gap-x-1 text-right sm:block">
                   <div className="text-gray-500">{invoice.depositPool ? tx('可用余额', 'Available') : <>
@@ -322,7 +322,7 @@ export function InvoiceList({
                     <span className={styles.mobile}>{tx('未收', 'Due')}</span>
                   </>}</div>
                   <div className={`font-semibold ${invoice.invBalance > 0 ? 'text-red-700' : 'text-green-700'}`}>
-                    {formatUsdAmount(invoice.depositPool?.availableTotal ?? invoice.invBalance)}
+                    {formatLedgerUsd(invoice.depositPool?.availableTotal ?? invoice.invBalance)}
                   </div>
                 </div>
               </div>
@@ -407,9 +407,10 @@ export function InvoiceList({
                         )}
                       </TableCell>
                       <TableCell>{order.customerMark || '-'}{!!order.relocationMarks?.length&&<span className="ml-1 text-teal-800">→ {order.relocationMarks.join(' / ')}</span>}{order.pendingRelocation&&<span className="block text-xs font-medium text-amber-900 dark:text-amber-300">{tx('转移审批中','Pending approval')}</span>}</TableCell>
-                      <TableCell className={styles.money}>{formatUsdAmount(order.amount)}</TableCell>
+                      <TableCell className={styles.money}>{formatLedgerUsd(order.amount)}</TableCell>
                       <TableCell data-label={tx('未收', 'Due')} className={order.orderBalance > 0 ? 'text-red-700' : 'text-green-700'}>
-                        {formatUsdAmount(Math.abs(order.orderBalance))}
+                        {formatLedgerUsd(Math.abs(order.orderBalance))}
+                        {!!order.roundingAdjustment && <span className={styles.desktop+" block text-xs"}>{tx('尾差结清','Rounding Adjustment')} · {formatLedgerUsd(order.roundingAdjustment)}</span>}
                         {order.orderBalance < 0 && <span className="ml-1 text-xs">{tx('(多付)', '(Overpaid)')}</span>}
                       </TableCell>
                       <TableCell className={styles.extra + " text-right"}>
@@ -420,9 +421,10 @@ export function InvoiceList({
                           title={formatOrderNameDisplay(order.orderNo)}
                           description={invoice.invNo + ' · ' + (order.customerMark || '-')}>
                           <MoreFields fields={[
-                            [tx('金额', 'Amount'), formatUsdAmount(order.amount)],
-                            [order.orderBalance < 0 ? tx('多付', 'Overpaid') : tx('未收金额', 'Outstanding'), formatUsdAmount(Math.abs(order.orderBalance))],
+                            [tx('金额', 'Amount'), formatLedgerUsd(order.amount)],
+                            [order.orderBalance < 0 ? tx('多付', 'Overpaid') : tx('未收金额', 'Outstanding'), formatLedgerUsd(Math.abs(order.orderBalance))],
                           ]} />
+                          {!!order.roundingAdjustment && <p className="text-sm">{tx('尾差结清','Rounding Adjustment')} · {formatLedgerUsd(order.roundingAdjustment)}</p>}
                           <div className={sheetButtons}>{orderActions(invoice, order, true)}</div>
                         </ListMore>
                       </td>

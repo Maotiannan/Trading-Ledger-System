@@ -1,5 +1,5 @@
 import { buyerChoices } from './relocation/collection';
-import {activeMoves} from './relocation/portions';
+import { activeMoves, portions } from './relocation/portions';
 import { ReceiptStatus } from '@prisma/client';
 import { db } from '@/lib/db';
 import { recordAuditEvent } from '@/lib/audit';
@@ -17,6 +17,7 @@ import { buildCompositeOrderLookupCandidates } from '@/lib/order-name-kernel';
 import { getCustomerPayerBase } from '@/lib/customer-display';
 import { addMoney, moneyToNumber } from '@/lib/money';
 import { computeOrderBalanceFromReceipts, type OrderBalanceReceiptInput, type OrderPaymentAllocationInput } from '@/lib/order-balance';
+import { activeSettlements,businessBalance,rounding,type Adjustments } from '@/lib/settlement/balance';
 import { receiptBalanceSelect, paymentAllocationsSelect } from '@/lib/prepayments/balance-select';
 import { INTERACTIVE_INVOICE_DATE_BUDGET_MS, readInvoiceSourceMetadata, sourceDateFields } from '@/lib/integrations/mucont-invoice-metadata';
 import { invoiceRevision } from '@/lib/integrations/mucont-invoice-service';
@@ -32,7 +33,7 @@ function rankInvoice(invNo: string) {
   return 2;
 }
 
-function computeReadOrderBalance(row: {
+function computeReadOrderBalance(row: Adjustments & {
   amount?: unknown;
   orderBalance?: unknown;
   receipts?: OrderBalanceReceiptInput[];
@@ -42,11 +43,11 @@ function computeReadOrderBalance(row: {
     return moneyToNumber((row.orderBalance || 0) as never);
   }
 
-  return computeOrderBalanceFromReceipts({
+  return businessBalance(row, computeOrderBalanceFromReceipts({
     amount: (row.amount || 0) as never,
     receipts: row.receipts,
     paymentAllocations: row.paymentAllocations,
-  });
+  })).toNumber();
 }
 
 export async function listOrderReceiptRecords(
@@ -156,7 +157,7 @@ export async function listOrderMatchCandidates(currentUser: CurrentUser, orderNo
       orderNo: true,
       amount: true,
       orderBalance: true,
-      paymentAllocations: paymentAllocationsSelect,
+      settlements: activeSettlements, paymentAllocations: paymentAllocationsSelect,
       receipts: {
         where: { status: { not: ReceiptStatus.SIGNING_PENDING } },
         select: receiptBalanceSelect,
@@ -181,10 +182,10 @@ export async function listOrderMatchCandidates(currentUser: CurrentUser, orderNo
     metadata: { orderNo, count: matched.length, mode: 'group-fallback' },
   });
 
-  return { data: matched.map(({ paymentAllocations: _allocations, receipts, ...row }) => ({
+  return { data: matched.map(({ settlements, paymentAllocations: _allocations, receipts, ...row }) => ({
     ...row, customerMark: row.customer?.mark ?? row.customerMark,
     customerName: row.customer ? customerOrderName(row.customer, row.customerName) : row.customerName,
-    orderBalance: computeReadOrderBalance({ ...row, receipts, paymentAllocations: _allocations }),
+    orderBalance: computeReadOrderBalance({ ...row, settlements, receipts, paymentAllocations: _allocations }),
     receipts: receipts?.map(({ funding: _funding, ...receipt }) => receipt),
   })), message: `订单匹配候选已加载，共 ${matched.length} 条` };
 }
@@ -247,7 +248,7 @@ export async function lookupInvoiceOrderContext(currentUser: CurrentUser, orderN
       orderNo: true,
       amount: true,
       orderBalance: true,
-      paymentAllocations: paymentAllocationsSelect,
+      settlements: activeSettlements, paymentAllocations: paymentAllocationsSelect,
       receipts: {
         where: { status: { not: ReceiptStatus.SIGNING_PENDING } },
         select: receiptBalanceSelect,
@@ -301,7 +302,7 @@ export async function lookupInvoiceOrderContext(currentUser: CurrentUser, orderN
           orderNo: true,
           amount: true,
           orderBalance: true,
-          paymentAllocations: paymentAllocationsSelect,
+          settlements: activeSettlements, paymentAllocations: paymentAllocationsSelect,
           receipts: {
             where: { status: { not: ReceiptStatus.SIGNING_PENDING } },
             select: receiptBalanceSelect,
@@ -344,11 +345,11 @@ export async function lookupInvoiceOrderContext(currentUser: CurrentUser, orderN
     return new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime();
   });
 
-  const exactContextMatches = exactMatches.map(({ paymentAllocations, receipts, ...row }) => ({
+  const exactContextMatches = exactMatches.map(({ settlements, paymentAllocations, receipts, ...row }) => ({
     ...row, receipts: receipts?.map(({ funding: _funding, ...receipt }) => receipt),
     customerMark: row.customer?.mark ?? row.customerMark,
     customerName: row.customer ? customerOrderName(row.customer, row.customerName) : row.customerName,
-    orderBalance: computeReadOrderBalance({ ...row, receipts, paymentAllocations }),
+    orderBalance: computeReadOrderBalance({ ...row, settlements, receipts, paymentAllocations }),
     customerPhone: row.customerPhone || row.customer?.phone || null,
     customerPayer: getCustomerPayerBase(row.customer || {}),
   }));
@@ -426,7 +427,7 @@ export async function listInvoiceRecords(currentUser: CurrentUser, search: strin
           aliases: needle ? { select: { aliasNo: true } } : false,
           relocations:activeMoves,
           attributedPayments:{where:{closedAt:null,kind:{in:['UNMATCHED','PENDING_RETURN']},receipt:buildReceiptVisibilityWhere(ownerIds)},select:{amount:true}},
-          paymentAllocations: paymentAllocationsSelect,
+          settlements: activeSettlements, paymentAllocations: paymentAllocationsSelect,
           receipts: {
             where: {
               orderId: { not: null },
@@ -488,15 +489,19 @@ export async function listInvoiceRecords(currentUser: CurrentUser, search: strin
         || (o.customerId && nameHits.has(o.customerId))))) {
       matchingInvoices.add(invoice.id);
     }
-    const orders = activeOrders.map(({ aliases: _aliases, paymentAllocations, receipts,relocations,attributedPayments,...order }) => ({
+    const orders = activeOrders.map(({ settlements, aliases: _aliases, paymentAllocations, receipts,relocations,attributedPayments,...order }) => ({
       ...order,...(attributedPayments?.length?{returnedUnmatched:addMoney(attributedPayments.map(p=>p.amount)).toFixed(2)}:{}), pendingRelocation:relocations?.some(m=>!!m.pendingMode), relocationMarks:[...new Set((relocations||[]).map(m=>readableBuyers.includes(m.customer.ownerId)?m.customer.mark:'…'))], receipts: receipts?.map(({ funding: _funding, ...receipt }) => receipt),
       customerMark: order.customer?.mark ?? order.customerMark,
       customerName: order.customer ? customerOrderName(order.customer, order.customerName) : order.customerName,
-      orderBalance: computeOrderBalanceFromReceipts({ ...order, receipts, paymentAllocations }),
+      orderBalance: computeReadOrderBalance({ ...order, receipts, paymentAllocations, settlements }),
+      ...(settlements?.length ? { roundingAdjustment: rounding({settlements}).toNumber() } : {}),
       isSystemOrder: false,
     }));
     const invAmount = moneyToNumber(addMoney(orders.map((order) => order.amount)));
-    const invBalance = moneyToNumber(addMoney(orders.map((order) => order.orderBalance)));
+    // A surplus on another order or buyer share is not a payment on this receivable.
+    const invBalance = moneyToNumber(addMoney(activeOrders.flatMap((row, index) => row.relocations?.length
+      ? portions(row, computeOrderBalanceFromReceipts(row)).map(s => Math.max(0, s.due.toNumber()))
+      : [Math.max(0, orders[index].orderBalance)])));
 
     return {
       ...publicInvoice,

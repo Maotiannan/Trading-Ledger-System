@@ -32,12 +32,23 @@ export async function guardPrepaymentWrites(tx: Tx, model: 'order' | 'receipt', 
     if (sensitive && ids.length && await tx.order.count({ where: { id: { in: ids }, paymentAllocationMode: true } })) {
       blocked('This order uses allocated payments. Change its receivable through the invoice funding plan; do not use legacy merge, delete or balance transfer.');
     }
+    // Global number/alias matches can reach a pool row without going through
+    // the explicit pool-repair path. Never absorb a settled pool into a new bill.
+    const merging = dataRows.some(row => 'invoiceId' in row || 'invoice' in row ||
+      (row.amount && typeof row.amount === 'object' && 'increment' in row.amount));
+    if (merging && ids.length && await tx.settlementAdjustment?.findFirst({
+      where: { kind: 'LEGACY', orderId: { in: ids }, reversedAt: null }, select: { id: true },
+    })) blocked('该定金已尾差结清，不能重新匹配 / Settled rounding cannot be matched again');
     return;
   }
   const rows = ids.length ? await tx.receipt.findMany({ where: { id: { in: ids } },
     include: { funding: { include: { credits: true, allocations: { where: { state: { in: ['APPLIED', 'RESERVED'] } } } } } },
   }) : [];
   for (const row of rows) {
+    if (dataRows.some(d => 'order' in d || ('orderId' in d && !same(value(d, 'orderId'), row.orderId))) &&
+        await tx.settlementAdjustment?.findFirst({
+          where: { kind: 'LEGACY', receiptId: row.id, reversedAt: null }, select: { id: true },
+        })) blocked('该定金已尾差结清，不能重新匹配 / Settled rounding cannot be matched again');
     if (!row.funding) continue;
     for (const data of dataRows.length ? dataRows : [{}]) {
       const changingIdentity = ['order', 'customer'].some(key => Object.hasOwn(data, key))
@@ -97,8 +108,8 @@ export async function allocateNewReceipt(tx: Tx, receiptId: string) {
   if (!receipt?.order || receipt.generatedByBalanceTransfer) return;
   const buyer=verifiedBuyer(tx,receipt.orderId);
   const order=buyer?{...receipt.order,customerId:buyer.customerId}:receipt.order;
-  const split=buyer&&buyer.customerId!==receipt.order.customerId?distribute(order.relocations,buyer.customerId,receipt.usd):null;
-  const limit=buyer?new Prisma.Decimal(buyer.balance):null;
+  const limit=buyer?Prisma.Decimal.max(0,buyer.balance):null;
+  const split=buyer&&buyer.customerId!==receipt.order.customerId?distribute(order.relocations,buyer.customerId,Prisma.Decimal.min(receipt.usd, limit!)):null;
   async function attribute(allocationId:string|null,amount:Prisma.Decimal,relocationId?:string){
     await tx.orderPaymentAttribution.create({data:{orderId:order.id,customerId:order.customerId!,receiptId,allocationId,
       relocationId:relocationId ?? pendingExcess,kind:relocationId?'PAYMENT':'EXCESS',amount}});

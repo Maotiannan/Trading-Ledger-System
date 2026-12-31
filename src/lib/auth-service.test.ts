@@ -174,7 +174,8 @@ describe('auth-service', () => {
     });
 
     expect(result.data.role).toBe(UserRole.SALES);
-    expect(recordAuditEventInTransaction).toHaveBeenCalledWith(mockDb, expect.objectContaining({
+    expect(mockDb.$transaction).toHaveBeenCalledTimes(1);
+    expect(recordAuditEventInTransaction).toHaveBeenCalledWith(expect.objectContaining({ auditLog: mockDb.auditLog }), expect.objectContaining({
       action: 'USER_ROLE_UPDATE',
       metadata: expect.objectContaining({ previousRole: UserRole.USER, nextRole: UserRole.SALES }),
     }));

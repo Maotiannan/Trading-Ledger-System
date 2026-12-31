@@ -234,3 +234,29 @@ Use synthetic identities only for login drills. Stop on unexplained differences.
 After a restore invalidate sessions issued after the recovery point and reconcile
 newer revocations before opening either caller. For staged rollback see the
 [collaboration identity runbook](../integrations/collaboration-staff.md).
+
+## Settlement tolerance and retained decisions (1.0.284)
+
+The additive `20261231090000_settlement_adjustment` migration creates only
+`SettlementAdjustment`, its indexes and two nullable references. Include
+all decisions (including reversed rows), `SystemSetting` keys under
+`finance.settlement.` and `AuditLog` action `finance.settlement.settings`
+in the complete MySQL `trading_ledger` snapshot. No new upload path or
+separate store: retain the complete `UPLOAD_HOST_DIR` archive as before.
+
+1. Drain writers. Pin the same database and upload point locally and offsite.
+   Validate both manifests and restore it into an empty isolated instance
+   with the matching engine and a separate file tree.
+2. Compare original table counts and content digests, raw order, receipt,
+   allocation and credit sums, media hashes and references. Rehearse the
+   one pending migration and [history preview](../settlement-tolerance.md)
+   there. After application only the migration ledger and adjustment rows
+   may change. Require identical source totals and zero remaining candidates.
+3. For subsequent restores also compare the settings, audit and adjustment
+   digests; active keys must be unique, reversed keys null and active parents
+   resolvable. Include settlement evidence in the first post-release drill.
+   The isolated reliability round trip covers these three data sets.
+4. Before any decision exists, an application rollback can retain the unused
+   table. Once populated, keep writers closed on failure and use only a
+   settlement-aware recovery build. Never drop the table, erase history or
+   restore an older production database over newer cash movements.

@@ -6,6 +6,7 @@ import { formatCustomerPayerLabel } from '@/lib/customer-display';
 import { SYSTEM_POOL_INVOICE_NOS } from '@/lib/payment-type-classifier';
 import { computeReceiptBalanceAfter } from './whatsapp-buffer';
 import { resolveInvoiceDateProjection } from '@/lib/integrations/mucont-invoice-metadata';
+import { activeSettlements } from '@/lib/settlement/balance';
 import { receiptBalanceSelect, paymentAllocationsSelect } from '@/lib/prepayments/balance-select';
 
 const customerSelect = { id: true, name: true, companyName: true, mark: true, phone: true, notificationLanguage: true } as const;
@@ -18,7 +19,7 @@ export async function resolveWhatsAppSource(tx: DbTransactionClient, source: Ema
       generatedByBalanceTransfer: { select: { id: true } },
       detailItems: { select: { detailId: true } },
       order: { include: { relocations:activeMoves,receipts: { select: { id: true, createdAt: true, ...receiptBalanceSelect, detailItems: { select: { detailId: true } } } },
-        paymentAllocations: paymentAllocationsSelect,
+        settlements: activeSettlements, paymentAllocations: paymentAllocationsSelect,
         invoice: { include: { mucontSource: true } } } },
     } });
     if (!receipt?.customer || receipt.status === 'SIGNING_PENDING' || receipt.generatedByBalanceTransfer || receipt.receiptNo?.startsWith('TRANSFER-')) return null;

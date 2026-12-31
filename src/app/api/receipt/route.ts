@@ -10,7 +10,8 @@ import { assertSearchLength, InputValidationError, parseJsonWithSchema, receiptP
 import { parseActionRequest } from '@/lib/http-body';
 import { toOcrDataUrl } from '@/lib/ocr-input';
 import { getHierarchyScope } from '@/lib/user-hierarchy';
-import { buildReceiptVisibilityWhere } from '@/lib/resource-visibility';
+import { paymentTimeline, timelineSelect, type PaymentEvent } from '@/lib/settlement/history';
+import { buildReceiptVisibilityWhere, buildOrderVisibilityWhere } from '@/lib/resource-visibility';
 import { filterRowsBySearch } from '@/lib/text-search';
 import { enforceRateLimit } from '@/lib/rate-limit';
 import { createApiError } from '@/lib/api-error';
@@ -201,8 +202,11 @@ const listReceipts = withAuth(async (request: NextRequest, currentUser) => {
         .map((receipt) => receipt.orderId)
         .filter((value): value is string => typeof value === 'string' && value.length > 0),
     ));
+    const timeline=new Map<string,PaymentEvent>();
     const balanceMap = new Map<string, number | null>();
     if (orderIds.length > 0) {
+      const orders=await db.order.findMany({where:{id:{in:orderIds},...buildOrderVisibilityWhere(ownerIds)},select:timelineSelect});
+      for(const order of orders) for(const [id,event] of paymentTimeline(order)) timeline.set(id,event);
       const orderAmounts = new Map<string, number>();
       for (const receipt of receipts) {
         if (!receipt.orderId || !receipt.order) continue;
@@ -266,7 +270,9 @@ const listReceipts = withAuth(async (request: NextRequest, currentUser) => {
           targets: completed.flatMap(item => canReadTransferSource(item.generatedReceipt, ownerIds) && item.generatedReceipt?.receiptNo
             ? [{ receiptNo: item.generatedReceipt.receiptNo, amount: item.amount.toFixed(2) }] : []),
         } : null,
-        balanceAfter: balanceMap.get(receipt.id) ?? null,
+        balanceAfter: timeline.get(receipt.id)?.balanceAfter ?? balanceMap.get(receipt.id) ?? null,
+        paymentType:timeline.get(receipt.id)?.type,
+        roundingAdjustment:timeline.get(receipt.id)?.roundingAdjustment,
       };
     });
 

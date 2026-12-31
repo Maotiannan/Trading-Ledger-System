@@ -225,6 +225,14 @@ describe('customer payment capacity', () => {
 });
 
 describe('customer amount-weighted payment cycle', () => {
+  it('stops aging a recorded shortfall without turning it into income or counting future payments',()=>{
+    const input={customers:[customers[0]],settings,asOf:new Date('2026-06-10T00:00:00.000Z'),
+      orders:[order('tail','customer-a',100,'2026-01-01',{roundingAdjustment:0.35,receipts:[receipt('tail-one',99.65,'2026-01-11')]})]};
+    expect(calculatePaymentCycleRanking(input).detailsByCustomer['customer-a']).toMatchObject({paidAmount:99.65,overdueOutstanding:0,roundedDays:10});
+    input.orders[0].receipts[0].date=new Date('2026-07-30T00:00:00.000Z');
+    expect(calculatePaymentCycleRanking(input).detailsByCustomer['customer-a']).toMatchObject({paidAmount:0,overdueOutstanding:100});
+  });
+
   it('calculates the approved partial-payment example as 52 days', () => {
     const result = calculatePaymentCycleRanking({
       customers: [customers[0]],

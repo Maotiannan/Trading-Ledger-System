@@ -26,6 +26,7 @@ import {
 } from './book';
 import { adjustPayments, approvedBy, reviewContext, type Review } from './review';
 import { distribute } from './portions';
+import { lotDue, projectedDue, relocationRules } from './settlement';
 
 const id = z.string().min(1).max(191);
 const target = { customerId: id };
@@ -69,7 +70,7 @@ async function check(tx: Tx, user: CurrentUser, book: Book, plan: Plan) {
   if (undo?.pendingMode) conflict('请先处理待审批申请 / Review the pending request first');
   const match =
     plan.kind === 'MATCH'
-      ? order.attributedPayments.find((p) => p.id === plan.partId && !p.relocationId && p.kind !== 'ORIGINAL')
+      ? order.attributedPayments.find((p) => p.id === plan.partId && view.unassigned.some(row=>row.id===p.id))
       : null;
   const customerId = plan.kind === 'REVOKE' ? undo?.customerId : plan.customerId;
   if (!customerId || (customerId === customer.id && !match)) conflict();
@@ -117,12 +118,42 @@ async function check(tx: Tx, user: CurrentUser, book: Book, plan: Plan) {
     if (!share || share.due.lt(match.amount)) conflict('可匹配欠款不足 / Insufficient outstanding amount');
     paid = match.amount;
   } else if (plan.kind === 'MATCH' || plan.kind === 'REVOKE' || due.gt(original.due)) conflict();
-  const amount = paid.plus(due);
+  // Moving the whole responsibility must preserve its face value. Adjustments
+  // aren't receipts and are recalculated under the recipient's policy at commit.
+  const amount = plan.kind === 'ALL' ? original.amount : paid.plus(due);
+  if (plan.kind === 'PAID' && amount.gt(original.amount)) conflict('请选择整单转移 / Transfer the full responsibility instead');
   if (amount.lte(0)) conflict('没有可转金额 / Nothing to transfer');
   const targetShare = shares.find((s) => s.customerId === customerId);
   const targetDue = targetShare?.due || zero;
+  const rules = await relocationRules(tx, customer.ownerId, recipient.ownerId);
+  let after = original.due;
+  let targetAfter = targetDue;
+  if (undo) {
+    due = lotDue(order, undo).due;
+    after = projectedDue(original.amount.plus(undo.amount), original.paid.plus(paid).minus(returned), rules.source);
+    targetAfter = targetDue.minus(due);
+  } else if (match) {
+    if (customerId === customer.id) {
+      after = projectedDue(original.amount, original.paid.plus(paid), rules.source);
+      targetAfter = after;
+    } else {
+      const split = distribute(order.relocations.filter(m => !m.pendingMode), customerId, paid);
+      for (const part of split.rows) {
+        const move = order.relocations.find(m => m.id === part.relocationId)!;
+        const current = lotDue(order, move);
+        targetAfter = targetAfter.minus(current.due).plus(
+          projectedDue(move.amount, current.paid.plus(part.amount), rules.target),
+        );
+      }
+    }
+  } else {
+    after = projectedDue(original.amount.minus(amount), original.paid.minus(paid), rules.source);
+    due = projectedDue(amount, paid, rules.target);
+    targetAfter = targetDue.plus(due);
+  }
   const preview = {
     orderNo: order.orderNo,
+    orderAmount: order.amount.toFixed(2),
     previousDue: view.due,
     previousPaid: view.paid,
     invoiceNo: order.invoice.invNo,
@@ -134,16 +165,9 @@ async function check(tx: Tx, user: CurrentUser, book: Book, plan: Plan) {
     due: due.toFixed(2),
     returned: returned.toFixed(2),
     before: original.due.toFixed(2),
-    after: (undo
-      ? original.due.plus(due).plus(returned)
-      : match
-        ? original.due.minus(customerId === customer.id ? paid : 0)
-        : original.due.minus(due)
-    ).toFixed(2),
+    after: after.toFixed(2),
     targetBefore: targetDue.toFixed(2),
-    targetAfter: (undo ? targetDue.minus(due) : match ? targetDue.minus(paid) : targetDue.plus(due)).toFixed(
-      2,
-    ),
+    targetAfter: targetAfter.toFixed(2),
     receipts: payments
       .filter(
         (p) =>
@@ -153,7 +177,7 @@ async function check(tx: Tx, user: CurrentUser, book: Book, plan: Plan) {
       .map((p) => p.r.receiptNo),
   };
   return {
-    revision: fingerprint([view.revision, plan, recipient]),
+    revision: fingerprint([view.revision, plan, recipient, rules, preview]),
     preview,
     undo,
     match,
@@ -475,7 +499,13 @@ export async function decideRelocation(actor: CurrentUser, raw: unknown) {
         invoiceId: book.order.invoiceId,
       });
     }
-    const after = await readBook(tx, user, orderId);
+    const reversed = status === 'REJECTED' ? move : stored.proposal.kind === 'REVOKE'
+      ? book.order.relocations.find(m => m.id === (stored.proposal as { moveId: string }).moveId)
+      : undefined;
+    const restored = reversed
+      ? addMoney(reversed.payments.filter(p => p.kind === 'INHERITED').map(p => p.amount)).minus(reversed.amount)
+      : undefined;
+    const after = await readBook(tx, user, orderId, false, undefined, restored);
     return audit(
       tx,
       await tx.orderRelocationRequest.update({

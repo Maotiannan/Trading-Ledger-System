@@ -37,12 +37,12 @@ import {
 import { apiCall, lookupOrderContextByOrderNo, useLatestRequestGuard, useUiText } from '@/components/workspace/shared';
 import { submitSearchOnEnter } from '@/components/workspace/shared/search-key';
 import { formatAppDate } from '@/lib/app-time';
-import { formatOrderNameDisplay, formatUsdAmount } from '@/lib/display-format';
+import { formatOrderNameDisplay, formatLedgerUsd } from '@/lib/display-format';
 import { Loader2, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import type { OrderTrackerCustomerOption, OrderTrackerRow } from './types';
 
 function orderAmount(row: OrderTrackerRow) {
-  return row.piCurrency === 'USD' && row.piOfficialAmount !== null ? formatUsdAmount(row.piOfficialAmount) : '-';
+  return row.piCurrency === 'USD' && row.piOfficialAmount !== null ? formatLedgerUsd(row.piOfficialAmount) : '-';
 }
 
 const MAX_REMARK_LENGTH = 300;
@@ -87,6 +87,10 @@ function customerOptionLabel(customer: Pick<OrderTrackerCustomerOption, 'label' 
 
 export function OrderTrackerManager() {
   const tx = useUiText();
+  const settlementLabel = ({balance, adjustment}: NonNullable<OrderTrackerRow['settlement']>) => {
+    if (!balance) return adjustment ? tx('尾差结清', 'Rounding Adjustment') : tx('已结清', 'Paid');
+    return (balance > 0 ? tx('未收 ', 'Due ') : tx('多付 ', 'Overpaid ')) + formatLedgerUsd(Math.abs(balance));
+  };
   const requestGuard = useLatestRequestGuard();
   const orderLookupSequenceRef = useRef(0);
   const [orders, setOrders] = useState<OrderTrackerRow[]>([]);
@@ -541,6 +545,9 @@ export function OrderTrackerManager() {
                     <TableCell className={styles.extra} data-label={tx('PI 创建', 'PI created')}>{formatAppDate(row.piCreatedAt)}</TableCell>
                     <TableCell className={styles.money}>
                       {orderAmount(row)}
+                      {row.settlement && <div className={styles.extra + ' text-xs text-muted-foreground'}>
+                        {settlementLabel(row.settlement)}
+                      </div>}
                     </TableCell>
                     <TableCell className={styles.state}>
                       <span className={styles.stateDot} aria-hidden data-status={row.status} />
@@ -562,7 +569,7 @@ export function OrderTrackerManager() {
                     </TableCell>
                     <TableCell className={styles.extra + " " + styles.note + " min-w-[160px] whitespace-pre-wrap [overflow-wrap:anywhere]"} data-label={tx('备注', 'Remark')}>{row.remark || '-'}</TableCell>
                     <TableCell className={styles.extra + " " + styles.note + " min-w-[160px] whitespace-pre-wrap [overflow-wrap:anywhere]"} data-label={tx('系统备注', 'System note')}>{row.systemNote || '-'}</TableCell>
-                    <TableCell className={styles.money} data-label={tx('定金', 'Deposit')}>{row.depositAmount ? formatUsdAmount(row.depositAmount) : '-'}</TableCell>
+                    <TableCell className={styles.money} data-label={tx('定金', 'Deposit')}>{row.depositAmount ? formatLedgerUsd(row.depositAmount) : '-'}</TableCell>
                     <TableCell className={styles.date} data-label={tx('确认', 'Confirmed')}><time aria-label={tx('确认日期', 'Confirmed') + ' ' + formatAppDate(row.confirmedAt)}>{formatAppDate(row.confirmedAt)}</time></TableCell>
                     <TableCell className={styles.client}>
                       <div className="max-w-[180px] truncate text-sm font-medium" title={row.customerMark || '-'} data-has-mark={!!row.customerMark}>
@@ -576,7 +583,8 @@ export function OrderTrackerManager() {
                         description={(row.customerMark || '-') + ' · ' + orderAmount(row)}>
                         <MoreFields fields={[
                           [tx('客户', 'Customer'), row.customerName || row.customerPhone || '-'],
-                          [tx('定金', 'Deposit'), row.depositAmount ? formatUsdAmount(row.depositAmount) : '-'],
+                          ...(row.settlement ? [[tx('收款状态', 'Payment status'), settlementLabel(row.settlement)] as [string,string]] : []),
+                          [tx('定金', 'Deposit'), row.depositAmount ? formatLedgerUsd(row.depositAmount) : '-'],
                           [tx('PI 创建日期', 'PI created'), formatAppDate(row.piCreatedAt)],
                           [tx('确认日期', 'Confirmed'), formatAppDate(row.confirmedAt)],
                           [tx('备注', 'Remark'), row.remark || '-'],

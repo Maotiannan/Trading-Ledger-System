@@ -5,6 +5,7 @@ import { buildInvoiceVisibilityWhere, buildOrderVisibilityWhere } from '@/lib/re
 import { addMoney, toDecimal, type MoneyInput } from '@/lib/money';
 import { effectiveReceiptAmount, isReceiptIncludedInOrderBalance } from '@/lib/order-balance';
 import { receiptBalanceSelect } from '@/lib/prepayments/balance-select';
+import { activeSettlements, rounding } from '@/lib/settlement/balance';
 import { sharedGenerationSchema } from '@/lib/prepayments/shared-contract';
 import { generationRequestSchema, identity } from '@/lib/prepayments/contract';
 import { invoicePayloadHash, parseInvoiceGeneration } from './mucont-invoice-contract';
@@ -40,7 +41,7 @@ export async function readGroupFinance(user: CurrentUser | null, input: unknown)
         where: { id: link.orderId, ...buildOrderVisibilityWhere(owners, true), invoice: buildInvoiceVisibilityWhere(owners, true) },
         select: { id: true, customerId: true, invoiceId: true, amount: true, canceledAt: true,
           invoice: { select: { canceledAt: true } },
-          receipts: { select: { ...receiptBalanceSelect, receiptNo: true } },
+          receipts: { select: { ...receiptBalanceSelect, receiptNo: true } }, settlements: activeSettlements,
           paymentAllocations: { where: { state: 'APPLIED' }, select: {
             amount: true, credit: { select: { invoiceBatchId: true, billingGroupId: true, transfersIn: { select: { id: true }, take: 1 } } },
             funding: { select: { originalOrderId: true, active: true, receipt: { select: { status: true } } } },
@@ -69,7 +70,7 @@ export async function readGroupFinance(user: CurrentUser | null, input: unknown)
       for (const row of order.receipts) {
         if (row.funding) continue; // contribution comes exclusively from its allocations
         const target = row.generatedByBalanceTransfer || row.receiptNo?.startsWith('TRANSFER-') ? transferred : received;
-        target.push(effectiveReceiptAmount(row));
+        target.push(effectiveReceiptAmount(row).minus(addMoney((row.attributedPayments || []).map(p=>p.amount))));
       }
       for (const { funding, credit, amount } of order.paymentAllocations) {
         if (!funding.active) continue;
@@ -80,10 +81,12 @@ export async function readGroupFinance(user: CurrentUser | null, input: unknown)
           && credit.billingGroupId === billingGroupId) received.push(amount);
         else prepaid.push(amount);
       }
-      const balance = order.amount.minus(addMoney([...received, ...prepaid, ...transferred]));
+      const adjustment = rounding(order);
+      const balance = order.amount.minus(addMoney([...received, ...prepaid, ...transferred])).minus(adjustment);
       return { status: 'available', ...key, currency: 'USD', invoiceCents: cents(groups[0].totalAmount),
         receivableCents: cents(order.amount), prepaymentCents: cents(addMoney(prepaid)), receivedCents: cents(addMoney(received)),
-        transferredCents: cents(addMoney(transferred)), outstandingCents: cents(balance) } as const;
+        transferredCents: cents(addMoney(transferred)), outstandingCents: cents(balance),
+        ...(!adjustment.isZero() && {roundingAdjustmentCents:cents(adjustment)}) } as const;
     }, { isolationLevel: 'RepeatableRead' });
   } catch {
     return { status: 'unavailable' } as const;

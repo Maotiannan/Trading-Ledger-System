@@ -16,7 +16,7 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { apiCall, getErrorMessage, useUiText } from '@/components/workspace/shared';
 import { formatAppDate, formatAppDateTime } from '@/lib/app-time';
-import { formatOrderNameDisplay, formatUsdAmount } from '@/lib/display-format';
+import { formatOrderNameDisplay, formatLedgerUsd } from '@/lib/display-format';
 import type {
   CustomerAnalyticsAnnualDetailDto,
   CustomerAnalyticsCapacityDetailDto,
@@ -105,7 +105,7 @@ function AnnualEvidence({
   return (
     <div className="space-y-3">
       <div className="text-right font-semibold text-blue-700">
-        {tx(`核对总计：${formatUsdAmount(detail.total)}`, `Reconciled total: ${formatUsdAmount(detail.total)}`)}
+        {tx(`核对总计：${formatLedgerUsd(detail.total)}`, `Reconciled total: ${formatLedgerUsd(detail.total)}`)}
       </div>
       <div className="overflow-x-auto rounded-md border">
         <Table>
@@ -123,7 +123,7 @@ function AnnualEvidence({
                 <TableCell className="whitespace-nowrap font-medium">{formatOrderNameDisplay(order.orderNo)}</TableCell>
                 <TableCell className="whitespace-nowrap">{order.invNo || '-'}</TableCell>
                 <TableCell className="whitespace-nowrap">{formatAppDate(order.releaseDate)}</TableCell>
-                <TableCell className="whitespace-nowrap text-right font-semibold">{formatUsdAmount(order.amount)}</TableCell>
+                <TableCell className="whitespace-nowrap text-right font-semibold">{formatLedgerUsd(order.amount)}</TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -143,8 +143,8 @@ function CapacityEvidence({
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-        <SummaryItem label={tx('期间收款总额', 'Period total')} value={formatUsdAmount(detail.total)} />
-        <SummaryItem label={tx('月均付款', 'Average per month')} value={formatUsdAmount(detail.averageMonthly)} />
+        <SummaryItem label={tx('期间收款总额', 'Period total')} value={formatLedgerUsd(detail.total)} />
+        <SummaryItem label={tx('月均付款', 'Average per month')} value={formatLedgerUsd(detail.averageMonthly)} />
         <SummaryItem label={tx('完整月份', 'Completed months')} value={tx(`${detail.months.length} 个月`, `${detail.months.length} completed months`)} />
       </div>
       <div className="overflow-x-auto rounded-md border">
@@ -160,7 +160,7 @@ function CapacityEvidence({
             {detail.months.map((month) => (
               <TableRow key={month.month} data-testid="customer-analytics-capacity-month">
                 <TableCell className="whitespace-nowrap font-medium">{month.month}</TableCell>
-                <TableCell className="whitespace-nowrap text-right font-semibold">{formatUsdAmount(month.total, '$0')}</TableCell>
+                <TableCell className="whitespace-nowrap text-right font-semibold">{formatLedgerUsd(month.total, '$0')}</TableCell>
                 <TableCell className="min-w-[18rem]">
                   {month.receipts.length === 0 ? (
                     <span className="text-muted-foreground">-</span>
@@ -170,7 +170,7 @@ function CapacityEvidence({
                         <div key={receipt.receiptId} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
                           <span className="font-medium">{formatOrderNameDisplay(receipt.orderNo)}</span>
                           <span className="whitespace-nowrap">{formatAppDate(receipt.effectiveDate)}</span>
-                          <span className="whitespace-nowrap font-semibold">{formatUsdAmount(receipt.amount)}</span>
+                          <span className="whitespace-nowrap font-semibold">{formatLedgerUsd(receipt.amount)}</span>
                           {receipt.isDeposit ? <Badge variant="outline">{tx('定金', 'Deposit')}</Badge> : null}
                           {receipt.usedDateFallback ? <Badge variant="secondary">{tx('创建时间', 'Creation time')}</Badge> : null}
                         </div>
@@ -198,10 +198,10 @@ function CycleEvidence({
     <div className="space-y-3">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <SummaryItem label={tx('有效订单', 'Eligible orders')} value={String(detail.eligibleOrderCount)} />
-        <SummaryItem label={tx('有效金额', 'Eligible amount')} value={formatUsdAmount(detail.eligibleAmount)} />
-        <SummaryItem label={tx('已付款', 'Paid amount')} value={formatUsdAmount(detail.paidAmount)} />
-        <SummaryItem label={tx('当前逾期', 'Current overdue')} value={formatUsdAmount(detail.overdueOutstanding)} />
-        <SummaryItem label={tx('正常账期内', 'Within normal terms')} value={formatUsdAmount(detail.withinTermsOutstanding)} />
+        <SummaryItem label={tx('有效金额', 'Eligible amount')} value={formatLedgerUsd(detail.eligibleAmount)} />
+        <SummaryItem label={tx('已付款', 'Paid amount')} value={formatLedgerUsd(detail.paidAmount)} />
+        <SummaryItem label={tx('当前逾期', 'Current overdue')} value={formatLedgerUsd(detail.overdueOutstanding)} />
+        <SummaryItem label={tx('正常账期内', 'Within normal terms')} value={formatLedgerUsd(detail.withinTermsOutstanding)} />
       </div>
       <div className="overflow-x-auto rounded-md border">
         <Table>
@@ -222,9 +222,9 @@ function CycleEvidence({
                 <TableCell className="whitespace-nowrap font-medium">{formatOrderNameDisplay(order.orderNo)}</TableCell>
                 <TableCell className="whitespace-nowrap">{order.invNo || '-'}</TableCell>
                 <TableCell className="whitespace-nowrap">{formatAppDate(order.releaseDate)}</TableCell>
-                <TableCell className="whitespace-nowrap text-right">{formatUsdAmount(order.amount)}</TableCell>
-                <TableCell className="whitespace-nowrap text-right">{formatUsdAmount(order.paidAmount)}</TableCell>
-                <TableCell className="whitespace-nowrap text-right font-semibold">{formatUsdAmount(order.outstanding, '$0')}</TableCell>
+                <TableCell className="whitespace-nowrap text-right">{formatLedgerUsd(order.amount)}</TableCell>
+                <TableCell className="whitespace-nowrap text-right">{formatLedgerUsd(order.paidAmount)}</TableCell>
+                <TableCell className="whitespace-nowrap text-right font-semibold">{formatLedgerUsd(order.outstanding, '$0')}</TableCell>
                 <TableCell className="whitespace-nowrap text-right">
                   <CustomerAnalyticsRiskIndicator roundedDays={order.roundedDays} riskBand={order.riskBand} tx={tx} />
                 </TableCell>

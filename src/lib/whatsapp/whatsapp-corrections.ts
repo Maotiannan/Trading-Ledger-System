@@ -5,6 +5,7 @@ import { Prisma, type WhatsAppDelivery } from '@prisma/client';
 import type { DbTransactionClient } from '@/lib/transaction';
 import { db } from '@/lib/db';
 import { computeOrderBalanceFromReceipts } from '@/lib/order-balance';
+import { activeSettlements,businessBalance } from '@/lib/settlement/balance';
 import { receiptBalanceSelect, paymentAllocationsSelect } from '@/lib/prepayments/balance-select';
 import { formatCustomerPayerLabel } from '@/lib/customer-display';
 import { bufferDeadline } from './whatsapp-buffer';
@@ -42,7 +43,7 @@ export async function refreshCorrectionInTransaction(tx: DbTransactionClient, de
   const orderId = typeof snapshot.orderId === 'string' ? snapshot.orderId : '';
   const customerId = typeof snapshot.customerId === 'string' ? snapshot.customerId : '';
   const order = await tx.order.findFirst({ where: { id: orderId,...buyerWhere([customerId]) }, include: { relocations:activeMoves, receipts: { select: receiptBalanceSelect },
-    paymentAllocations: paymentAllocationsSelect, invoice: true, customer: true } });
+    settlements: activeSettlements, paymentAllocations: paymentAllocationsSelect, invoice: true, customer: true } });
   const contact = await tx.customerWhatsAppContact.findFirst({ where: { customerId, optedInAt: { not: null }, optedOutAt: null }, orderBy: { updatedAt: 'desc' } });
   const where = { id: delivery.id, status: delivery.status, updatedAt: delivery.updatedAt, claimToken: null };
   const share=order?.relocations?.length?attributedOrders(order,computeOrderBalanceFromReceipts(order)).find(s=>s.customerId===customerId):null;
@@ -72,7 +73,7 @@ export async function refreshCorrectionInTransaction(tx: DbTransactionClient, de
     return null;
   }
   const currentSnapshot = { customerId, orderId, customerName: formatCustomerPayerLabel(customer), language: customer.notificationLanguage,
-    orderNos: [order.orderNo], invoiceNo: order.invoice.invNo, orderBalance:share?.outstanding??computeOrderBalanceFromReceipts(order),
+    orderNos: [order.orderNo], invoiceNo: order.invoice.invNo, orderBalance:share?.outstanding??businessBalance(order,computeOrderBalanceFromReceipts(order)).toNumber(),
     receiptNo: [...new Set(changes.map(change => String((change.row.businessSnapshot as Record<string, unknown>).receiptNo || '-')))].join(', '),
     correctionReason: changes.some(change => change.removed) ? 'RECEIPT_REMOVED' : 'RECORD_CHANGED',
     correctedSources: changes.map(change => ({ id: change.row.id, signature: change.signature })),

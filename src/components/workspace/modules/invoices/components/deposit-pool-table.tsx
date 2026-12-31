@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { ReturnedDeposit } from '../../shared/returned-deposit';
 import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { formatOrderNameDisplay, formatUsdAmount } from '@/lib/display-format';
+import { formatOrderNameDisplay, formatLedgerUsd } from '@/lib/display-format';
 import { isActivePoolRow, type DepositPool } from '@/lib/prepayments/pool-types';
 import { PrepaymentDialog } from './prepayment-dialog';
 import type { TransferFromOrder } from '../types';
@@ -42,11 +42,12 @@ export function DepositPoolTable({ pool, tx, isAdmin, onHistory, onTransfer, onC
             </Button> : formatOrderNameDisplay(row.orderNo || '-')}
             {row.receiptNo && <div className="text-xs text-muted-foreground">{row.receiptNo}</div>}
             {row.returnEvent && <ReturnedDeposit event={row.returnEvent} tx={tx} />}
+            {Number(row.roundingAmount)>0 && <div className="mt-1 text-xs text-teal-800 dark:text-teal-200">{tx('尾差结清','Rounding Adjustment')} · {formatLedgerUsd(row.roundingAmount!)}</div>}
             {row.pendingSignature && <Badge variant="outline">{tx('待签名', 'Awaiting Signature')}</Badge>}
           </TableCell>
-          <TableCell>{row.customerLabel}</TableCell><TableCell data-label={tx('可用', 'Available')}>{formatUsdAmount(row.availableAmount)}</TableCell>
-          <TableCell data-label={tx('已使用', 'Used')}>{formatUsdAmount(row.usedAmount)}</TableCell>
-          <TableCell data-label={tx('预留 / 冻结', 'Reserved / Held')}><div className="whitespace-nowrap">{formatUsdAmount(row.reservedAmount)} / {formatUsdAmount(row.heldAmount)}</div>
+          <TableCell>{row.customerLabel}</TableCell><TableCell data-label={tx('可用', 'Available')}>{formatLedgerUsd(row.availableAmount)}</TableCell>
+          <TableCell data-label={tx('已使用', 'Used')}>{formatLedgerUsd(row.usedAmount)}</TableCell>
+          <TableCell data-label={tx('预留 / 冻结', 'Reserved / Held')}><div className="whitespace-nowrap">{formatLedgerUsd(row.reservedAmount)} / {formatLedgerUsd(row.heldAmount)}</div>
             {row.held && <Badge variant="outline">{tx('删除审批中', 'Deletion Pending')}</Badge>}
             {!row.active && <Badge variant="outline">{tx('不可用', 'Unavailable')}</Badge>}
           </TableCell>

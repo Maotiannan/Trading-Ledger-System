@@ -33,6 +33,13 @@ it('distinguishes verified zero payments from absent, denied, stale and offline 
   expect(await readGroupFinance(user, key)).toEqual({ status: 'unavailable' });
   expect(await readGroupFinance(user, key)).toMatchObject({ status: 'available', receivedCents: 0, outstandingCents: 10000 });
 });
+it('keeps the non-cash adjustment separate from actual cash in the internal finance projection',async()=>{
+  mockTx.order.findFirst.mockResolvedValueOnce({...order,receipts:[{usd:99.65}],
+    settlements:[{kind:'ORDER',customerId:'c',amount:0.35}]});
+  expect(await readGroupFinance(user,key)).toMatchObject({
+    status:'available',receivableCents:10000,receivedCents:9965,roundingAdjustmentCents:35,outstandingCents:0,
+  });
+});
 it('does not certify an unsupported currency or rejected publication', async () => {
   const other = { ...snapshot, currency: 'EUR' };
   mockTx.mucontInvoiceGeneration.findUnique.mockResolvedValueOnce({ ...record, snapshot: other, payloadHash: invoicePayloadHash(other) })

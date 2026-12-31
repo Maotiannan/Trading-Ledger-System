@@ -4,6 +4,15 @@ import {
 } from '@/lib/payment-type-classifier';
 
 describe('payment-type-classifier', () => {
+  it('bounds overpayment as well as underpayment, using the actual buyer limits', () => {
+    const base = { isPoolOrder: false, isDepositPayment: false, isFirstPayment: false };
+    expect(classifyPaymentType({ ...base, balanceAfter: -5.01 })).toBe('Std');
+    const limits = { minimum: -10, maximum: 1 };
+    expect([-10.01, -10, 0, 1, 1.01].map(balanceAfter =>
+      classifyPaymentType({ ...base, balanceAfter, limits }))).toEqual(['Std', 'Final', 'Final', 'Final', 'Std']);
+    expect(classifyPaymentType({ ...base, balanceAfter: 0.01, limits: { minimum: 0, maximum: 0 } })).toBe('Std');
+  });
+
   it('classifies a first real-invoice payment that clears the balance as Full payment', () => {
     const type = classifyPaymentType({
       balanceAfter: 0,

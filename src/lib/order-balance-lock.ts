@@ -1,4 +1,5 @@
 import {guardRelocation} from './relocation/collection';
+import type { SettlementWrites } from './settlement/writes';
 import { Prisma } from '@prisma/client';
 import { createApiError } from '@/lib/api-error';
 import type { DbTransactionClient } from '@/lib/transaction';
@@ -36,12 +37,13 @@ export async function lockReceiptBalances(tx: DbTransactionClient, receiptIds: s
 
 // The financial transaction boundary protects writes added by imports and derived
 // workflows as well as explicit UI actions. Read/decide paths still lock up front.
-export function guardFinancialWrites(tx: DbTransactionClient): DbTransactionClient {
+export function guardFinancialWrites(tx: DbTransactionClient, settlements?: SettlementWrites): DbTransactionClient {
   const mutations = new Set(['create', 'createMany', 'update', 'updateMany', 'delete', 'deleteMany', 'upsert']);
   const guarded = new Proxy(tx, {
     get(target, name) {
       const delegate = Reflect.get(target, name);
-      if (name !== 'receipt' && name !== 'order' && name !== 'customer') return typeof delegate === 'function' ? delegate.bind(target) : delegate;
+      if (!delegate || (name !== 'receipt' && name !== 'order' && name !== 'customer' && !settlements?.tracks(name)))
+        return typeof delegate === 'function' ? delegate.bind(target) : delegate;
       return new Proxy(delegate, {
         get(model, method) {
           const operation = Reflect.get(model, method);
@@ -50,6 +52,7 @@ export function guardFinancialWrites(tx: DbTransactionClient): DbTransactionClie
             const where = args.where as Prisma.ReceiptWhereInput & Prisma.OrderWhereInput | undefined;
             const data = (Array.isArray(args.data) ? args.data : [args.data, args.create, args.update].filter(Boolean)) as Array<Record<string, unknown>>;
             const selection = where || (method === 'deleteMany' || method === 'updateMany' ? {} : undefined);
+            const tracked = settlements?.tracks(name) && await settlements.before(tx,name,method,args,data);
             let receiptIds: string[] = [];
             let pendingSignature=false;
             if (name === 'customer') {
@@ -63,7 +66,7 @@ export function guardFinancialWrites(tx: DbTransactionClient): DbTransactionClie
               await guardRelocation(guarded, 'order', method, rows.map(r=>r.id),data);
               await guardSourceCustomerWrites(tx, 'order', method, args, rows.map((row) => row.id));
               await guardPrepaymentWrites(guarded, 'order', method, args, rows.map((row) => row.id));
-            } else {
+            } else if (name === 'receipt') {
               const rows = selection ? await tx.receipt.findMany({ where: selection, select: { id: true, status:true } }) : [];
               pendingSignature=rows.some(row=>row.status==='SIGNING_PENDING');
               receiptIds = rows.map(row => row.id);
@@ -85,6 +88,7 @@ export function guardFinancialWrites(tx: DbTransactionClient): DbTransactionClie
               await guardPrepaymentWrites(guarded, 'receipt', method, args, rows.map((row) => row.id));
             }
             const result = await operation.call(model, args);
+            if (tracked && settlements?.tracks(name)) settlements.after(name,result);
             if (name === 'receipt' && (method==='create'||method==='upsert'||pendingSignature||data.some(row=>'usd' in row||'orderId' in row||'order' in row))&&!method.startsWith('delete')) {
               if (result?.id) await allocateNewReceipt(guarded, result.id);
               else for (const id of receiptIds) await allocateNewReceipt(guarded, id);

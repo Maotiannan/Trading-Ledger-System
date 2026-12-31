@@ -1,4 +1,5 @@
 export type DepositPoolRow = {
+  roundingAmount?: string;
   returnEvent?:import('../relocation/return-history').ReturnHistory;
   id: string; kind: 'LEGACY' | 'CREDIT'; orderId: string | null; orderNo: string; customerLabel: string;
   creditId: string | null; receiptNo: string | null; availableAmount: string; usedAmount: string; reservedAmount: string;

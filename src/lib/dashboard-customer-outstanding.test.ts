@@ -31,6 +31,18 @@ const invoice = (
 });
 
 describe('buildDashboardOutstandingSnapshot', () => {
+  it('uses settled amounts for released invoice lines and reminders, but raw balances for cache checks', () => {
+    const settled={...order('s','S','a',100,[receipt(99.65,'RECEIVED')]),
+      settlements:[{kind:'ORDER',amount:0.35,customerId:'a'}]};
+    const open=order('o','O','b',20,[]);
+    for(const sendable of [true,false]) {
+      const view=buildDashboardOutstandingSnapshot([invoice('i','2026-12-01',[settled,open])],Date.now(),undefined,sendable);
+      expect(view.orderBalances.get('s')).toBe(0.35);
+      expect(view.unpaidTotal).toBe(20);
+      expect(view.releasedInvoices[0].orders.map(r=>r.outstanding)).toEqual([20,0]);
+      expect(view.customerOutstanding.map(c=>c.customerId)).toEqual(['b']);
+    }
+  });
   it('excludes only pending residuals for reminders, not dashboards or approved shares',()=>{
     const item={...order('pending','KEEP-01','a',3000,[receipt(500,'RECEIVED')]),relocations:[
      {customerId:'b',customer:{mark:'B'},amount:800,payments:[]},

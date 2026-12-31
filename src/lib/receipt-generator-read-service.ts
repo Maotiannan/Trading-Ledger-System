@@ -1,3 +1,4 @@
+import { signingQuotes } from './settlement/quote';
 import { buyerChoices } from './relocation/collection';
 import { ReceiptGeneratorSessionStatus, ReceiptStatus, UserRole } from '@prisma/client';
 import { mapSessionForClient } from './receipt-generator-ticket';
@@ -69,7 +70,7 @@ async function suggestReceiptGeneratorPaymentType(input: {
   });
 
   const classification = classifyPaymentType({
-    balanceAfter: predictedBalanceAfter,
+    limits:{minimum:0,maximum:0}, balanceAfter: predictedBalanceAfter,
     isPoolOrder: Boolean(invNo && SYSTEM_POOL_INVOICE_NOS.has(invNo)),
     isDepositPayment: invNo === DEPOSIT_POOL_INVOICE_NO,
     isFirstPayment: !firstFormalReceipt,
@@ -117,8 +118,12 @@ export async function lookupReceiptGeneratorOrderContext(currentUser: CurrentUse
     : null;
   const matchedOrderNo = latestMatch?.orderNo || String(orderNo || '').trim();
 
-  const balanceBefore = latestMatch ? Number(latestMatch.orderBalance || 0) : null;
-  const suggestedPaymentType = await suggestReceiptGeneratorPaymentType({
+  const buyers=context.data?.buyers ?? [];
+  const ids=buyers.length ? buyers.map(b=>b.id) : customer?.id ? [customer.id] : [];
+  const quotes=await signingQuotes(db,latestMatch?.id,ids,Number(usdAmount));
+  const quote=ids.length===1 ? quotes.get(ids[0]) : undefined;
+  const balanceBefore = quote?.balanceBefore ?? (latestMatch ? Number(latestMatch.orderBalance || 0) : null);
+  const suggestedPaymentType = quote?.suggestedPaymentType ?? await suggestReceiptGeneratorPaymentType({
     latestMatch,
     hasCustomer: Boolean(customer),
     usdAmount,
@@ -133,13 +138,14 @@ export async function lookupReceiptGeneratorOrderContext(currentUser: CurrentUse
         customerName: customer.name || null,
         clientTel: customer.phone || null,
         usdAmount: Number(usdAmount || 0),
-        balanceBefore,
+        paymentType: suggestedPaymentType ?? undefined,
+        balanceBefore, roundingAdjustment:quote?.roundingAdjustment, projectedBalanceAfter:quote?.balanceAfter,
       })
     : null;
 
   return {
     data: {
-      buyers: context.data?.buyers,
+      buyers: buyers.map(b=>({...b,quote:quotes.get(b.id)})),
       orderNo: matchedOrderNo,
       invNo: invoiceSuggestion?.invNo || null,
       invoiceSuggestion,

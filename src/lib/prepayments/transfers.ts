@@ -1,3 +1,4 @@
+import {activeSettlements,businessBalance,creditRounding} from '../settlement/balance';
 import { activeMoves,distribute } from '../relocation/portions';
 import { lockParticipants,ledgerUser,readBook,denied } from '../relocation/book';
 import { lockOrderBalances } from '../order-balance-lock';
@@ -17,6 +18,7 @@ type Tx = DbTransactionClient;
 const sum = (values: Prisma.Decimal[]) => values.reduce((a, b) => a.plus(b), new Prisma.Decimal(0));
 export function creditRevision(row: CreditRow, frozen: boolean) {
   return canonicalHash({ id: row.id, customerId: row.customerId, amount: row.amount.toFixed(2), active: row.funding.active, frozen,
+    ...(!creditRounding(row).isZero() && {rounding:creditRounding(row).toFixed(2)}),
     receiptStatus: row.funding.receipt?.status, received: row.funding.receivedAmount.toFixed(2),
     allocations: [...row.allocations].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
       .map(a => ({ id: a.id, state: a.state, amount: a.amount.toFixed(2) })) });
@@ -32,7 +34,7 @@ async function requireCustomer(user: CurrentUser, tx: Tx, customerId: string) {
 async function isFrozen(tx: Tx, receiptId: string) {
   return Boolean(await tx.deletionRequest.findFirst({ where: { targetType: 'RECEIPT', targetId: receiptId, status: 'PENDING' } }));
 }
-function available(row: CreditRow) { return row.amount.minus(sum(row.allocations.map(a => a.amount))); }
+function available(row: CreditRow) { return row.amount.minus(sum(row.allocations.map(a => a.amount))).minus(creditRounding(row)); }
 
 async function verifyReturnOperator(tx:Tx, credit:CreditRow, user:CurrentUser) {
   if (!credit.id.startsWith(returnedCreditPrefix)) return;
@@ -72,6 +74,7 @@ export async function listPrepaymentCredits(user: CurrentUser, ownerIds?: string
       originalOrderId: originVisible ? row.funding.originalOrderId : null,
       active,
       transferred: row.funding.originalCustomerId !== row.customerId,
+      roundingAmount: creditRounding(row).toFixed(2),
       availableAmount: !frozen && active ? available(row).toFixed(2) : '0.00', held: frozen,
       usedAmount: used.toFixed(2), reservedAmount: reserved.toFixed(2),
       amount: row.amount.toFixed(2), revision: creditRevision(row, frozen) });
@@ -135,6 +138,9 @@ export async function transferPrepayment(user: CurrentUser, input: unknown) {
         conflict('Only the buyer’s own available credit can settle an approved share.');
       const order=book.order;
       const customerId=body.targetCustomerId;
+      const liability=book.view.shares.find(s=>s.customerId===customerId);
+      if (!liability || new Prisma.Decimal(liability.due).lt(body.amount))
+        conflict('订单可用未付金额不足 / Insufficient unsettled balance.');
       if(order.customerId!==customerId){
         const split=distribute(order.relocations.filter(m=>!m.pendingMode),customerId,body.amount);
         if(split.remainder.gt(0))conflict('待审批份额不可抵扣，已批准余额不足 / Insufficient approved share. Pending transfers cannot use credit.');
@@ -185,11 +191,11 @@ export async function transferPrepayment(user: CurrentUser, input: unknown) {
     const transfer = await tx.prepaymentTransfer.create({ data: { requestId: body.requestId, requestHash: hash, fromCreditId: credit.id,
       toCreditId: destination.id, amount: body.amount, actorId: user.id, reason: body.reason } });
     if (targetOrderId) {
-      const order = await tx.order.findUniqueOrThrow({ where: { id: targetOrderId }, include: { invoice: true, mucontGroup: true } });
+      const order = await tx.order.findUniqueOrThrow({ where: { id: targetOrderId }, include: { invoice: true, mucontGroup: true,settlements:activeSettlements } });
       if (order.canceledAt) conflict('Target invoice group was canceled. Select an active order.');
       if (!poolNames.includes(order.invoice.invNo)) {
         if (order.mucontGroup && await tx.prepaymentPlan.findFirst({ where: { invoiceBatchId: order.mucontGroup.invoiceBatchId, state: 'RESERVED' } })) conflict('Target has a pending generated plan. Complete or cancel it before transferring.');
-        const used = Prisma.Decimal.min(Prisma.Decimal.max(0, await calculateLiveOrderBalance(order.id, tx)), new Prisma.Decimal(body.amount));
+        const used = Prisma.Decimal.min(Prisma.Decimal.max(0, businessBalance(order,await calculateLiveOrderBalance(order.id, tx))), new Prisma.Decimal(body.amount));
         if (used.gt(0)) await tx.prepaymentAllocation.create({ data: { fundingId: credit.fundingId, creditId: destination.id,
           invoiceBatchId: order.mucontGroup?.invoiceBatchId, billingGroupId: order.mucontGroup?.billingGroupId,
           orderId: order.id, amount: used, state: 'APPLIED', appliedAt: new Date() } });

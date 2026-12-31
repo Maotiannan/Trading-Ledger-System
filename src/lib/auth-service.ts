@@ -7,7 +7,7 @@ import { auditActions, auditTargetTypes } from '@/lib/audit-catalog';
 import { createApiError } from '@/lib/api-error';
 import { db } from '@/lib/db';
 import type { CurrentUser } from '@/lib/request-auth';
-import { runInTransaction } from '@/lib/transaction';
+import { runInTransaction, runFinancialTransaction } from '@/lib/transaction';
 import { getHierarchyScope } from '@/lib/user-hierarchy';
 
 const roleRank: Record<UserRole, number> = {
@@ -216,7 +216,7 @@ export async function updateManagedUserRole(
     throw createApiError({ code: 'ROLE_NOT_ALLOWED', status: 403, message: '当前账户无权设置该角色' });
   }
 
-  const updated = await runInTransaction(async (tx) => {
+  const updated = await runFinancialTransaction(async (tx) => {
     const {target: live, byId, rows} = await lockManagedAccount(tx, currentUser, userId);
     const level = roleLevel[newRole];
     if (newRole !== live.role || level !== live.level) await requireUpgradedPassword(tx,userId);

@@ -34,6 +34,26 @@ describe('receipt-generator-layout', () => {
     expect(layout.receivedBy).toBe('Transferred via bank account');
   });
 
+  it('shows the adjustment separately without rewriting the amount on an earlier signed layout',()=>{
+    const input={receiptNo:'SIM',orderNo:'SIM-01',invNo:'SIM',customerName:'test',customerMark:null,
+      clientTel:null,usdAmount:99.65,balanceBefore:100,paymentType:'Full' as const};
+    expect(buildReceiptGeneratorLayout(input).balanceAfter).toBe(0.35);
+    const adjusted=buildReceiptGeneratorLayout({...input,roundingAdjustment:0.35});
+    expect(adjusted).toMatchObject({balanceAfter:0,usdAmount:99.65});
+    expect(adjusted.resteAPayer).toContain('$0.35');
+    expect(adjusted.amountInWords).toContain('sixty-five cents');
+    expect(adjusted.resteAPayer).toContain('$99.65');
+    const legacy=buildReceiptGeneratorLayout({...input,centPrecision:false});
+    expect(legacy.amountInWords).toBe('One hundred US dollars only');
+    expect(legacy).not.toHaveProperty('centPrecision');
+    expect(adjusted.resteAPayer).toContain('= $0');
+    expect(buildReceiptGeneratorLayout({...input,roundingAdjustment:0.34}).balanceAfter).toBe(0.35);
+    const partial = {...input, balanceBefore:43, usdAmount:38, roundingAdjustment:2, projectedBalanceAfter:3};
+    expect(buildReceiptGeneratorLayout(partial)).toMatchObject({roundingAdjustment:2,balanceAfter:3});
+    expect(buildReceiptGeneratorLayout({...partial,projectedBalanceAfter:2.99})).toMatchObject({roundingAdjustment:0,balanceAfter:5});
+    expect(buildReceiptGeneratorLayout({...partial,roundingAdjustment:2.001})).toMatchObject({roundingAdjustment:0,balanceAfter:5});
+  });
+
   it('formats generated receipt dates in Guinea time', () => {
     const layout = buildReceiptGeneratorLayout({
       receiptNo: '0010005',

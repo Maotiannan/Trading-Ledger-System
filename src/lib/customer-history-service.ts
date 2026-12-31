@@ -5,6 +5,7 @@ import { db } from '@/lib/db';
 import { refreshSourceInvoiceDateRows } from '@/lib/integrations/mucont-invoice-metadata';
 import { apiErrorCodes, createApiError } from '@/lib/api-error';
 import { computeOrderBalanceFromReceipts } from '@/lib/order-balance';
+import { activeSettlements } from '@/lib/settlement/balance';
 import { receiptBalanceSelect, paymentAllocationsSelect } from '@/lib/prepayments/balance-select';
 import {
   normalizeCustomerHistoryPagination,
@@ -108,7 +109,7 @@ export async function readCustomerHistory(input: CustomerHistoryReadInput) {
       },
       relocations:activeMoves,
       receipts: { select: receiptBalanceSelect },
-      paymentAllocations: paymentAllocationsSelect,
+      settlements: activeSettlements, paymentAllocations: paymentAllocationsSelect,
     },
     orderBy: [{ createdAt: 'desc' }],
   });

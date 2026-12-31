@@ -21,6 +21,10 @@ import { buildOrderVisibilityWhere, managedOwnershipWhere } from '@/lib/resource
 import { getSystemSettingsWithDefaults } from '@/lib/system-settings';
 import { serializeOrderTokens } from '@/lib/tokenizer';
 import { runInTransaction } from '@/lib/transaction';
+import { activeSettlements, businessBalance, rounding } from './settlement/balance';
+import { computeOrderBalanceFromReceipts } from './order-balance';
+import { paymentAllocationsSelect, receiptBalanceSelect } from './prepayments/balance-select';
+import { SYSTEM_POOL_INVOICE_NOS } from './payment-type-classifier';
 import { getHierarchyScope } from '@/lib/user-hierarchy';
 import { MU_CONTRACT_PROVIDER } from '@/lib/integrations/mu-contract-constants';
 import {
@@ -145,6 +149,7 @@ function serializeTracker(
   ownerIds: ReadonlySet<string>,
   attachments: ReadonlySet<string>,
   conflictingSourcePiIds: ReadonlySet<string>,
+  settlement?: {balance:number; adjustment:number},
 ) {
   const externalSourceLinks = Array.isArray(row.externalSourceLinks)
     ? row.externalSourceLinks as Array<Record<string, unknown>>
@@ -171,10 +176,11 @@ function serializeTracker(
       || source?.customerMatchStatus === ExternalCustomerMatchStatus.CONFLICT);
   return {
     ...publicRow,
+    ...(financeOrder && settlement && {financeOrder: {...financeOrder,orderBalance:settlement.balance}, settlement}),
     ...(moved?.length?{relocationMarks:[...new Set(moved.map(m=>m.customer.mark))]}:{}),
     customerMark: customer ? customer.mark : row.customerMark,
     amount: asNumber(row.amount),
-    orderBalance: asNumber(financeOrder?.billingKey||moved?.length ? financeOrder!.orderBalance : row.orderBalance),
+    orderBalance: settlement?.balance ?? asNumber(financeOrder?.billingKey||moved?.length ? financeOrder!.orderBalance : row.orderBalance),
     confirmedAt: row.confirmedAt instanceof Date ? row.confirmedAt : null,
     financeOrderNo: typeof financeOrder?.orderNo === 'string' ? financeOrder.orderNo : null,
     financeInvNo: typeof financeInvoice?.invNo === 'string' ? financeInvoice.invNo : null,
@@ -424,6 +430,22 @@ export async function listOrderTrackers(
     : [];
   const conflictingSourcePiIds = new Set(sourceConflicts.map((row) => row.sourcePiId));
 
+  // A tracker may be visible without access to its linked financial order.
+  // Project balances only for stable, visible links, never by the displayed ORDER NO.
+  const linked = [...new Set(rows.flatMap(row => row.financeOrder ? [row.financeOrder.id] : []))];
+  const live = linked.length ? await db.order.findMany({
+    where: { id:{in:linked}, AND: [buildOrderVisibilityWhere(ownerIds)],
+      // A separately managed billing group without local payment evidence
+      // keeps its posted balance. Its face value is not a replacement balance.
+      OR: [{billingKey: ''}, {receipts:{some:{}}}, {paymentAllocations:{some:{state:'APPLIED'}}},
+        {settlements:{some:{reversedAt:null}}}],
+      invoice:{canceledAt:null, invNo:{notIn:[...SYSTEM_POOL_INVOICE_NOS]}} },
+    select: {id:true, amount:true, settlements:activeSettlements, receipts:{select:receiptBalanceSelect},
+      paymentAllocations:paymentAllocationsSelect},
+  }) : [];
+  const balances = new Map(live.map(o=>[o.id,{
+    balance:businessBalance(o,computeOrderBalanceFromReceipts(o)).toNumber(),adjustment:rounding(o).toNumber(),
+  }]));
   const data = rows.map((row) => {
     return serializeTracker(
       row as unknown as Record<string, unknown>,
@@ -432,6 +454,7 @@ export async function listOrderTrackers(
       scope.ownerVisibleIds,
       attachments,
       conflictingSourcePiIds,
+      row.financeOrder ? balances.get(row.financeOrder.id) : undefined,
     );
   });
 

@@ -8,7 +8,7 @@ import { db } from '@/lib/db';
 import type { DetailEditableItemPatch, DetailEditablePatch, DetailEditRequestRow } from '@/lib/detail-edit-types';
 import { buildDetailVisibilityWhere } from '@/lib/resource-visibility';
 import type { CurrentUser } from '@/lib/request-auth';
-import { runInTransaction } from '@/lib/transaction';
+import { runFinancialTransaction as runInTransaction } from '@/lib/transaction';
 import { getHierarchyScope } from '@/lib/user-hierarchy';
 import { updateDetailRecord } from '@/lib/detail-service';
 

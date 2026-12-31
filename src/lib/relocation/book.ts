@@ -3,6 +3,7 @@ import type { DbTransactionClient as Tx } from '@/lib/transaction';
 import { createApiError } from '@/lib/api-error';
 import { addMoney } from '@/lib/money';
 import { activeMoves, portions } from './portions';
+import { activeSettlements } from '../settlement/balance';
 import { buildOrderVisibilityWhere, buildReceiptVisibilityWhere } from '@/lib/resource-visibility';
 import { customerAccessWhere } from '@/lib/customer-scope';
 import { getHierarchyScope } from '@/lib/user-hierarchy';
@@ -75,6 +76,7 @@ export async function readBook(
   orderId: string,
   review = false,
   legacyBuyer?: { id: string; since: Date },
+  restoredSurplus?: Prisma.Decimal,
 ) {
   const owners = [...(await getHierarchyScope(user, tx)).ownerVisibleIds];
   const order = await tx.order.findFirst({
@@ -89,6 +91,7 @@ export async function readBook(
       mucontGroup: true,
       customer: { select: profile },
       relocations: activeMoves,
+      settlements: activeSettlements,
       attributedPayments: { where: { closedAt: null }, orderBy: { id: 'asc' } },
       paymentAllocations: {
         where: { state: { in: ['APPLIED', 'RESERVED'] } },
@@ -285,7 +288,16 @@ export async function readBook(
   const paid = addMoney(payments.map((p) => p.used));
   const due = order.amount.minus(paid);
   const shares = portions(order, due);
-  if (shares.some((s) => s.amount.lt(0) || s.paid.lt(0) || s.due.lt(0))) {
+  if (shares.some((s) => {
+    if (s.amount.lt(0) || s.paid.lt(0)) return true;
+    if (s.due.gte(0)) return false;
+    // ALL carries the original paid amount, including any settled overpayment.
+    // During approval the adjustment is suspended. Require exact evidence of
+    // the inherited difference; an unrelated legacy surplus remains blocked.
+    if (s.customerId === customer.id && restoredSurplus?.eq(s.due.negated())) return false;
+    return !order.relocations.some(m => m.customerId === s.customerId &&
+      m.amount.minus(addMoney(m.payments.filter(p => p.kind === 'INHERITED').map(p => p.amount))).eq(s.due));
+  })) {
     if (!review)
       conflict('请先处理历史多付或归属冲突 / Resolve legacy surplus or conflicting payments first');
     hold ||= 'SURPLUS';
@@ -304,7 +316,7 @@ export async function readBook(
     originalMark: customer.mark,
     amount: order.amount.toFixed(2),
     paid: paid.toFixed(2),
-    due: due.toFixed(2),
+    due: addMoney(shares.map(s => s.due.gt(0) ? s.due : zero)).toFixed(2),
     blocked,
     hold,
     shares: shares.map((s) => ({
@@ -332,7 +344,9 @@ export async function readBook(
       ],
     })),
     unassigned: parts
-      .filter((p) => !p.relocationId && p.kind !== 'ORIGINAL')
+      .filter((p) => !p.relocationId && p.kind !== 'ORIGINAL' &&
+        !(p.kind==='EXCESS' && !p.allocationId && order.settlements?.some(a=>a.kind==='EXCESS' &&
+          a.customerId===p.customerId && a.receiptId===p.receiptId)))
       .map((p) => ({
         id: p.id,
         kind: p.kind,

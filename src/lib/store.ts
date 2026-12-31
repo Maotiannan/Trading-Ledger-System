@@ -52,6 +52,7 @@ export interface Order {
   orderNo: string;
   amount: number;
   orderBalance: number;
+  roundingAdjustment?: number;
   invoice?: { id?: string; invNo: string | null } | null;
   customerMark?: string | null;
   customerName?: string | null;
@@ -106,6 +107,8 @@ export interface Receipt {
   isMerged: boolean;
   note: string | null;
   balanceAfter?: number | null;
+  paymentType?: import('./payment-type-classifier').PaymentTypeClassification;
+  roundingAdjustment?: number;
   isSystemTransfer?: boolean;
   transferReference?: string | null;
   signedTransferState?: string | null;

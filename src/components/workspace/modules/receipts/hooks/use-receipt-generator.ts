@@ -25,7 +25,7 @@ import {
 type Opening = { buyerId?:string; operatorId: string; operationId: string; action: 'create-session'; orderNo: string; usdAmount: number;
   paymentMode: ReceiptGeneratorPaymentMode; fraisStatus: ReceiptGeneratorFraisStatus; paymentType: ReceiptGeneratorPaymentType; receivedBy: ReceiptGeneratorReceivedBy };
 type ReceiptGeneratorContext = {
- buyers?:import('@/lib/relocation/collection').Buyer[];
+ buyers?:(import('@/lib/relocation/collection').Buyer & {quote?:import('@/lib/settlement/quote').SigningQuote})[];
   orderNo: string;
   invNo: string | null;
   customer: {
@@ -40,6 +40,7 @@ type ReceiptGeneratorContext = {
   suggestedPaymentType?: ReceiptGeneratorPaymentType | null;
   preview?: {
     balanceAfter: number | null;
+    roundingAdjustment?: number;
   } | null;
 } | null;
 
@@ -87,6 +88,7 @@ export function useReceiptGenerator(params: {
   const [generatorPaymentType, setGeneratorPaymentType] = useState<ReceiptGeneratorPaymentType>('Standard');
   const [generatorReceivedBy, setGeneratorReceivedBy] = useState<ReceiptGeneratorReceivedBy>(RECEIPT_GENERATOR_RECEIVED_BY);
   const [buyerId,setBuyerId]=useState('');
+  const currentBuyer=useRef('');
   const [generatorContext, setGeneratorContext] = useState<ReceiptGeneratorContext>(null);
   const [generatorContextLoading, setGeneratorContextLoading] = useState(false);
   const [generatorCreating, setGeneratorCreating] = useState(false);
@@ -181,8 +183,11 @@ export function useReceiptGenerator(params: {
         if (suggestedOrderNo && suggestedOrderNo !== orderNo) {
           setGeneratorOrderNo((prev) => (prev.trim() === orderNo ? suggestedOrderNo : prev));
         }
-        if (!generatorPaymentTypeTouched.current && context?.suggestedPaymentType) {
-          setGeneratorPaymentType(normalizeReceiptGeneratorPaymentType(context.suggestedPaymentType));
+        const quote=(context as ReceiptGeneratorContext)?.buyers?.find(c=>c.id===currentBuyer.current)?.quote;
+        const suggestion=quote?.suggestedPaymentType ?? context?.suggestedPaymentType;
+        if (suggestion && (!generatorPaymentTypeTouched.current || quote || typeof context?.preview?.roundingAdjustment==='number')) {
+          const preserveDeposit = generatorPaymentTypeTouched.current;
+          setGeneratorPaymentType(previous => preserveDeposit && previous === 'Deposit' ? previous : normalizeReceiptGeneratorPaymentType(suggestion));
         }
         setGeneratorContext(context);
         setGeneratorError(null);
@@ -202,7 +207,7 @@ export function useReceiptGenerator(params: {
 
   const resetGeneratorState = useCallback(() => {
     setShowGeneratorLaunch(false);
-    setBuyerId('');setGeneratorOrderNo('');
+    currentBuyer.current='';setBuyerId('');setGeneratorOrderNo('');
     setGeneratorUsdAmount('');
     setGeneratorPaymentMode(RECEIPT_GENERATOR_PAYMENT_MODES[0]);
     setGeneratorFraisStatus(RECEIPT_GENERATOR_FRAIS_STATUSES[0]);
@@ -217,7 +222,7 @@ export function useReceiptGenerator(params: {
 
   const updateGeneratorOrderNo = useCallback((value: string) => {
     generatorPaymentTypeTouched.current = false;
-    setBuyerId('');setGeneratorContext(null);setGeneratorOrderNo(value);
+    currentBuyer.current='';setBuyerId('');setGeneratorContext(null);setGeneratorOrderNo(value);
   }, []);
 
   const updateGeneratorUsdAmount = useCallback((value: string) => {
@@ -310,7 +315,13 @@ export function useReceiptGenerator(params: {
   }, [openSigningTargetImpl, setError, tx]);
 
   return {
-    previousOpening, newOpening,buyerId,setBuyerId,
+    previousOpening, newOpening,buyerId,setBuyerId:(id:string)=>{
+      currentBuyer.current=id;
+      setBuyerId(id);
+      generatorPaymentTypeTouched.current=false;
+      const suggestion=generatorContext?.buyers?.find(b=>b.id===id)?.quote?.suggestedPaymentType;
+      if(suggestion)setGeneratorPaymentType(suggestion);
+    },
     showGeneratorLaunch,
     setShowGeneratorLaunch,
     generatorOrderNo,

@@ -31,6 +31,7 @@ export function revalidateLedgerData<T>(key: string, request: () => Promise<T>):
 }
 
 const writes: Record<string, readonly string[]> = {
+  settings: ['settlement-save'],
   invoice: ['import-rows', 'import-excel', 'addOrder', 'updateOrder', 'deleteOrder', 'transferBalance', 'updateInvoiceDates', 'rematch-apply', 'rematch', 'renameInvoice', 'assignBranchAdmin'],
   receipt: ['direct-create', 'confirm', 'update', 'mark-received', 'delete', 'reverse-transfer'],
   detail: ['direct-create', 'confirm', 'update', 'mark-received', 'delete'],

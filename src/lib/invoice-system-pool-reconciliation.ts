@@ -122,6 +122,8 @@ async function applyVerifiedSystemPoolMove(
   const source = input.source;
   await assertUnlinkedInvoice(tx, input.targetInvoice.id);
   await lockOrderSnapshots(tx, [source], input.targetOrderId ? [input.targetOrderId] : []);
+  if(await tx.settlementAdjustment?.findFirst({where:{orderId:source.id,reversedAt:null},select:{id:true}}))
+    throw repairConflict('该定金已尾差结清，不能重新匹配 / Settled rounding cannot be matched again');
   const sourcePool = source.invoice.invNo as SystemPoolInvoiceNo;
   const movedReceiptCount = await tx.receipt.count({ where: { orderId: source.id } });
   if (movedReceiptCount && source.customerId && source.customerId !== input.customer.customerId) {
@@ -217,7 +219,7 @@ export async function previewSystemPoolRepairs(
     where: {
       AND: [
         input.orderWhere,
-        { invoice: { invNo: { in: poolInvoiceNos } } },
+        { invoice: { invNo: { in: poolInvoiceNos } }, settlements:{none:{reversedAt:null}} },
       ],
     },
     select: {

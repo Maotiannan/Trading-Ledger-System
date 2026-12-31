@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ListPagination } from '@/components/workspace/modules/shared/list-pagination';
 import { formatAppDate } from '@/lib/app-time';
-import { formatOrderNameDisplay, formatUsdAmount } from '@/lib/display-format';
+import { formatOrderNameDisplay, formatLedgerUsd } from '@/lib/display-format';
 import { formatReceiptHistoryAmount, receiptHistoryStatusLabel, type ReceiptHistorySource } from '@/lib/receipt-history-labels';
 import { HistoryPaymentSource } from '@/components/workspace/modules/shared/history-payment-source';
 import { Loader2 } from 'lucide-react';
@@ -76,7 +76,7 @@ export type CustomerOrderHistoryContentProps = {
 };
 
 function money(value: number) {
-  return formatUsdAmount(value || 0);
+  return formatLedgerUsd(value || 0);
 }
 
 function OrderNoText({ value }: { value: string | null }) {

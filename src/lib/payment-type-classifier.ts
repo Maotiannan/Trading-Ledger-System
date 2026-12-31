@@ -1,4 +1,5 @@
 import type { ReceiptGeneratorPaymentType } from '@/lib/receipt-generator-layout';
+import { withinLimits, type Limits } from './settlement/limits';
 
 export const DEPOSIT_POOL_INVOICE_NO = 'DEPOSIT_POOL';
 export const UN_ASSOCIATED_POOL_INVOICE_NO = 'Un_Associated';
@@ -15,6 +16,7 @@ export function receiptEntryDestination(invoiceNo?: string): ReceiptEntryDestina
 export type PaymentTypeClassification = 'Initial' | 'Final' | 'Full payment' | 'Std' | 'Deposit';
 
 export type PaymentTypeClassificationInput = {
+  limits?: Limits;
   balanceAfter: number | null;
   isPoolOrder: boolean;
   isDepositPayment: boolean;
@@ -22,7 +24,7 @@ export type PaymentTypeClassificationInput = {
 };
 
 export function classifyPaymentType(input: PaymentTypeClassificationInput): PaymentTypeClassification {
-  if (!input.isPoolOrder && typeof input.balanceAfter === 'number' && input.balanceAfter <= 5) {
+  if (!input.isPoolOrder && typeof input.balanceAfter === 'number' && withinLimits(input.balanceAfter, input.limits)) {
     if (input.isFirstPayment && !input.isDepositPayment) {
       return 'Full payment';
     }

@@ -16,6 +16,7 @@ import { formatAppDate, formatAppDateTime } from '@/lib/app-time';
 
 type Text = (zh: string, en: string) => string;
 type Preview = {
+  orderAmount?: string;
   previousDue: string;
   previousPaid: string;
   kind: string;
@@ -459,10 +460,13 @@ function ReviewPanel({ r, tx, decide, busy }: { r: InboxRow; tx: Text; decide: D
   const targetPaid = delta + cents(r.applied);
   const relocated = r.legacy && r.full ? cents(r.originalDue) + targetPaid : cents(r.amount);
   const transfer = r.legacy ? relocated : 0;
-  const targetDue = cents(r.targetDue) + transfer - delta;
-  const originalDue = cents(r.originalDue) - transfer + delta;
+  const projected = delta === 0 ? r.projected : null;
+  const targetDue = projected ? cents(projected.targetDue) : cents(r.targetDue) + transfer - delta;
+  const originalDue = projected ? cents(projected.originalDue) : cents(r.originalDue) - transfer + delta;
   const unconfirmed = entries.some((e) => e.uncertain && !choices[e.id]);
-  const overflow = r.financial && (originalDue < 0 || targetDue < 0 || targetPaid > relocated || targetPaid < 0);
+  const inheritedSurplus = projected ? cents(projected.inheritedSurplus) : 0;
+  const overflow = r.financial && (originalDue < 0 || targetDue < -inheritedSurplus ||
+    targetPaid > relocated + inheritedSurplus || targetPaid < 0);
   const later = entries.filter((e) => e.laterPayment && (choices[e.id] || e.defaultId) === r.targetId);
   const refundCents = r.legacy ? later.reduce((n, e) => n + cents(e.amount), 0) : cents(r.returned);
   const reject = () => {
@@ -510,7 +514,7 @@ function ReviewPanel({ r, tx, decide, busy }: { r: InboxRow; tx: Text; decide: D
             <b>{tx('申请时', 'Requested')}</b>
             <b>{tx('当前', 'Now')}</b>
             {[
-              [tx('订单总额', 'Total'), dollars(cents(p.previousDue) + cents(p.previousPaid)), r.orderAmount],
+              [tx('订单总额', 'Total'), dollars(p.orderAmount ? cents(p.orderAmount) : cents(p.previousDue) + cents(p.previousPaid)), r.orderAmount],
               [tx('已付', 'Paid'), '$' + p.previousPaid, r.currentPaid],
               [tx('未付', 'Due'), '$' + p.previousDue, r.currentDue],
             ].map(([label, before, now]) => (
@@ -565,6 +569,7 @@ function ReviewPanel({ r, tx, decide, busy }: { r: InboxRow; tx: Text; decide: D
           <b>
             {tx('批准后', 'After approval')} · {tx('转移金额', 'Share')} {dollars(relocated)}
           </b>
+          {delta !== 0 && <p>{tx('以下未付金额尚未扣除审批时适用的尾差', 'Balances below are before rounding at approval.')}</p>}
           <div>
             {r.originalMark} · {tx('剩余欠款', 'Due')} {dollars(originalDue)}
           </div>

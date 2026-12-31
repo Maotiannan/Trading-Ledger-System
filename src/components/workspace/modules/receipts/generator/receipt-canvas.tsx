@@ -42,9 +42,10 @@ function ptToPx(pt: number) {
   return (pt * 96) / 72;
 }
 
-function formatTemplateMoney(value: number) {
-  return Math.round(Number(value) || 0).toLocaleString('en-US', {
-    maximumFractionDigits: 0,
+function formatTemplateMoney(value: number, centPrecision=false) {
+  return (centPrecision ? value : Math.round(Number(value) || 0)).toLocaleString('en-US', {
+    minimumFractionDigits: centPrecision && !Number.isInteger(value) ? 2:0,
+    maximumFractionDigits: centPrecision ? 2:0,
   });
 }
 
@@ -511,7 +512,7 @@ async function drawReceiptCanvas(
   ctx.strokeRect(usdBoxX, amountY, usdWidth, amountBoxHeight);
   ctx.textAlign = 'center';
   ctx.font = `700 ${RECEIPT_TEMPLATE_TEXT_REGIONS.amountRow.valueFontPt}pt Times New Roman`;
-  ctx.fillText(`$${formatTemplateMoney(layout.usdAmount)}#`, usdBoxX + usdWidth / 2, amountY + 5);
+  ctx.fillText(`$${formatTemplateMoney(layout.usdAmount, layout.centPrecision)}#`, usdBoxX + usdWidth / 2, amountY + 5);
 
   ctx.textAlign = 'left';
   ctx.strokeStyle = '#1a1a2e';

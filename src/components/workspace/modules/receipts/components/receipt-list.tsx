@@ -14,7 +14,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ListPagination } from '@/components/workspace/modules/shared/list-pagination';
 import { formatAppDate } from '@/lib/app-time';
-import { formatOrderNameDisplay, formatUsdAmount } from '@/lib/display-format';
+import { formatOrderNameDisplay, formatLedgerUsd } from '@/lib/display-format';
 import { Check, Eye, PenSquare, Pencil, RotateCcw, Trash2 } from 'lucide-react';
 
 export type ReceiptListProps = {
@@ -124,6 +124,13 @@ export function ReceiptList({
                 && receipt.status !== 'Bank_Transfer'
                 && (receipt.status !== 'RECEIVED' || isAdmin)
                 && (receipt.status !== 'SIGNING_PENDING' || isAdmin || isSigningPendingCreator);
+              const type=receipt.paymentType && ({
+                'Full payment':tx('全款','Full payment'),Final:tx('尾款','Final payment'),Initial:tx('首款','Initial payment'),
+                Std:tx('普通付款','Standard payment'),Deposit:tx('定金','Deposit'),
+              })[receipt.paymentType];
+              const settlement=type && <div className="text-xs text-muted-foreground">{type}
+                {!!receipt.roundingAdjustment && <div>{tx('尾差结清','Rounding Adjustment')} · {formatLedgerUsd(receipt.roundingAdjustment)}</div>}
+              </div>;
               const status = receipt.signedTransferState === 'VOIDED' ? 'VOIDED' : receipt.status;
               const date = formatAppDate(receipt.createdAt);
               const payer = receipt.transferReference ? 'Transferred from ' + receipt.transferReference : receipt.payer || '-';
@@ -135,11 +142,11 @@ export function ReceiptList({
                           : receipt.status === 'TRANSFERRED' ? tx('转移明细', 'Transfer details') : tx('部分已转移', 'Partially transferred')}
                       </summary>
                       <div className="space-y-1 py-1">
-                        <div>{tx('已转', 'Transferred')} {formatUsdAmount(Number(receipt.transferSummary.transferred))}</div>
-                        <div>{tx('已冻结', 'Reserved')} {formatUsdAmount(Number(receipt.transferSummary.reserved))}</div>
-                        <div>{tx('剩余有效金额', 'Effective remainder')} {formatUsdAmount(Number(receipt.transferSummary.remaining))}</div>
+                        <div>{tx('已转', 'Transferred')} {formatLedgerUsd(Number(receipt.transferSummary.transferred))}</div>
+                        <div>{tx('已冻结', 'Reserved')} {formatLedgerUsd(Number(receipt.transferSummary.reserved))}</div>
+                        <div>{tx('剩余有效金额', 'Effective remainder')} {formatLedgerUsd(Number(receipt.transferSummary.remaining))}</div>
                         {receipt.transferSummary.targets.map(target => <div key={target.receiptNo}>
-                          {target.receiptNo} · {formatUsdAmount(Number(target.amount))}
+                          {target.receiptNo} · {formatLedgerUsd(Number(target.amount))}
                         </div>)}
                       </div>
                     </details>
@@ -204,9 +211,9 @@ export function ReceiptList({
                   {receipt.needsCustomerFix && <div className="text-xs text-red-500">{tx('请修复客户信息', 'Please fix customer information')}</div>}
                 </TableCell>
                 <TableCell className={styles.desktop}>{receipt.customerMark || '-'}</TableCell>
-                <TableCell className={styles.money}>{formatUsdAmount(receipt.usd)}</TableCell>
+                <TableCell className={styles.money}>{formatLedgerUsd(receipt.usd)}</TableCell>
                 <TableCell className={styles.money} data-label={tx('余额', 'Balance')}>
-                  {typeof receipt.balanceAfter === 'number' ? formatUsdAmount(receipt.balanceAfter) : '-'}
+                  {typeof receipt.balanceAfter === 'number' ? formatLedgerUsd(receipt.balanceAfter) : '-'}
                 </TableCell>
                 <TableCell className={styles.payer}>{payer}</TableCell>
                 <TableCell className={styles.status}>
@@ -214,6 +221,7 @@ export function ReceiptList({
                     {status === 'VOIDED' || status === 'TRANSFERRED'
                       ? <Badge variant="outline">{ledgerStatusLabel(status, tx)}</Badge>
                       : getStatusBadge(status)}
+                    {settlement}
                     {transferDetails}
                   </div>
                   <div className={styles.metadata}>
@@ -234,12 +242,13 @@ export function ReceiptList({
                   <ListMore
                     label={tx('更多操作', 'More actions') + ' ' + (receipt.receiptNo || receipt.orderNo || receipt.id)}
                     title={tx('收据', 'Receipt') + ' ' + (receipt.receiptNo || '-')}
-                    description={formatOrderNameDisplay(receipt.orderNo) + ' · ' + formatUsdAmount(receipt.usd)}
+                    description={formatOrderNameDisplay(receipt.orderNo) + ' · ' + formatLedgerUsd(receipt.usd)}
                   >
                     <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-5 gap-y-2 text-sm">
                       <dt className="text-muted-foreground">MARK</dt><dd>{receipt.customerMark || '-'}</dd>
                       <dt className="text-muted-foreground">{tx('付款人', 'Payer')}</dt><dd>{payer}</dd>
                     </dl>
+                    {settlement}
                     {transferDetails}
                     {receipt.returnedDeposits?.map((event,i)=><ReturnedDeposit key={i} event={event} tx={tx}/>)}
                     {actions(true)}

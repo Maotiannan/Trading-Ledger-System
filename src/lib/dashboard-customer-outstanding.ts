@@ -3,10 +3,11 @@ import type { Prisma } from '@prisma/client';
 import { formatOrderNameDisplay } from '@/lib/display-format';
 import { addMoney, moneyToNumber, type MoneyInput } from '@/lib/money';
 import { computeOrderBalanceFromReceipts, type OrderBalanceReceiptInput, type OrderPaymentAllocationInput } from '@/lib/order-balance';
+import { activeSettlements, type Adjustments } from '@/lib/settlement/balance';
 import { receiptBalanceSelect, paymentAllocationsSelect } from '@/lib/prepayments/balance-select';
 import { customerBusinessLabel, customerBusinessSelect, type CustomerBusinessProfile } from '@/lib/customer-business-label';
 
-export type DashboardOutstandingOrderInput = {
+export type DashboardOutstandingOrderInput = Adjustments & {
   id: string;
   relocations?:Move[];
   orderNo: string;
@@ -92,7 +93,7 @@ export function dashboardOutstandingInvoiceSelect(orderWhere: Prisma.OrderWhereI
         amount: true,
         orderBalance: true,
         receipts: { select: receiptBalanceSelect },
-        paymentAllocations: paymentAllocationsSelect,
+        settlements: activeSettlements, paymentAllocations: paymentAllocationsSelect,
       },
     },
   } as const;
@@ -116,9 +117,7 @@ export function buildDashboardOutstandingSnapshot(
   }
 
   const balanceFor = (orderId: string) => orderBalances.get(orderId) ?? 0;
-  const unpaidTotal = moneyToNumber(addMoney(
-    invoices.flatMap((invoice) => invoice.orders.map((order) => Math.max(balanceFor(order.id), 0))),
-  ));
+  const orderDues = new Map<string, number>();
   const releasedInvoices: DashboardReleasedInvoice[] = [];
   const inTransitBalances: number[] = [];
   const customerOutstandingMap = new Map<string, DashboardCustomerOutstanding>();
@@ -129,6 +128,7 @@ export function buildDashboardOutstandingSnapshot(
     for (const row of invoice.orders) for(const order of attributedOrders(row,balanceFor(row.id))){
       const outstanding = Math.max(moneyToNumber(addMoney([order.outstanding,collectibleOnly?-order.pendingDue:0])), 0);
       if (outstanding <= 0) continue;
+      orderDues.set(row.id, moneyToNumber(addMoney([orderDues.get(row.id), outstanding])));
       positiveBalances.push(outstanding);
       if (!invoice.releaseDate) inTransitBalances.push(outstanding);
       // The invoice total is visible, but that does not grant access to its new buyers.
@@ -177,7 +177,7 @@ export function buildDashboardOutstandingSnapshot(
             orderId: order.id,
             orderNo: formatOrderNameDisplay(order.orderNo),
             amount: Number(moneyToNumber(order.amount).toFixed(2)),
-            outstanding: Number(Math.max(balanceFor(order.id), 0).toFixed(2)),
+            outstanding: orderDues.get(order.id) ?? 0,
           }))
           .sort((left, right) => right.outstanding - left.outstanding || left.orderNo.localeCompare(right.orderNo)),
       });
@@ -212,7 +212,7 @@ export function buildDashboardOutstandingSnapshot(
 
   return {
     orderBalances,
-    unpaidTotal,
+    unpaidTotal: moneyToNumber(addMoney([...orderDues.values()])),
     releasedInvoices,
     customerOutstanding,
     outstandingTotals: {

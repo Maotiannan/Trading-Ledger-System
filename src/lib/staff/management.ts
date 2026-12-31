@@ -3,7 +3,7 @@ import { requireUpgradedPassword } from './collaboration-password';
 import { createApiError } from '@/lib/api-error';
 import { recordAuditEventInTransaction } from '@/lib/audit';
 import type { CurrentUser } from '@/lib/request-auth';
-import { runInTransaction } from '@/lib/transaction';
+import { runInTransaction, runFinancialTransaction } from '@/lib/transaction';
 import { allowsRead, directory, policySchema, resources, roleFeatures, scopes, sharedResources, staffSelect, staffSnapshot, type Staff } from './policy';
 
 const settings = z.strictObject({
@@ -84,8 +84,9 @@ export function accessDraft(users: SiteStaff[], actorId:string, targetId:string,
 }
 
 export async function manageAccess(actor:CurrentUser,targetId:string,action:string,input:unknown,revision:unknown) {
-  return runInTransaction(async tx=>{
-    const save=action==='staff-save';
+  const save=action==='staff-save';
+  const transaction = save ? runFinancialTransaction : runInTransaction;
+  return transaction(async tx=>{
     if (save) await tx.$queryRaw`SELECT id FROM User ORDER BY id FOR UPDATE`;
     const users=await tx.user.findMany({select:{...staffSelect,collaborationExplicit:true,collaborationFactory:true}});
     if (actor.sessionVersion!==undefined && users.find(u=>u.id===actor.id)?.sessionVersion!==actor.sessionVersion) throw denied();

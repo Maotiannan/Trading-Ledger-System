@@ -3,6 +3,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { Resvg } from '@resvg/resvg-js';
 import { ReceiptStatus } from '@prisma/client';
+import { paymentTimeline, timelineSelect, type PaymentEvent } from './settlement/history';
 import { db } from '@/lib/db';
 import { formatOrderNameDisplay } from '@/lib/display-format';
 import { orderMatchingWhere, receiptMatchingWhere } from '@/lib/ledger-matching-scope';
@@ -119,7 +120,7 @@ function toNumber(value: number | { toString(): string } | null | undefined) {
 }
 
 function formatAmount(value: number) {
-  return Math.round(value).toLocaleString('en-US', { maximumFractionDigits: 0 });
+  return value.toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(value)?0:2, maximumFractionDigits: 2 });
 }
 
 function formatSheetDate(date: string | Date | null | undefined) {
@@ -151,6 +152,7 @@ export function getDetailExportFontPaths() {
 type ResolvedItemAnalysis = {
   orderId: string | null;
   orderBalance: number | null;
+  type?: PaymentTypeClassification;
   isPoolOrder: boolean;
   isDepositPayment: boolean;
   isFirstPayment: boolean;
@@ -169,20 +171,20 @@ async function analyzeDetailItems(detail: DetailExportSource, ownerIds: string[]
   const orderBalanceMap = new Map<string, number>();
   const poolOrderIds = new Set<string>();
   const depositOrderIds = new Set<string>();
+  const timeline = new Map<string, PaymentEvent>();
+  const lastReceiptIdMap = new Map<string,string>();
   const earliestReceiptIdMap = new Map<string, string>();
 
   if (uniqueOrderIds.length > 0) {
     const orderRows = await db.order.findMany({
       where: { id: { in: uniqueOrderIds }, ...orderWhere },
       select: {
-        id: true,
+        ...timelineSelect,
         orderBalance: true,
-        invoice: {
-          select: { invNo: true },
-        },
       },
     });
     for (const row of orderRows) {
+      for(const [id,event] of paymentTimeline(row)) timeline.set(id,event);
       orderBalanceMap.set(row.id, Number(row.orderBalance));
       const invNo = row.invoice?.invNo ?? null;
       if (invNo && SYSTEM_POOL_INVOICE_NOS.has(invNo)) {
@@ -212,7 +214,9 @@ async function analyzeDetailItems(detail: DetailExportSource, ownerIds: string[]
     });
 
     for (const row of receiptRows) {
-      if (!row.orderId || earliestReceiptIdMap.has(row.orderId)) continue;
+      if(!row.orderId) continue;
+      lastReceiptIdMap.set(row.orderId,row.id);
+      if (earliestReceiptIdMap.has(row.orderId)) continue;
       earliestReceiptIdMap.set(row.orderId, row.id);
     }
   }
@@ -222,7 +226,8 @@ async function analyzeDetailItems(detail: DetailExportSource, ownerIds: string[]
     const earliestReceiptId = orderId ? (earliestReceiptIdMap.get(orderId) ?? null) : null;
     return {
       orderId,
-      orderBalance: orderId ? (orderBalanceMap.get(orderId) ?? null) : null,
+      type: orderId && currentReceiptId && earliestReceiptId ? timeline.get(currentReceiptId)?.type : undefined,
+      orderBalance: orderId && lastReceiptIdMap.get(orderId)===currentReceiptId ? (orderBalanceMap.get(orderId) ?? null) : null,
       isPoolOrder: orderId ? poolOrderIds.has(orderId) : false,
       isDepositPayment: Boolean(detail.items[index]?.receipt?.isDeposit || (orderId && depositOrderIds.has(orderId))),
       isFirstPayment: Boolean(orderId && currentReceiptId && earliestReceiptId && currentReceiptId === earliestReceiptId),
@@ -245,8 +250,9 @@ export async function buildDetailExportViewModel(detail: DetailExportSource, own
       index: index + 1,
       mark: normalizeText(item.mark).toUpperCase(),
       orderNo: formatOrderNameDisplay(item.orderNo || item.receipt?.orderNo),
-      type: classifyPaymentType({
+      type: analysis.type ?? classifyPaymentType({
         balanceAfter: analysis.orderBalance,
+        limits: {minimum:0,maximum:0},
         isPoolOrder: analysis.isPoolOrder,
         isDepositPayment: analysis.isDepositPayment,
         isFirstPayment: analysis.isFirstPayment,

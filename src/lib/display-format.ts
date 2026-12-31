@@ -28,6 +28,14 @@ export function formatUsdCents(value: number): string {
   return usdCentsFormatter.format(value);
 }
 
+// Keep compact whole-dollar totals, but do not hide a real cent balance.
+export function formatLedgerUsd(value: unknown, empty = '-'): string {
+  const parsed = parseDisplayMoney(value);
+  if (parsed === null) return empty;
+  const rounded = Math.round(Math.abs(parsed) * 100) / 100 * Math.sign(parsed);
+  return Number.isInteger(rounded) ? formatUsdAmount(rounded) : formatUsdCents(rounded);
+}
+
 export function formatMoneyInputValue(value: unknown): string {
   const rounded = roundDisplayMoney(value);
   return rounded === null ? '' : rounded.toLocaleString('en-US', { maximumFractionDigits: 0 });

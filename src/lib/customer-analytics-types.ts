@@ -57,6 +57,7 @@ export type CustomerAnalyticsOrderInput = {
   invNo: string;
   releaseDate: Date | null;
   amount: CustomerAnalyticsMoneyInput;
+  roundingAdjustment?: number;
   receipts: CustomerAnalyticsReceiptInput[];
 };
 

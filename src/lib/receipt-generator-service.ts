@@ -27,6 +27,7 @@ import {
 } from '@/lib/receipt-generator-layout';
 import { saveReceiptGeneratorArtifact } from '@/lib/receipt-generator-image';
 import { canAccessOwnedResourceAsync } from '@/lib/ownership';
+import { signingQuotes } from './settlement/quote';
 import { lockReceiptBalances } from '@/lib/order-balance-lock';
 import { runFinancialTransaction as runInTransaction } from '@/lib/transaction';
 import { projectPaymentReceiptInTransaction } from '@/lib/email/email-notification-projector';
@@ -271,6 +272,8 @@ export async function createReceiptGeneratorSession(currentUser: CurrentUser, in
       }
       const buyer=await bindBuyer(tx,currentUser,orderId,creationContext.customerId);
       if(!!buyer!==creationContext.relocated || (buyer&&Number(buyer.balance)!==creationContext.balanceBefore))throw conflict('TICKET_CHANGED','客户余额变化，请刷新 / Buyer balance changed');
+      const quote=isDeposit?undefined:(await signingQuotes(tx,orderId,[creationContext.customerId],usdAmount)).get(creationContext.customerId);
+      const balanceBefore=quote?.balanceBefore ?? creationContext.balanceBefore;
       const finalizedLayout = buildReceiptGeneratorLayout({
         receiptNo,
         orderNo: effectiveOrderNo,
@@ -280,10 +283,10 @@ export async function createReceiptGeneratorSession(currentUser: CurrentUser, in
         customerName: creationContext.customerName,
         clientTel: creationContext.customerPhone,
         usdAmount,
-        balanceBefore: creationContext.balanceBefore,
+        balanceBefore,roundingAdjustment:quote?.roundingAdjustment,projectedBalanceAfter:quote?.balanceAfter,
         paymentMode,
         fraisStatus,
-        paymentType,
+        paymentType: quote?.suggestedPaymentType ?? paymentType,
         receivedBy,
       });
 
@@ -327,7 +330,7 @@ export async function createReceiptGeneratorSession(currentUser: CurrentUser, in
           customerName: creationContext.customerName,
           clientTel: creationContext.customerPhone,
           usd: usdAmount,
-          balanceBefore: creationContext.balanceBefore,
+          balanceBefore,
           balanceAfter: finalizedLayout.balanceAfter,
           amountInWords: finalizedLayout.amountInWords,
           motif: finalizedLayout.motif,
@@ -382,13 +385,17 @@ export async function changeSigningBuyer(user:CurrentUser,sessionId:string,buyer
   const priorRevision = (s.layoutSnapshot as {buyerRevision?: string} | null)?.buyerRevision;
   const buyerRevision = c.id === r.customerId ? priorRevision : randomUUID();
   const fields={customerId:c.id,customerName:c.name,customerMark:c.mark};
-  const layout=mapSessionForClient({...s,...fields,balanceBefore:new Prisma.Decimal(c.balance),
-    layoutSnapshot:{...ticket.layout,clientName:'',customerCompanyName:c.companyName},
+  const quote=(await signingQuotes(tx,r.orderId,[c.id],r.usd.toNumber(),r.id)).get(c.id);
+  const balanceBefore=quote?.balanceBefore ?? Number(c.balance);
+  const layout=mapSessionForClient({...s,...fields,balanceBefore:new Prisma.Decimal(balanceBefore),
+    layoutSnapshot:{...ticket.layout,clientName:'',customerCompanyName:c.companyName,centPrecision:true,roundingAdjustment:quote?.roundingAdjustment ?? 0,
+      balanceAfter:quote?.balanceAfter ?? null,
+      paymentType:quote?.suggestedPaymentType ?? ticket.layout.paymentType},
     receipt:{...r,...fields,payer:null,tel:c.phone || null}},user.id).layout;
   await tx.receipt.update({where:{id:r.id,status:'SIGNING_PENDING',updatedAt:r.updatedAt},data:{...fields,tel:c.phone || null,
     customerPhone:c.phone,customerCity:c.city,payer:layout.clientName}});
   const updated=await tx.receiptGeneratorSession.update({where:{id:s.id,status:'PENDING',updatedAt:s.updatedAt},
-    data:{...fields,clientTel:c.phone || null,balanceBefore:c.balance,balanceAfter:layout.balanceAfter,layoutSnapshot:{...layout,relocatedBuyerId:c.id,...(buyerRevision ? {buyerRevision} : {})}},include:{receipt:true}});
+    data:{...fields,clientTel:c.phone || null,balanceBefore,balanceAfter:layout.balanceAfter,layoutSnapshot:{...layout,relocatedBuyerId:c.id,...(buyerRevision ? {buyerRevision} : {})}},include:{receipt:true}});
   await recordAuditEventInTransaction(tx,{action:auditActions.RECEIPT_UPDATE,targetType:auditTargetTypes.RECEIPT,targetId:r.id,
     actorId:user.id,metadata:{mode:'change-signing-buyer',before:r.customerId,after:c.id}});
   return {data:{...mapSessionForClient(updated,user.id),buyers,buyerId:c.id,receiptStatus:r.status,canFinalize:true}};
@@ -496,8 +503,18 @@ export async function finalizeReceiptGeneratorSession(currentUser: CurrentUser, 
       const current = await inspect(tx);
       if (current.finalized) { reused = true; return current.session; }
       const buyer=await bindBuyer(tx,currentUser,current.receipt.orderId,current.receipt.customerId);
-      const snapshot=current.session.layoutSnapshot as {relocatedBuyerId?:string;customerCompanyName?:string}|null;
-      if((snapshot?.relocatedBuyerId&&!buyer)||buyer&&(!current.session.balanceBefore?.eq(buyer.balance)||buyer.customerMark!==current.receipt.customerMark||buyer.customerName!==current.receipt.customerName||
+      const snapshot=current.session.layoutSnapshot as {relocatedBuyerId?:string;customerCompanyName?:string;roundingAdjustment?:number;balanceAfter?:number;paymentType?:string}|null;
+      const payer=current.receipt.customerId;
+      // A forecast of zero is a reviewed value too. Old signed layouts omit this field.
+      const projected=typeof snapshot?.roundingAdjustment==='number';
+      const quote=payer && (buyer || projected) ?
+        (await signingQuotes(tx,current.receipt.orderId,[payer],current.receipt.usd.toNumber(),current.receipt.id)).get(payer) : undefined;
+      if(projected && (!quote || quote.roundingAdjustment!==snapshot.roundingAdjustment ||
+          quote.balanceAfter!==snapshot.balanceAfter || !current.session.balanceAfter?.eq(quote.balanceAfter) ||
+          quote.suggestedPaymentType!==snapshot.paymentType ||
+          !current.session.balanceBefore?.eq(quote.balanceBefore)))
+        throw conflict('TICKET_CHANGED','尾差已变化，请核对余额后重新生成 / Rounding changed. Recreate this receipt.');
+      if((snapshot?.relocatedBuyerId&&!buyer)||buyer&&(!current.session.balanceBefore?.eq(quote?.balanceBefore ?? buyer.balance)||buyer.customerMark!==current.receipt.customerMark||buyer.customerName!==current.receipt.customerName||
         (buyer.customerPhone||null)!==(current.receipt.tel||null)||(buyer.customerCompanyName||null)!==(snapshot?.customerCompanyName||null)))
         throw conflict('TICKET_CHANGED','付款客户或余额变化，请重新选择并双签 / Buyer or balance changed. Reselect and sign again.');
       const claim = await tx.receiptGeneratorSession.updateMany({ where: {

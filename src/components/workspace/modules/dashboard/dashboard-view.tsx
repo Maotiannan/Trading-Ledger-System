@@ -21,7 +21,7 @@ import {
   type DashboardCardId,
   type DashboardLayoutPreference,
 } from '@/lib/dashboard-layout-preference';
-import { formatOrderNameDisplay, formatUsdAmount, formatUsdCents } from '@/lib/display-format';
+import { formatOrderNameDisplay, formatLedgerUsd, formatUsdCents } from '@/lib/display-format';
 import { formatAppDate } from '@/lib/app-time';
 import {
   ReceiptImagePreviewDialog,
@@ -307,13 +307,13 @@ function DashboardContent() {
   }>> = {
     'invoice-balance': {
       label: tx(`账单总数 (${invoiceCount})`, `Invoice Balance (${invoiceCount})`),
-      value: formatUsdAmount(summary?.unpaidTotal ?? unpaidTotal),
+      value: formatLedgerUsd(summary?.unpaidTotal ?? unpaidTotal),
       color: 'text-blue-600',
     },
     'pending-receipts': {
       label: t('pendingReceipts'),
       value: pendingReceipts,
-      subValue: formatUsdAmount(pendingReceiptsAmount),
+      subValue: formatLedgerUsd(pendingReceiptsAmount),
       color: 'text-yellow-600',
     },
     'waiting-swift': {
@@ -832,7 +832,7 @@ function DashboardContent() {
                 <div key={receipt.id} className="flex justify-between items-center py-2 border-b">
                   <div>
                     <p className="font-medium">{receipt.orderNo ? formatOrderNameDisplay(receipt.orderNo) : receipt.receiptNo || t('unnamed')}</p>
-                    <p className="text-sm text-gray-500">{formatUsdAmount(receipt.usd)}</p>
+                    <p className="text-sm text-gray-500">{formatLedgerUsd(receipt.usd)}</p>
                   </div>
                   <Badge>{receipt.status}</Badge>
                 </div>
@@ -856,7 +856,7 @@ function DashboardContent() {
                 <div key={detail.id} className="flex justify-between items-center py-2 border-b">
                   <div>
                     <p className="font-medium">{t('detailItems', { count: detail.itemCount })}</p>
-                    <p className="text-sm text-gray-500">{t('total', { value: formatUsdAmount(detail.totalAmount) })}</p>
+                    <p className="text-sm text-gray-500">{t('total', { value: formatLedgerUsd(detail.totalAmount) })}</p>
                   </div>
                   <Badge variant={detail.status === 'ERROR' ? 'destructive' : 'default'}>{detail.status}</Badge>
                 </div>
@@ -960,9 +960,9 @@ function DashboardContent() {
                 <TableBody>
                   {(selectedReleasedInvoice?.orders ?? []).map((order) => (
                     <TableRow key={order.orderId}>
-                      <TableCell className="font-medium">{formatOrderNameDisplay(order.orderNo)}{order.pendingDue ? <span className="block text-xs text-amber-900 dark:text-amber-300">{tx('转移审批中','Pending approval')} · {formatUsdAmount(order.pendingDue)}</span>:null}</TableCell>
-                      <TableCell>{formatUsdAmount(order.amount)}</TableCell>
-                      <TableCell className="font-medium text-red-600">{formatUsdAmount(order.outstanding)}</TableCell>
+                      <TableCell className="font-medium">{formatOrderNameDisplay(order.orderNo)}{order.pendingDue ? <span className="block text-xs text-amber-900 dark:text-amber-300">{tx('转移审批中','Pending approval')} · {formatLedgerUsd(order.pendingDue)}</span>:null}</TableCell>
+                      <TableCell>{formatLedgerUsd(order.amount)}</TableCell>
+                      <TableCell className="font-medium text-red-600">{formatLedgerUsd(order.outstanding)}</TableCell>
                     </TableRow>
                   ))}
                   {(selectedReleasedInvoice?.orders.length ?? 0) === 0 && (

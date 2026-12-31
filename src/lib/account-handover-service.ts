@@ -6,7 +6,7 @@ import { getHierarchyScope } from '@/lib/user-hierarchy';
 import { managedOwnershipWhere } from '@/lib/resource-visibility';
 import { manualAttachments, trackerCustodyWhere } from '@/lib/order-tracker-lifecycle';
 import type { CurrentUser } from '@/lib/request-auth';
-import { runInTransaction, type DbTransactionClient } from '@/lib/transaction';
+import { runInTransaction, runFinancialTransaction, type DbTransactionClient } from '@/lib/transaction';
 import { executeMutationIntent } from '@/lib/mutation-intent';
 import { recordAuditEventInTransaction } from '@/lib/audit';
 
@@ -50,7 +50,7 @@ export async function previewAccountHandover(user: CurrentUser, sourceId: string
 
 export async function confirmAccountHandover(user: CurrentUser, input: { sourceId: string; recipientId: string; fingerprint: string; requestId: string }) {
   await targets(user, input.sourceId, input.recipientId);
-  return runInTransaction(async (tx) => executeMutationIntent(tx, {
+  return runFinancialTransaction(async (tx) => executeMutationIntent(tx, {
     actorId: user.id, kind: 'account-handover', requestId: input.requestId, payload: input,
   }, async () => {
     await lockManagedAccount(tx, user, input.sourceId);

@@ -6,6 +6,7 @@ import { db } from '@/lib/db';
 import { runFinancialTransaction, runInTransaction, type DbTransactionClient } from '@/lib/transaction';
 import { recordAuditEventInTransaction } from '@/lib/audit';
 import { getHierarchyScope } from '@/lib/user-hierarchy';
+import { activeSettlements, creditRounding, rounding } from '../settlement/balance';
 import { updateOrderBalance, calculateLiveOrderBalance } from '@/lib/order-balance-service';
 import { receiptBalanceSelect, paymentAllocationsSelect } from './balance-select';
 import { resolveSources, listGroupCandidates, activateCandidate, poolNames, type Candidate, type ResolvedSource } from './sources';
@@ -76,10 +77,14 @@ async function buildQuote(tx: Tx, input: FinancialSnapshot, shared?: SharedSnaps
     if (!customer) conflict('Customer binding no longer exists.', 'PREPAYMENT_SOURCE_CONFLICT');
     const result = await listGroupCandidates(tx, snapshot, group, sources.get(group.billingGroupId)!);
     const order = result.linked ? await tx.order.findUniqueOrThrow({ where: { id: result.linked.orderId },
-      include: { receipts: { select: receiptBalanceSelect }, paymentAllocations: paymentAllocationsSelect } }) : null;
+      include: { settlements:activeSettlements,receipts: { select: receiptBalanceSelect }, paymentAllocations: paymentAllocationsSelect } }) : null;
     const direct = sum((order?.receipts || []).filter(row => !row.funding && row.status !== 'SIGNING_PENDING').map(row => row.usd));
     const allocated = sum((order?.paymentAllocations || []).filter(row => row.funding.active && row.funding.receipt && row.funding.receipt.status !== 'SIGNING_PENDING').map(row => row.amount));
     const own = sum(result.candidates.map(row => row.applied));
+    // The wire amounts remain exact cash. A rerender must not consume new credit for an already settled shortfall.
+    if (order && order.amount.eq(group.totalAmount) && rounding(order).gt(0)) {
+      for (const row of result.candidates) row.available = new Prisma.Decimal(0);
+    }
     const paidBefore = direct.plus(allocated).minus(own);
     const calculation = planCreditUse(group.totalAmount, paidBefore.toFixed(2), result.candidates.map(row => ({
       creditId: row.creditId, receiptId: row.receiptId, available: row.available.toFixed(2), applied: row.applied.toFixed(2),
@@ -286,8 +291,8 @@ export async function applyPlan(tx: Tx, reference: PlanReference, ledgerInvoiceI
   for (const group of groups) {
     const target = await tx.mucontInvoiceGroup.findUniqueOrThrow({ where: { invoiceBatchId_billingGroupId: { invoiceBatchId: plan.invoiceBatchId, billingGroupId: group.billingGroupId } } });
     for (const line of group.allocations) {
-      const credit = await tx.prepaymentCredit.findUniqueOrThrow({ where: { id: line.creditId }, include: { allocations: { where: { state: { in: ['APPLIED', 'RESERVED'] } } } } });
-      const occupied = sum(credit.allocations.map(row => row.amount));
+      const credit = await tx.prepaymentCredit.findUniqueOrThrow({ where: { id: line.creditId }, include: { settlements:activeSettlements, allocations: { where: { state: { in: ['APPLIED', 'RESERVED'] } } } } });
+      const occupied = sum(credit.allocations.map(row => row.amount)).plus(creditRounding(credit));
       if (occupied.plus(line.amount).gt(credit.amount)) conflict('The payment source no longer has sufficient funds.');
       // Retained portions keep their original application date. Re-rendering or
       // reducing a plan must not move a customer's historical payment forward.

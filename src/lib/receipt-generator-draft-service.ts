@@ -1,5 +1,6 @@
 import { Prisma, ReceiptGeneratorSessionStatus, ReceiptStatus } from '@prisma/client';
 import { createApiError } from '@/lib/api-error';
+import { signingQuotes } from './settlement/quote';
 import { calculateLiveOrderBalance } from '@/lib/order-balance-service';
 import {
   buildReceiptGeneratorLayout,
@@ -10,10 +11,7 @@ import {
 } from '@/lib/receipt-generator-layout';
 import type { DbTransactionClient } from '@/lib/transaction';
 
-type PendingReceiptGeneratorDraftClient = Pick<
-  DbTransactionClient,
-  'customer' | 'order' | 'receiptGeneratorSession'
->;
+type PendingReceiptGeneratorDraftClient = DbTransactionClient;
 
 export type PendingReceiptGeneratorDraftInput = {
   receiptId: string;
@@ -82,9 +80,10 @@ export async function syncPendingReceiptGeneratorDraft(
   } else if (input.customerId === session.customerId && typeof snapshot.customerCompanyName === 'string') {
     customerCompanyName = snapshot.customerCompanyName;
   }
-  const balanceBefore = input.orderId
+  const quote=input.customerId ? (await signingQuotes(client,input.orderId,[input.customerId],Number(session.usd),input.receiptId)).get(input.customerId) : undefined;
+  const balanceBefore = quote?.balanceBefore ?? (input.orderId
     ? await calculateLiveOrderBalance(input.orderId, client)
-    : null;
+    : null);
   const layout = buildReceiptGeneratorLayout({
     receiptNo,
     orderNo,
@@ -95,10 +94,10 @@ export async function syncPendingReceiptGeneratorDraft(
     clientNameOverride: input.payer,
     clientTel: input.tel,
     usdAmount: Number(session.usd),
-    balanceBefore,
+    balanceBefore,roundingAdjustment:quote?.roundingAdjustment,projectedBalanceAfter:quote?.balanceAfter,
     paymentMode: normalizeReceiptGeneratorPaymentMode(snapshot.paymentMode),
     fraisStatus: normalizeReceiptGeneratorFraisStatus(snapshot.fraisStatus),
-    paymentType: normalizeReceiptGeneratorPaymentType(snapshot.paymentType),
+    paymentType:quote?.suggestedPaymentType ?? normalizeReceiptGeneratorPaymentType(snapshot.paymentType),
     receivedBy: normalizeReceiptGeneratorReceivedBy(snapshot.receivedBy),
     generatedAt: input.date || session.createdAt,
   });

@@ -1,5 +1,7 @@
 # Maintenance register
 
+Finance: [settlement tolerance, credit availability and receipt history](settlement-tolerance.md).
+
 Development entry points: [AGENTS](../AGENTS.md), [change checklist](../CHANGE_CHECKLIST.md), [API testing](API_TESTING.md), [storage and recovery](backup/muledger-local-backup.md). Git history and release records describe what shipped; unchecked boxes in old execution plans are not a live backlog.
 
 | Retired material | Current home |

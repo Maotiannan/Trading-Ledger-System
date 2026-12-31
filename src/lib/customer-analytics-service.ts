@@ -22,6 +22,7 @@ import type {
   CustomerAnalyticsReceiptInput,
   CustomerAnalyticsSettings,
 } from '@/lib/customer-analytics-types';
+import { activeSettlements, rounding, type Adjustments } from './settlement/balance';
 import { db } from '@/lib/db';
 import { refreshSourceInvoiceDateRows } from '@/lib/integrations/mucont-invoice-metadata';
 import { activeBusinessInvoiceWhere } from '@/lib/outstanding-invoice-scope';
@@ -47,6 +48,7 @@ type CustomerAnalyticsDetailRequest = CustomerAnalyticsRequest & {
 };
 
 type RawAnalyticsOrder = {
+  settlements?:Adjustments['settlements'];
   relocations?:Move[];
   id: string;
   customerId: string | null;
@@ -112,6 +114,7 @@ const receiptCalculationSelect = {
 function orderWithReceiptsSelect(receiptWhere: Prisma.ReceiptWhereInput) {
   return {
     ...annualOrderSelect,
+    settlements:activeSettlements,
     paymentAllocations: { where: { state: 'APPLIED' }, select: { id: true, amount: true, appliedAt: true,
       funding: { select: { active: true, receipt: { select: receiptCalculationSelect } } } } },
     receipts: {
@@ -155,6 +158,7 @@ export function normalizeAnalyticsOrders(rows: RawAnalyticsOrder[], metric: Cust
     invNo: row.invoice.invNo,
     releaseDate: row.invoice.releaseDate,
     amount: row.amount,
+    ...(metric==='payment-cycle' && row.settlements?.length ? {roundingAdjustment:rounding(row,row.customerId??undefined).toNumber()}:{}),
     receipts: metric === 'annual-amount' ? [] : metric === 'payment-capacity'
       ? (row.receipts || []).filter(receipt => !receipt.generatedByBalanceTransfer || receipt.generatedByBalanceTransfer.state === 'LEGACY')
         .map(receipt => receipt.status === 'TRANSFERRED' ? { ...receipt, status: 'RECEIVED' } : receipt)
@@ -183,6 +187,7 @@ export function normalizeAnalyticsOrders(rows: RawAnalyticsOrder[], metric: Cust
     if(!row.relocations?.length)return [normalized];
     return portions(row,0).filter(s=>s.amount.gt(0)).map(s=>({
       ...normalized,amount:s.amount,customerId:s.customerId,
+      ...(metric==='payment-cycle' && row.settlements?.length ? {roundingAdjustment:rounding(row,s.customerId).toNumber()}:{}),
       receipts:normalized.receipts.flatMap(r=>{
         const allocation=row.paymentAllocations?.find(a=>'allocation:'+a.id===r.id);
         const receiptId=allocation?.funding.receipt?.id||r.id;

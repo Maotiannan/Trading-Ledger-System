@@ -326,6 +326,9 @@ export const apiCatalog: ApiModule[] = [
     description: 'System settings',
     actions: [
       { action: 'list', method: 'GET', description: 'Get settings and permissions' },
+      { action: 'view=settlement', method: 'GET', description: 'Effective settlement tolerance and authorized scope' },
+      { action: 'settlement-preview', method: 'POST', description: 'Preview branch or global tolerance impact (administrators)' },
+      { action: 'settlement-save', method: 'POST', description: 'Save the reviewed rule and apply new settlements atomically' },
       { action: 'update-config', method: 'POST', description: 'Update system config (admin)', bodyExample: { action: 'update-config', settings: { OCR_MODEL: 'gpt-4o-mini' } } },
       { action: 'test-ocr', method: 'POST', description: 'Test OCR connectivity (admin)', bodyExample: { action: 'test-ocr' } },
       { action: 'purge-business-data', method: 'POST', description: 'Purge business data but keep users (admin)', bodyExample: { action: 'purge-business-data' } },

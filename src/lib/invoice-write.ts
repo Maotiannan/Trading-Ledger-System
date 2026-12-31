@@ -262,6 +262,7 @@ async function reconcileTouchedOrders(orderIds: string[], actor: CurrentUser): P
         where: { AND: [
           receiptScope,
           { funding: null, isDeposit: true, isMerged: false, orderNo: { in: orderNos } },
+          { OR: [{ orderId: null }, { order: { settlements: { none: { kind: 'LEGACY', reversedAt: null } } } }] },
           ...(order.customerId ? [{ OR: [{ customerId: null }, { customerId: order.customerId }] }] : []),
         ] },
         select: { id: true, orderNo: true, customerId: true },

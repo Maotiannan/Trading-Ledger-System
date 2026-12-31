@@ -6,6 +6,7 @@ import { buildOrderNoWithAliases, normalizeOrderNo } from '@/lib/order-alias';
 import { findOrderIdByNoOrAlias, mapOrderIdsByOrderNosWithExecutor, syncOrderAliases } from '@/lib/order-alias-db';
 import { formatUsdAmount } from '@/lib/display-format';
 import type { DbTransactionClient } from '@/lib/transaction';
+import { activeSettlements, businessBalance } from './settlement/balance';
 import { calculateLiveOrderBalance, updateOrderBalance as persistOrderBalance } from '@/lib/order-balance-service';
 import { orderMatchingWhere, receiptMatchingWhere, systemOrderConflict } from '@/lib/ledger-matching-scope';
 import { effectiveReceiptAmount } from '@/lib/order-balance';
@@ -91,14 +92,14 @@ export async function findMatchingOrder(orderNo: string | null, ownerIds: string
   if (!id) return null;
   const order = await client.order.findFirst({
     where: { id, ...where },
-    select: { id: true, orderNo: true, amount: true, orderBalance: true, invoice: { select: { invNo: true } } },
+    select: { id: true, orderNo: true, amount: true, orderBalance: true, settlements:activeSettlements, invoice: { select: { invNo: true } } },
   });
   return order ? {
     orderId: order.id,
     orderNo: order.orderNo,
     invoiceNo: order.invoice.invNo,
     amount: Number(order.amount),
-    orderBalance: Number(order.orderBalance),
+    orderBalance: businessBalance(order,order.orderBalance).toNumber(),
   } : null;
 }
 

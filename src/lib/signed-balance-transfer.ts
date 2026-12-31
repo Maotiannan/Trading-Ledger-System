@@ -22,6 +22,8 @@ import type { CurrentUser } from '@/lib/request-auth';
 import { buildOrderVisibilityWhere, buildReceiptVisibilityWhere } from '@/lib/resource-visibility';
 import { serializeOrderTokens } from '@/lib/tokenizer';
 import { runFinancialTransaction, type DbTransactionClient as Tx } from '@/lib/transaction';
+import {activeSettlements,businessBalance} from './settlement/balance';
+import { signingQuotes } from './settlement/quote';
 import { getHierarchyScope } from '@/lib/user-hierarchy';
 
 const transferableStatuses = new Set<string>(['SR_Received', 'Waiting_SWIFT', 'Bank_Transfer', 'RECEIVED']);
@@ -31,7 +33,7 @@ const total = (rows: readonly { amount: Prisma.Decimal }[]) => rows.reduce((sum,
 const issue = (status: 400 | 403 | 409, message: string) => createApiError({
   code: status === 400 ? 'BAD_REQUEST' : status === 403 ? 'FORBIDDEN' : 'CONFLICT', status, message,
 });
-const orderInclude = { customer: true, invoice: { select: { invNo: true } } } as const;
+const orderInclude = { settlements:activeSettlements, customer: true, invoice: { select: { invNo: true } } } as const;
 type Order = Prisma.OrderGetPayload<{ include: typeof orderInclude }>;
 const sourceSelect = {
   id: true, receiptNo: true, orderId: true, usd: true, status: true,
@@ -112,8 +114,9 @@ async function availableSources(tx: Tx | typeof db, ids: string[], order: Order,
     && row.status !== 'SIGNING_PENDING').length !== 1) {
     throw issue(409, '该订单的历史转出无法归属到单张原收据，请先核对历史记录');
   }
-  const available = nonnegative(toDecimal(await calculateLiveOrderBalance(order.id, tx)).negated().minus(total(frozen)));
-  const eligible = receipts.filter(row => visible.has(row.id) && transferableStatuses.has(row.status) && !row.funding
+  const available = nonnegative(businessBalance(order,await calculateLiveOrderBalance(order.id, tx)).negated().minus(total(frozen)));
+  const settledSources = new Set(order.settlements?.filter(a=>a.kind==='LEGACY').map(a=>a.receiptId));
+  const eligible = receipts.filter(row => !settledSources.has(row.id) && visible.has(row.id) && transferableStatuses.has(row.status) && !row.funding
     && !row.generatedByBalanceTransfer && !row.receiptNo?.startsWith('TRANSFER-') && !pendingDeletions.has(row.id)
     && row.detailItems.length <= 1)
     .map(row => ({ ...row, remaining: nonnegative(effectiveReceiptAmount(row)
@@ -164,15 +167,16 @@ export async function beginSignedBalanceTransfer(actor: CurrentUser, input: {
       const invNo = pool ? null : to.invoice.invNo;
       const balanceBefore = pool ? null : await calculateLiveOrderBalance(to.id, tx);
       const priorReceipts = await tx.receipt.findMany({ where: { orderId: to.id }, select: receiptBalanceSelect });
-      const paymentType = deposit ? 'Deposit' : mapPaymentTypeClassificationToReceiptGenerator(classifyPaymentType({
-        balanceAfter: balanceBefore === null ? null : balanceBefore - n, isPoolOrder: pool, isDepositPayment: false,
+      const quote=!pool && to.customerId ? (await signingQuotes(tx,to.id,[to.customerId],n)).get(to.customerId) : null;
+      const paymentType = deposit ? 'Deposit' : quote?.suggestedPaymentType ?? mapPaymentTypeClassificationToReceiptGenerator(classifyPaymentType({
+        limits:{minimum:0,maximum:0},balanceAfter: balanceBefore === null ? null : balanceBefore - n, isPoolOrder: pool, isDepositPayment: false,
         isFirstPayment: !priorReceipts.some(row => effectiveReceiptAmount(row).gt(0)),
       }));
       const date = new Date();
       const layout = buildReceiptGeneratorLayout({ receiptNo, orderNo: to.orderNo, invNo,
         customerMark: originalCustomer.mark, customerCompanyName: originalCustomer.companyName,
         customerName: getReceiptGeneratorCustomerName(originalCustomer, to.customerName),
-        clientTel: originalCustomer.phone, usdAmount: n, balanceBefore, paymentType, receivedBy, generatedAt: date,
+        clientTel: originalCustomer.phone, usdAmount: n, balanceBefore, roundingAdjustment:quote?.roundingAdjustment, paymentType, receivedBy, generatedAt: date,
         transferOrigin: { reference: source.receiptNo || from.orderNo },
       });
       const receipt = await tx.receipt.create({ data: { orderId: to.id, orderNo: to.orderNo, invNo, receiptNo, date,

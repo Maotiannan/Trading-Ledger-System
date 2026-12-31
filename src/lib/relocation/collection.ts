@@ -4,12 +4,13 @@ import { customerAccessWhere } from '@/lib/customer-scope';
 import { getHierarchyScope } from '@/lib/user-hierarchy';
 import { buildOrderVisibilityWhere } from '@/lib/resource-visibility';
 import { getCustomerPayerBase } from '@/lib/customer-display';
+import { activeSettlements } from '@/lib/settlement/balance';
 import { receiptBalanceSelect, paymentAllocationsSelect } from '@/lib/prepayments/balance-select';
 import { computeOrderBalanceFromReceipts } from '@/lib/order-balance';
 import { activeMoves, portions } from './portions';
 import { conflict, denied, ledgerUser, lockParticipants, profile } from './book';
 
-export async function buyerChoices(tx: Tx, user: CurrentUser, orderId: string | null) {
+async function buyerRows(tx: Tx, user: CurrentUser, orderId: string | null) {
   if (
     !orderId ||
     !tx.orderRelocation ||
@@ -24,7 +25,7 @@ export async function buyerChoices(tx: Tx, user: CurrentUser, orderId: string | 
       customerId: true,
       relocations: activeMoves,
       receipts: { select: receiptBalanceSelect },
-      paymentAllocations: paymentAllocationsSelect,
+      settlements: activeSettlements, paymentAllocations: paymentAllocationsSelect,
     },
   });
   if (!order) denied();
@@ -43,8 +44,12 @@ export async function buyerChoices(tx: Tx, user: CurrentUser, orderId: string | 
       displayName: getCustomerPayerBase(c) || c.mark,
       pending: order.relocations.some((m) => m.customerId === s.customerId && !!m.pendingMode),
       balance: s.due.toFixed(2),
+      rawBalance: s.amount.minus(s.paid).toFixed(2),
     };
   });
+}
+export async function buyerChoices(tx: Tx, user: CurrentUser, orderId: string | null) {
+  return (await buyerRows(tx, user, orderId)).map(({ rawBalance: _raw, ...buyer }) => buyer);
 }
 export type Buyer = Awaited<ReturnType<typeof buyerChoices>>[number];
 export function pickBuyer(choices: Buyer[], id?: string | null, mark?: string | null) {
@@ -74,9 +79,12 @@ export async function bindBuyer(
   await lockParticipants(tx, orderId, [user.id]);
   const current = await ledgerUser(tx, user.id);
   if (user.sessionVersion !== undefined && current.sessionVersion !== user.sessionVersion) denied();
-  const c = pickBuyer(await buyerChoices(tx, current, orderId), id, mark);
+  const rows = await buyerRows(tx, current, orderId);
+  const c = pickBuyer(rows, id, mark);
   if (!c) conflict();
-  authorized.set(tx, { orderId, customerId: c.id, balance: c.balance });
+  // A top-up replaces a previous adjustment. A waived shortfall is not cash.
+  const raw = rows.find(row => row.id === c.id)!.rawBalance;
+  authorized.set(tx, { orderId, customerId: c.id, balance: raw });
   return {
     customerId: c.id,
     customerCompanyName: c.companyName,

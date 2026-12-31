@@ -1,6 +1,6 @@
 import { formatCustomerPayerLabel } from '@/lib/customer-display';
 import { formatAppDate } from '@/lib/app-time';
-import { formatUsdAmount } from '@/lib/display-format';
+import { formatUsdAmount, formatLedgerUsd } from '@/lib/display-format';
 
 export const RECEIPT_GENERATOR_RECEIVED_BY = 'Mamadou Dian Diallo';
 export const RECEIPT_GENERATOR_BANK_RECEIVED_BY = 'Transferred via bank account';
@@ -30,6 +30,9 @@ type ReceiptGeneratorLayoutInput = {
   clientTel: string | null;
   usdAmount: number;
   balanceBefore: number | null;
+  roundingAdjustment?: number;
+  projectedBalanceAfter?: number;
+  centPrecision?: boolean;
   paymentMode?: ReceiptGeneratorPaymentMode | null;
   fraisStatus?: ReceiptGeneratorFraisStatus | null;
   paymentType?: ReceiptGeneratorPaymentType | null;
@@ -53,6 +56,8 @@ export type ReceiptGeneratorLayoutData = {
   amountInWords: string;
   motif: string;
   balanceBefore: number | null;
+  roundingAdjustment?: number;
+  centPrecision?: boolean;
   balanceAfter: number | null;
   resteAPayer: string;
   paymentMode: ReceiptGeneratorPaymentMode | 'Transfert interne';
@@ -114,8 +119,11 @@ export function amountToWordsUsd(value: number): string {
   return `${wholeWords.charAt(0).toUpperCase()}${wholeWords.slice(1)} US dollars only`;
 }
 
-function formatMoney(value: number | null): string {
-  return formatUsdAmount(value);
+function exactAmountInWords(amount:number) {
+  const cents=Math.round(amount*100);
+  if(cents%100===0)return amountToWordsUsd(amount);
+  const words=toEnglishWords(Math.floor(cents/100));
+  return words.charAt(0).toUpperCase()+words.slice(1)+' US dollars and '+toEnglishWords(cents%100)+(cents%100===1?' cent only':' cents only');
 }
 
 export function normalizeReceiptGeneratorPaymentType(value: unknown): ReceiptGeneratorPaymentType {
@@ -165,7 +173,20 @@ export function buildReceiptGeneratorLayout(input: ReceiptGeneratorLayoutInput):
     : normalizeReceiptGeneratorReceivedBy(input.receivedBy);
   const balanceBefore = input.balanceBefore === null ? null : Number(input.balanceBefore);
   const isDeposit = paymentType === 'Deposit';
-  const balanceAfter = balanceBefore === null || isDeposit ? null : Number((balanceBefore - input.usdAmount).toFixed(2));
+  const raw = balanceBefore === null || isDeposit ? null : Number((balanceBefore - input.usdAmount).toFixed(2));
+  // One receipt can close a single lot while the same buyer still owes on another.
+  // Older projections without an explicit resulting balance can only close in full.
+  const proposed = input.roundingAdjustment ?? 0;
+  const expected = input.projectedBalanceAfter ?? 0;
+  const verified = raw !== null && Number.isFinite(proposed) && Number.isFinite(expected) &&
+    Math.round(raw * 100) - Math.round(proposed * 100) === Math.round(expected * 100) &&
+    proposed === Math.round(proposed * 100) / 100 && expected === Math.round(expected * 100) / 100;
+  const adjustment = verified ? proposed : 0;
+  const balanceAfter = adjustment ? expected : raw;
+  // Sessions created before this layout retain their original display and signed digest.
+  const centPrecision=input.centPrecision!==false && (!Number.isInteger(input.usdAmount) ||
+    !Number.isInteger(adjustment) || (balanceBefore!==null && !Number.isInteger(balanceBefore)));
+  const formatMoney=centPrecision ? formatLedgerUsd : formatUsdAmount;
   const customerCompanyName = (input.customerCompanyName || '').trim();
   const customerName = (input.customerName || '').trim();
   const customerMark = (input.customerMark || '').trim();
@@ -183,7 +204,7 @@ export function buildReceiptGeneratorLayout(input: ReceiptGeneratorLayoutInput):
     ? ''
     : balanceBefore === null || balanceAfter === null
       ? '-'
-      : `${formatMoney(balanceBefore)} - ${formatMoney(Number(input.usdAmount))} = ${formatMoney(balanceAfter)}`;
+      : `${formatMoney(balanceBefore)} - ${formatMoney(Number(input.usdAmount))} ${adjustment ? (adjustment>0?'-':'+') + ' ' + formatMoney(Math.abs(adjustment)) + ' (arr.) ' : ''}= ${formatMoney(balanceAfter)}`;
 
   return {
     receiptNo: input.receiptNo,
@@ -196,10 +217,12 @@ export function buildReceiptGeneratorLayout(input: ReceiptGeneratorLayoutInput):
     clientName,
     clientTel: input.clientTel,
     usdAmount: Number(input.usdAmount),
-    amountInWords: amountToWordsUsd(Number(input.usdAmount)),
+    ...(centPrecision ? {centPrecision:true}:{}),
+    amountInWords: centPrecision ? exactAmountInWords(input.usdAmount) : amountToWordsUsd(input.usdAmount),
     motif,
     balanceBefore,
     balanceAfter,
+    ...(raw !== null && input.roundingAdjustment !== undefined ? { roundingAdjustment: adjustment } : {}),
     resteAPayer,
     paymentMode,
     fraisStatus,

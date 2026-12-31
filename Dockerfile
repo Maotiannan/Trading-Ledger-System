@@ -9,7 +9,9 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 ARG CIRCLE_NODE_TOTAL
 ARG NODE_OPTIONS
-RUN npx prisma generate && npm run build
+RUN npx prisma generate && npm run build \
+    && node_modules/.bin/esbuild scripts/settlement-history.ts --bundle --platform=node --target=node22 \
+       --external:@prisma/client --outfile=.next/standalone/settlement-history.cjs
 
 FROM deps AS migration-cli
 # Standalone traces the app, not the separate migration command. Retain only its locked dependency tree.

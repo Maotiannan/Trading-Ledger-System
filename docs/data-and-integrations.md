@@ -406,5 +406,7 @@ available 回显身份；USD 整数分示例：invoiceCents 10000（原发布组
 receivableCents 11000（本端现行应收），receivedCents 1300（有效直接抵扣），
 prepaymentCents 2000（有效预付款抵扣），transferredCents 700（有效转入），
 outstandingCents 7000（有符号余额）。三类抵扣互斥，不代表期间现金流。
+内部投影有订单尾差时另列 `roundingAdjustmentCents`（有符号、非现金），
+业务余额再扣除此项。原发布金额和三类实际抵扣不改，不向外部协议添加字段。
 forbidden / not_found / stale / unavailable 不带金额；非 USD 不换算。
 目前只可跳转至 Ledger 登录后的 /invoices 手工检索，未提供跨端身份委托、深链或新权限。

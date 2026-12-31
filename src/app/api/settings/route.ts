@@ -19,6 +19,7 @@ import {
   updateSystemSettings,
 } from '@/lib/settings-write-service';
 import { logger } from '@/lib/logger';
+import { changeSettlementSettings, getSettlementSettings } from '@/lib/settlement/settings';
 function escapeCsvCell(value: unknown): string {
   const text = String(value ?? '');
   if (/[",\r\n]/.test(text)) {
@@ -66,6 +67,9 @@ function buildSettingsAuditCsv(
 export const GET = withAuth(async (_request, currentUser) => {
   try {
     const view = _request.nextUrl.searchParams.get('view');
+    if (view === 'settlement') {
+      return createApiSuccessResponse({ data: await getSettlementSettings(currentUser) }, _request, { headers: { 'Cache-Control': 'no-store' } });
+    }
     if (view === 'user-preferences') {
       const data = await getCurrentUserPreferences(currentUser);
       return createApiSuccessResponse({ data, message: '用户偏好已加载' }, _request);
@@ -154,6 +158,9 @@ export const POST = withAuth(async (request: NextRequest, currentUser) => {
   try {
     const body = await parseJsonRequest<Record<string, unknown>>(request).catch(() => ({} as Record<string, unknown>));
     const action = typeof body?.action === 'string' ? body.action : '';
+    if (action === 'settlement-preview' || action === 'settlement-save') {
+      return createApiSuccessResponse({ data: await changeSettlementSettings(currentUser,body) }, request, { headers: { 'Cache-Control': 'no-store' } });
+    }
 
     if (action === 'test-ocr') {
       const result = await testSettingsOcr(currentUser);

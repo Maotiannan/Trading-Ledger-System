@@ -15,6 +15,7 @@ export type OrderTrackerRow = {
   financeOrderId?: string | null;
   financeOrderNo?: string | null;
   financeInvNo?: string | null;
+  settlement?: {balance:number; adjustment:number};
   piCreatedAt: string | null;
   piOfficialAmount: number | null;
   piCurrency: string | null;

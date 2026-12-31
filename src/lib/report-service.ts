@@ -11,6 +11,7 @@ import { addMoney, moneyToNumber } from '@/lib/money';
 import { formatReceiptHistoryAmount, receiptHistorySourceLabel, receiptHistoryStatusLabel } from '@/lib/receipt-history-labels';
 import { projectReceiptHistoryPayment, receiptHistoryPaymentSelect } from '@/lib/receipt-history-payment';
 import { computeOrderBalanceFromReceipts } from '@/lib/order-balance';
+import { activeSettlements,rounding,type Adjustments } from '@/lib/settlement/balance';
 import { receiptBalanceSelect, paymentAllocationsSelect } from '@/lib/prepayments/balance-select';
 import {
   buildDetailVisibilityWhere,
@@ -32,6 +33,23 @@ const english = (_zh: string, en: string) => en;
 const reportReceiptSelect = { receiptNo: true, orderNo: true, date: true, createdAt: true, ...receiptHistoryPaymentSelect } as const;
 
 type ReportPayment = ReturnType<typeof projectReceiptHistoryPayment>;
+
+// Follow order visibility for billed shares, and the current credit holder for deposits.
+// Never include the original payer's identity in a transferred credit summary.
+async function roundingSummary(ownerIds: string[]): Promise<Array<[string, number]>> {
+  const holders = await db.customer.findMany({where:{ownerId:{in:ownerIds}},select:{id:true}});
+  const rows = await db.settlementAdjustment.findMany({
+    where: { reversedAt:null, OR:[
+      {order: buildOrderVisibilityWhere(ownerIds)},
+      {kind:'CREDIT',creditId:{not:null},customerId:{in:holders.map(c=>c.id)}},
+    ]},
+    select: {amount:true},
+  });
+  return [
+    ['Rounding: shortfalls (USD, non-cash)', moneyToNumber(addMoney(rows.filter(r=>r.amount.gt(0)).map(r=>r.amount)))],
+    ['Rounding: overpayments (USD, non-cash)', moneyToNumber(addMoney(rows.filter(r=>r.amount.lt(0)).map(r=>r.amount)).abs())],
+  ];
+}
 function receiptSummary(receipts: ReportPayment[]): Array<[string, number]> {
   const counts = new Map<string, number>();
   let effective = 0;
@@ -61,7 +79,7 @@ async function exportExcel(currentUser: CurrentUser) {
   const detailWhere = buildDetailVisibilityWhere(ownerIds);
   const swiftWhere = buildSwiftVisibilityWhere(ownerIds);
 
-  const [invoices, receipts, details, swifts] = await Promise.all([
+  const [invoices, receipts, details, swifts, adjustments] = await Promise.all([
     db.invoice.findMany({
       where: invoiceWhere,
       include: {
@@ -73,7 +91,7 @@ async function exportExcel(currentUser: CurrentUser) {
               where: receiptWhere,
               select: receiptBalanceSelect,
             },
-            paymentAllocations: paymentAllocationsSelect,
+            settlements: activeSettlements, paymentAllocations: paymentAllocationsSelect,
           },
         },
       },
@@ -82,6 +100,7 @@ async function exportExcel(currentUser: CurrentUser) {
     db.receipt.findMany({ where: receiptWhere, select: reportReceiptSelect, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }] }),
     db.detail.findMany({ where: detailWhere, orderBy: { createdAt: 'desc' } }),
     db.swift.findMany({ where: swiftWhere, orderBy: { createdAt: 'desc' } }),
+    roundingSummary(ownerIds),
   ]);
 
   const payments = receipts.map(row => projectReceiptHistoryPayment(row, ownerIds));
@@ -93,6 +112,7 @@ async function exportExcel(currentUser: CurrentUser) {
   summary.addRow(['Metric', 'Value']);
   summary.addRow(['Invoices', invoices.length]);
   for (const row of receiptSummary(payments)) summary.addRow(row);
+  for (const row of adjustments) summary.addRow(row);
   summary.addRow(['Details', details.length]);
   summary.addRow(['Swifts', swifts.length]);
   summary.addRow(['Receipt credit columns apply only to the linked order. Invoice Received also includes qualifying allocations.']);
@@ -101,12 +121,14 @@ async function exportExcel(currentUser: CurrentUser) {
   summary.getRow(1).font = { bold: true };
 
   const invoiceSheet = workbook.addWorksheet('Invoices');
-  invoiceSheet.addRow(['Invoice No', 'Order Count', 'Amount', 'Received', 'Balance']);
+  invoiceSheet.addRow(['Invoice No', 'Order Count', 'Amount', 'Received', 'Balance', 'Raw balance', 'Rounding adjustment']);
   invoiceSheet.getRow(1).font = { bold: true };
   for (const invoice of invoices) {
     const amount = invoice.orders.reduce((sum, order) => sum + Number(order.amount), 0);
     const received = invoice.orders.reduce((sum, order) => sum + Number(order.amount) - computeOrderBalanceFromReceipts(order), 0);
-    invoiceSheet.addRow([invoice.invNo, invoice.orders.length, amount, received, amount - received]);
+    const raw = addMoney(invoice.orders.map(o=>computeOrderBalanceFromReceipts(o)));
+    const adjustment = addMoney(invoice.orders.map(o=>rounding(o)));
+    invoiceSheet.addRow([invoice.invNo, invoice.orders.length, amount, moneyToNumber(received), moneyToNumber(raw.minus(adjustment)), moneyToNumber(raw),moneyToNumber(adjustment)]);
   }
 
   const relocated=await relocationRows(currentUser,invoices.flatMap(inv=>inv.orders.map(o=>({...o,invoice:inv}))));
@@ -160,18 +182,18 @@ function fitPdfText(value: string, font: PDFFont, charset: Set<number>, size: nu
   return text.slice(0, end).join('') + '...';
 }
 
-async function relocationRows(user:CurrentUser,orders:Array<Parameters<typeof computeOrderBalanceFromReceipts>[0]&{
+async function relocationRows(user:CurrentUser,orders:Array<Parameters<typeof computeOrderBalanceFromReceipts>[0]&Adjustments&{
  invoice:{invNo:string};customerId?:string|null;customerMark?:string|null;customer?:{mark:string|null}|null;orderNo:string;relocations?:Move[]}>){
  const owners = orders.some(o => o.relocations?.length) ? (await customerAccessWhere(user)).ownerId.in : [];
  return orders.flatMap(o=>!o.relocations?.length?[]:attributedOrders(o,computeOrderBalanceFromReceipts(o))
   .filter(p => p.customerId === o.customerId || o.relocations?.some(m => m.customerId === p.customerId && owners.includes(m.customer.ownerId)))
   .map(p=>[
-  o.invoice.invNo,o.orderNo,p.customer?.mark||o.customerMark||'-',Number(p.amount),moneyToNumber(addMoney([p.amount,-p.outstanding])),p.outstanding,p.pendingDue,p.pending?'Pending':'Confirmed'
+  o.invoice.invNo,o.orderNo,p.customer?.mark||o.customerMark||'-',Number(p.amount),moneyToNumber(addMoney([p.amount,-p.outstanding,rounding(o,p.customerId??undefined).negated()])),p.outstanding,p.pendingDue,p.pending?'Pending':'Confirmed'
  ]));
 }
 async function exportPdf(currentUser: CurrentUser) {
   const ownerIds = await getOwnerVisibleIds(currentUser);
-  const [invoiceCount, receipts, detailCount, swiftCount] = await Promise.all([
+  const [invoiceCount, receipts, detailCount, swiftCount, adjustments] = await Promise.all([
     db.invoice.count({ where: buildInvoiceVisibilityWhere(ownerIds) }),
     db.receipt.findMany({
       where: buildReceiptVisibilityWhere(ownerIds), select: reportReceiptSelect,
@@ -179,6 +201,7 @@ async function exportPdf(currentUser: CurrentUser) {
     }),
     db.detail.count({ where: buildDetailVisibilityWhere(ownerIds) }),
     db.swift.count({ where: buildSwiftVisibilityWhere(ownerIds) }),
+    roundingSummary(ownerIds),
   ]);
   const payments = receipts.map(row => projectReceiptHistoryPayment(row, ownerIds));
   const pdfDoc = await PDFDocument.create();
@@ -200,6 +223,7 @@ async function exportPdf(currentUser: CurrentUser) {
     ['Details', detailCount],
     ['Swifts', swiftCount],
     ...receiptSummary(payments),
+    ...adjustments,
   ] as const;
   for (const [label, value] of summary) {
     const shown = label.includes('(USD,') ? formatReceiptHistoryAmount(value) : String(value);
@@ -240,7 +264,7 @@ async function exportPdf(currentUser: CurrentUser) {
   const moves=await db.orderRelocation?.count({where:{revokedAt:null,order:buildOrderVisibilityWhere(ownerIds)}});
   if(moves){
     const orders=await db.order.findMany({where:{...buildOrderVisibilityWhere(ownerIds),relocations:{some:{revokedAt:null}}},
-      include:{invoice:{select:{invNo:true}},customer:{select:{mark:true}},relocations:activeMoves,receipts:{where:buildReceiptVisibilityWhere(ownerIds),select:receiptBalanceSelect},paymentAllocations:paymentAllocationsSelect}});
+      include:{invoice:{select:{invNo:true}},customer:{select:{mark:true}},relocations:activeMoves,receipts:{where:buildReceiptVisibilityWhere(ownerIds),select:receiptBalanceSelect},settlements:activeSettlements,paymentAllocations:paymentAllocationsSelect}});
     let current=page;
     for(const [i,line] of (await relocationRows(currentUser,orders)).entries()){
       if(i%28===0){

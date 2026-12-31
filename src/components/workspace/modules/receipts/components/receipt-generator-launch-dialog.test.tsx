@@ -28,6 +28,17 @@ describe('ReceiptGeneratorLaunchDialog', () => {
     onSubmit: jest.fn(),
   };
 
+  it('shows only the verified classification or an explicit deposit when a quote is available', () => {
+    render(<ReceiptGeneratorLaunchDialog {...defaultProps} context={{
+      invNo: 'SYNTHETIC', customer: null, balanceBefore: 2500.5, suggestedPaymentType:'Final',
+      preview:{ balanceAfter:0, roundingAdjustment:0.5 },
+    }}/>);
+    const type = screen.getByLabelText('付款类型');
+    expect(type).toHaveValue('Final');
+    expect(within(type).getByRole('option', {name:'Standard'})).toBeDisabled();
+    expect(within(type).getByRole('option', {name:'Deposit'})).toBeEnabled();
+  });
+
   it('shows the customer label as COMPANY_NAME plus MARK when matched context includes company name', () => {
     render(
       <ReceiptGeneratorLaunchDialog

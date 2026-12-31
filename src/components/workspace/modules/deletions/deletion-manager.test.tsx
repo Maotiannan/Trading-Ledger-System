@@ -181,6 +181,24 @@ describe('DeletionManager approval pagination', () => {
     expect(header).toHaveAttribute('aria-expanded', 'false');
   });
 
+  it.each(['0.60','0.00'])('only a verified inherited excess may exceed the transferred face amount (%s)', async inheritedSurplus => {
+    const preview={kind:'ALL',orderNo:'ORDER-02',invoiceNo:'INV-02',originalMark:'OLD',targetMark:'NEW',orderAmount:'100.00',
+      amount:'100.00',previousDue:'0.00',previousPaid:'100.60',paid:'100.60',due:'0.00',before:'0.00',after:'0.00',
+      targetBefore:'0.00',targetAfter:'0.00',receipts:['R-02'],returned:'0.00'};
+    (relocationApi as jest.Mock).mockResolvedValueOnce({success:true,data:[{
+      requestId:'move-02',preview,requester:'Demo',createdAt:'2026-12-01',changed:true,financial:true,originalMark:'OLD',targetMark:'NEW',
+      reviewRevision:'live',orderAmount:'100.00',currentPaid:'100.60',amount:'100.00',applied:'100.60',targetDue:'-0.60',originalDue:'0.00',
+      currentDue:'0.00',entries:[],projected:{originalDue:'0.00',targetDue:'0.00',inheritedSurplus},
+      targetId:'B',originalId:'A',canReview:true,canReject:true,returned:'0.00',returnCount:0,
+    }]});
+    render(<DeletionManager />);
+    await act(async () => {jest.runOnlyPendingTimers();});
+    expect(screen.getByText(/NEW · 本次已付.*100.60.*剩余欠款.*0.00/)).toBeVisible();
+    const button=screen.getByRole('button',{name:'确认最新账务并批准'});
+    if(inheritedSurplus==='0.60')expect(button).toBeEnabled();
+    else expect(button).toBeDisabled();
+  });
+
   it('shows the three values for a conflict and leaves rejection available', async () => {
     mockApiCall.mockImplementation(async (endpoint, options) => {
       if (options?.body?.includes('"review-edit"')) return { success: false, code: 'APPROVAL_BASELINE_CONFLICT',

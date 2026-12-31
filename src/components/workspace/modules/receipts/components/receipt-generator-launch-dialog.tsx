@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { MoneyInput } from '@/components/workspace/modules/shared/money-input';
 import { formatCustomerPayerLabel } from '@/lib/customer-display';
-import { formatUsdAmount } from '@/lib/display-format';
+import { formatLedgerUsd } from '@/lib/display-format';
 import {
   RECEIPT_GENERATOR_CASH_RECEIVED_BY,
   RECEIPT_GENERATOR_FRAIS_STATUSES,
@@ -24,7 +24,7 @@ import {
 } from '@/lib/receipt-generator-layout';
 
 type OrderContext = {
-  buyers?:import('@/lib/relocation/collection').Buyer[];
+  buyers?:(import('@/lib/relocation/collection').Buyer & {quote?:import('@/lib/settlement/quote').SigningQuote})[];
   invNo: string | null;
   customer: {
     id: string;
@@ -35,8 +35,10 @@ type OrderContext = {
     city: string | null;
   } | null;
   balanceBefore: number | null;
+  suggestedPaymentType?: ReceiptGeneratorPaymentType | null;
   preview?: {
     balanceAfter: number | null;
+    roundingAdjustment?: number;
   } | null;
 };
 
@@ -68,7 +70,7 @@ export type ReceiptGeneratorLaunchDialogProps = {
 };
 
 function money(value: number | null) {
-  return formatUsdAmount(value);
+  return formatLedgerUsd(value);
 }
 
 export function ReceiptGeneratorLaunchDialog({
@@ -96,8 +98,10 @@ export function ReceiptGeneratorLaunchDialog({
 }: ReceiptGeneratorLaunchDialogProps) {
   const buyers=rawContext?.buyers||[];
   const chosen=buyers.length===1?buyers[0]:buyers.find(c=>c.id===buyerId);
-  const context=rawContext&&buyers.length?{...rawContext,customer:chosen,balanceBefore:chosen?Number(chosen.balance):null,
-    preview:chosen?{balanceAfter:Number(chosen.balance)-Number(usdAmount)}:null}:rawContext;
+  const verifiedType = chosen?.quote?.suggestedPaymentType ??
+    (typeof rawContext?.preview?.roundingAdjustment === 'number' ? rawContext.suggestedPaymentType : null);
+  const context=rawContext&&buyers.length?{...rawContext,customer:chosen,balanceBefore:chosen?.quote?.balanceBefore ?? (chosen?Number(chosen.balance):null),
+    preview:chosen?.quote ?? (chosen?{balanceAfter:Number(chosen.balance)-Number(usdAmount),roundingAdjustment:0}:null)}:rawContext;
   const customerLabel = context?.customer
     ? formatCustomerPayerLabel({
         companyName: context.customer.companyName,
@@ -119,7 +123,7 @@ export function ReceiptGeneratorLaunchDialog({
 
         <div data-testid="receipt-generator-scroll-body" className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-6">
           {previousOpening && <div className="space-y-2 rounded border p-3">
-            <p>{tx('上一次开单', 'Previous opening')}: {previousOpening.orderNo} · {formatUsdAmount(previousOpening.usdAmount)}</p>
+            <p>{tx('上一次开单', 'Previous opening')}: {previousOpening.orderNo} · {formatLedgerUsd(previousOpening.usdAmount)}</p>
             <Button disabled={creatingSession} onClick={onSubmit}>{tx('继续上次开单', 'Continue previous opening')}</Button>
             <Button disabled={creatingSession} variant="outline" onClick={onNewOpening}>{tx('另开一笔', 'Start a different payment')}</Button>
           </div>}
@@ -165,11 +169,11 @@ export function ReceiptGeneratorLaunchDialog({
             <select
               id="receipt-generator-payment-type"
               className="h-10 rounded-md border border-input bg-background px-3 py-2 text-sm"
-              value={paymentType}
+              value={paymentType === 'Deposit' ? paymentType : verifiedType ?? paymentType}
               onChange={(event) => onPaymentTypeChange(normalizeReceiptGeneratorPaymentType(event.target.value))}
             >
               {RECEIPT_GENERATOR_PAYMENT_TYPES.map((type) => (
-                <option key={type} value={type}>{type}</option>
+                <option key={type} value={type} disabled={!!verifiedType && type !== verifiedType && type !== 'Deposit'}>{type}</option>
               ))}
             </select>
           </div>
@@ -251,6 +255,7 @@ export function ReceiptGeneratorLaunchDialog({
               <div>
                 <div className="text-muted-foreground">{tx('签名后余额', 'Balance After')}</div>
                 <div>{money(context?.preview?.balanceAfter ?? null)}</div>
+                {!!context?.preview?.roundingAdjustment && <div className="text-xs text-muted-foreground">{tx('尾差结清','Rounding Adjustment')} · {money(context.preview.roundingAdjustment)}</div>}
               </div>
             </div>
           </div>

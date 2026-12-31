@@ -369,6 +369,7 @@ model Invoice {
 
 // ==================== 订单表 (Order) ====================
 model Order {
+  settlements SettlementAdjustment[]
   relocations OrderRelocation[]
   attributedPayments OrderPaymentAttribution[]
   canceledAt DateTime?
@@ -719,7 +720,38 @@ model ReceiptFunding {
   @@index([originalOrderId])
 }
 
+// Only a live row holds the unique key. Reversals retain the original signed
+// delta, party, source identifiers and rule even if a business row is removed.
+model SettlementAdjustment {
+  id          String   @id @default(cuid())
+  activeKey   String?  @unique @db.VarChar(64)
+  basisHash   String   @db.VarChar(64)
+  kind        String   @db.VarChar(16)
+  subjectId   String
+  customerId  String
+  ownerId     String
+  branchId    String?
+  orderId     String?
+  creditId    String?
+  receiptId   String?
+  amount      Decimal  @db.Decimal(18, 2)
+  minimum     Decimal  @db.Decimal(5, 2)
+  maximum     Decimal  @db.Decimal(5, 2)
+  basis       Json
+  cause       String   @db.VarChar(32)
+  createdAt   DateTime @default(now())
+  reversedAt  DateTime?
+  order       Order? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  credit      PrepaymentCredit? @relation(fields: [creditId], references: [id], onDelete: SetNull)
+
+  @@index([orderId, reversedAt])
+  @@index([creditId, reversedAt])
+  @@index([customerId, createdAt])
+  @@index([receiptId])
+}
+
 model PrepaymentCredit {
+  settlements SettlementAdjustment[]
   id String @id @default(cuid())
   fundingId String
   sourceId String?

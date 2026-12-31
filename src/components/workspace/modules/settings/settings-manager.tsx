@@ -21,6 +21,7 @@ import { UserManager } from '@/components/workspace/modules/users/user-manager';
 import { buildSettingsPageViewModel } from './page-view-model';
 import { emailSystemSettingKeys } from '@/lib/system-settings';
 import { RecoverySettingsCard } from './components/recovery-settings-card';
+import { SettlementSettings } from './components/settlement-settings';
 
 export function SettingsManager() {
   const tx = useUiText();
@@ -277,6 +278,10 @@ export function SettingsManager() {
       {user?.role === 'ADMIN' && <CollapsibleSettingsSection title={tx('恢复区', 'Recovery Area')}>
         <RecoverySettingsCard tx={tx} config={config} saving={savingConfig} onFieldChange={updateConfigField} onSave={handleSaveConfig} />
       </CollapsibleSettingsSection>}
+
+      <CollapsibleSettingsSection title={tx('财务', 'Finance')}>
+        <SettlementSettings key={user?.id} />
+      </CollapsibleSettingsSection>
 
       <CollapsibleSettingsSection title={tx('客户分析设置', 'Customer Analytics Settings')}>
         <CustomerAnalyticsSettingsCard

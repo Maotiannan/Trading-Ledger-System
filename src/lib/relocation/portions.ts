@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { addMoney, subtractMoney, toDecimal, type MoneyInput } from '@/lib/money';
 import { customerBusinessSelect } from '@/lib/customer-business-label';
+import { businessBalance, rounding, type Adjustments } from '../settlement/balance';
 
 export const activeMoves = {
   where: { revokedAt: null },
@@ -36,15 +37,20 @@ type Share = { customerId: string; amount: Prisma.Decimal; paid: Prisma.Decimal;
 
 // Total paid already excludes unapplied funds. Each applied cent belongs to one share only.
 export function portions(
-  order: { customerId?: string | null; amount: MoneyInput; relocations?: Move[] },
+  order: Adjustments & { customerId?: string | null; amount: MoneyInput; relocations?: Move[] },
   balance: MoneyInput,
 ) {
   const rows = new Map<string, Share>();
-  const add = (key: string, amount: MoneyInput, paid: MoneyInput) => {
+  const add = (key: string, amount: MoneyInput, paid: MoneyInput, moveId?: string) => {
     const prior = rows.get(key);
     const total = addMoney([amount, prior?.amount]);
     const settled = addMoney([paid, prior?.paid]);
-    rows.set(key, { customerId: key, amount: total, paid: settled, due: total.minus(settled) });
+    const raw = subtractMoney(amount, paid);
+    // A transfer can be read before the previous owner's adjustment is
+    // reversed at commit. Use only a decision on this exact liability.
+    const delta = rounding(order, key, moveId);
+    const due = addMoney([prior?.due, delta.eq(raw) ? 0 : raw]);
+    rows.set(key, { customerId: key, amount: total, paid: settled, due });
   };
   const moves = order.relocations || [];
   const transferred = addMoney(moves.map((m) => m.amount));
@@ -54,7 +60,7 @@ export function portions(
     subtractMoney(order.amount, transferred),
     subtractMoney(order.amount, balance).minus(paid),
   );
-  for (const m of moves) add(m.customerId, m.amount, addMoney(m.payments.map((p) => p.amount)));
+  for (const m of moves) add(m.customerId, m.amount, addMoney(m.payments.map((p) => p.amount)), m.id);
   return [...rows.values()];
 }
 
@@ -63,14 +69,14 @@ export const buyerWhere = (ids: string[]) => ({
 });
 
 export function attributedOrders<
-  T extends {
+  T extends Adjustments & {
     customerId?: string | null;
     amount: MoneyInput;
     relocations?: Move[];
     customer?: { mark?: string | null } | null;
   },
 >(row: T, balance: MoneyInput, includeOrigin = false) {
-  if (!row.relocations?.length) return [{ ...row, outstanding: Number(balance), pendingDue: 0, pending: false }];
+  if (!row.relocations?.length) return [{ ...row, outstanding: businessBalance(row,balance).toNumber(), pendingDue: 0, pending: false }];
   return portions(row, balance)
     .filter((s) => s.amount.gt(0) || (includeOrigin && s.customerId === row.customerId))
     .map((s) => {

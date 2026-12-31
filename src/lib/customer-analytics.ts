@@ -394,6 +394,7 @@ function calculateOrderPaymentTimeline(input: {
   releaseDate: Date;
   asOf: Date;
   payments: NormalizedCyclePayment[];
+  roundingAdjustment?:number;
 }): {
   dollarDays: Prisma.Decimal;
   paidAmount: Prisma.Decimal;
@@ -414,8 +415,11 @@ function calculateOrderPaymentTimeline(input: {
     remaining = remaining.minus(allocated);
   }
 
+  // Stop aging the non-cash remainder at the final payment. Never add it to actual receipts.
+  const last=input.payments.at(-1);
+  const cleared=last && remaining.gt(0) && remaining.eq(input.roundingAdjustment ?? 0);
   if (remaining.greaterThan(0)) {
-    const ageDays = Math.max(0, appCalendarDaysBetween(input.releaseDate, input.asOf));
+    const ageDays = Math.max(0, appCalendarDaysBetween(input.releaseDate, cleared ? last.effectiveDate : input.asOf));
     dollarDays = dollarDays.plus(remaining.mul(ageDays));
   }
 
@@ -423,7 +427,7 @@ function calculateOrderPaymentTimeline(input: {
   return {
     dollarDays,
     paidAmount: input.amount.minus(remaining),
-    outstanding: remaining,
+    outstanding: cleared ? new Prisma.Decimal(0) : remaining,
     rawDays,
     roundedDays: Math.round(rawDays),
   };
@@ -481,7 +485,7 @@ export function calculatePaymentCycleRanking(input: {
     if (ageDays < 0) continue;
     const payments = normalizeCyclePayments(order, input.asOf, seenReceiptIds, quality);
     const timeline = calculateOrderPaymentTimeline({
-      amount,
+      amount, roundingAdjustment:order.roundingAdjustment,
       releaseDate: order.releaseDate,
       asOf: input.asOf,
       payments,

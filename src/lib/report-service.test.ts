@@ -7,6 +7,8 @@ import { exportReport } from '@/lib/report-service';
 jest.mock('@/lib/customer-scope', () => ({customerAccessWhere: async (user: {level: number}) => ({ownerId:{in:user.level===2?[]:['allowed']}})}));
 jest.mock('@/lib/db', () => ({
   db: {
+    customer:{findMany:jest.fn(async()=>[{id:'visible'}])},
+    settlementAdjustment:{findMany:jest.fn(async()=>[])},
     orderRelocation:{count:jest.fn(async()=>0)},
     order:{findMany:jest.fn()},
     invoice: {
@@ -66,6 +68,29 @@ describe('report-service', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockGetOwnerVisibleIds.mockResolvedValue(['admin-1']);
+  });
+
+  it('separates rounding from cash and scopes transferred credit to its holder', async () => {
+    const {Prisma}=await import('@prisma/client');
+    const {Workbook}=await import('exceljs');
+    const posted={kind:'ORDER',amount:new Prisma.Decimal('0.35'),customerId:'visible'};
+    (db.settlementAdjustment.findMany as jest.Mock).mockResolvedValueOnce([posted,{amount:new Prisma.Decimal('-0.60')}]);
+    mockDb.invoice.findMany.mockResolvedValueOnce([{invNo:'I',orders:[{
+      amount:100,customerId:'visible',receipts:[{usd:99.65,status:'RECEIVED'}],settlements:[posted],
+    }]}]);
+    for(const model of [mockDb.receipt,mockDb.detail,mockDb.swift]) model.findMany.mockResolvedValueOnce([]);
+    const {fileBuffer}=await exportReport(makeUser() as never,'excel');
+    expect(db.settlementAdjustment.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where:expect.objectContaining({reversedAt:null,OR:expect.arrayContaining([
+        expect.objectContaining({kind:'CREDIT',customerId:{in:['visible']}}),
+      ])}),
+    }));
+    const workbook=new Workbook();
+    await workbook.xlsx.load(fileBuffer as never);
+    expect(workbook.getWorksheet('Invoices')?.getRow(2).values).toEqual([undefined,'I',1,100,99.65,0,0.35,0.35]);
+    const rows=workbook.getWorksheet('Summary')?.getSheetValues();
+    expect(rows).toContainEqual([undefined,'Rounding: shortfalls (USD, non-cash)',0.35]);
+    expect(rows).toContainEqual([undefined,'Rounding: overpayments (USD, non-cash)',0.6]);
   });
 
   it('exports customer portions, preserves the original total and paginates PDF',async()=>{

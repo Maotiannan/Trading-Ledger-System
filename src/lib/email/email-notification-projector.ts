@@ -10,6 +10,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { formatCustomerPayerLabel } from '@/lib/customer-display';
 import { logger } from '@/lib/logger';
 import { computeOrderBalanceFromReceipts } from '@/lib/order-balance';
+import { activeSettlements } from '@/lib/settlement/balance';
 import { receiptBalanceSelect, paymentAllocationsSelect } from '@/lib/prepayments/balance-select';
 import { SYSTEM_POOL_INVOICE_NOS } from '@/lib/payment-type-classifier';
 import type { DbTransactionClient } from '@/lib/transaction';
@@ -265,7 +266,7 @@ export async function projectPaymentReceiptInTransaction(
       order: { select: {
         customerId: true, amount: true, canceledAt: true,relocations:activeMoves,
         receipts: { select: receiptBalanceSelect },
-        paymentAllocations: paymentAllocationsSelect,
+        settlements: activeSettlements, paymentAllocations: paymentAllocationsSelect,
         invoice: { select: { invNo: true, shipDate: true, releaseDate: true,
           mucontSource: { select: { metadata: true, metadataAvailability: true, metadataReadAt: true } } } },
       } },

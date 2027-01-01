@@ -42,7 +42,10 @@ function fixture() {
   chmodSync(dump, 0o700);
 
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    NODE_ENV: 'test',
+    PATH: process.env.PATH,
+    HOME: root,
+    TMPDIR: root,
     DATABASE_URL:
       'mysql://backup-user:secret-not-for-output@127.0.0.1:3306/trading_ledger',
     UPLOAD_HOST_DIR: source,
@@ -120,6 +123,25 @@ function createSnapshotDirectory(backup: string, stamp: string): string {
 
 describe('MULEDGER NAS local backup', () => {
   jest.setTimeout(30_000);
+
+  it('never sources a home configuration or starts a backup with incomplete inputs', () => {
+    const f = fixture();
+    try {
+      const home = path.join(f.root, '.muledger-backup');
+      mkdirSync(home);
+      const config = path.join(home, 'muledger-backup.env');
+      const accessed = path.join(home, 'accessed');
+      writeFileSync(config, 'touch "' + accessed + '"\n', { mode: 0o600 });
+      for (const key of ['HOME', 'DATABASE_URL', 'UPLOAD_HOST_DIR', 'MULEDGER_LOCAL_BACKUP_ROOT']) {
+        expect(runBackup(f, [], { [key]: undefined }).status).not.toBe(0);
+      }
+      const ticket = '20261201-023000-42-' + 'a'.repeat(64);
+      expect(runBackup(f, ['--resume', ticket], { DATABASE_URL: '' }).status).not.toBe(0);
+      expect(runBackup(f, ['--resume', ticket], { MULEDGER_LOCAL_BACKUP_ROOT: '../bad' }).status).not.toBe(0);
+      expect(existsSync(accessed)).toBe(false);
+      expect(readdirSync(f.backup)).toEqual([]);
+    } finally { f.cleanup(); }
+  });
 
   it('passes escaped connection fields without writing a connection file in staging', () => {
     const f = fixture();
@@ -228,6 +250,21 @@ printf '%s\\n' 'CREATE TABLE demo(id INT);'
           if (scenario === 'collision')
             expect(readFileSync(path.join(points[0], 'sentinel'), 'utf8')).toBe('untouched');
           if (scenario === 'io-error') expect(calls).toEqual(['directory']);
+          const ticket = result.stdout.match(/^VERIFIED_PENDING=(.+)$/m)?.[1];
+          expect(ticket).toBeDefined();
+          expect(readdirSync(path.join(f.backup, '.staging'))).toContain('.verified-' + ticket);
+          const retry = () => runBackup(f, ['--resume', ticket!], { DATABASE_URL: '', MYSQLDUMP_BIN: '/no-dump' });
+          if (scenario === 'collision' || scenario === 'corrupt') {
+            expect(retry().status).not.toBe(0);
+            expect(points.every(p => !existsSync(path.join(p, 'manifest.json')))).toBe(true);
+          } else {
+            expect(retry().status).toBe(0);
+            expect(retry().status).toBe(0);
+            expect(existsSync(older)).toBe(true);
+            const recovered = findSnapshots(f.backup).filter(p => p !== older);
+            expect(recovered).toHaveLength(1);
+            expect(runBackup(f, ['--verify', recovered[0]]).status).toBe(0);
+          }
         }
         expect(existsSync(path.join(f.backup, '.backup.lock'))).toBe(false);
       } finally {
@@ -574,6 +611,24 @@ printf '%s\n' 'CREATE TABLE sample(id INT);' 'INSERT INTO sample VALUES (1);'
     } finally {
       f.cleanup();
     }
+  });
+
+  it('never retires an unfinished reservation or an older split payload', () => {
+    const f = fixture();
+    try {
+      const reserved = createSnapshotDirectory(f.backup, '20200101-010000');
+      const split = createSnapshotDirectory(f.backup, '20200102-010000');
+      mkdirSync(path.join(reserved, '.publishing-synthetic'));
+      mkdirSync(path.join(split, 'database'));
+      const part = path.join(split, 'database', 'fixture.sql.gz');
+      writeFileSync(part, 'do not remove');
+      execFileSync('touch', ['-t','202001010000', reserved, split]);
+      const result = runBackup(f);
+      expect(result.status).toBe(75);
+      expect(result.stdout).toContain('PUBLISHED_SNAPSHOT=');
+      expect(existsSync(reserved)).toBe(true);
+      expect(readFileSync(part, 'utf8')).toBe('do not remove');
+    } finally { f.cleanup(); }
   });
 
   it('rejects verification paths outside the configured backup root', () => {

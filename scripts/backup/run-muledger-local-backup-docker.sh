@@ -15,6 +15,8 @@ BACKUP_ARGS=()
 STATUS_FINALIZED=0
 ATTEMPTS_USED=0
 PUBLISHED_SNAPSHOT=""
+RESUME=""
+FIRST_FAILURE=""
 CLEANUP_STATUS="NOT_RUN"
 CLEANUP_EXIT_CODE=""
 STARTED_AT="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
@@ -25,11 +27,20 @@ Usage:
   scripts/backup/run-muledger-local-backup-docker.sh [--env ENV_PATH]
   scripts/backup/run-muledger-local-backup-docker.sh [--env ENV_PATH] --dry-run
   scripts/backup/run-muledger-local-backup-docker.sh [--env ENV_PATH] --verify SNAPSHOT_DIRECTORY
+  scripts/backup/run-muledger-local-backup-docker.sh --env ENV_PATH --resume TICKET
 USAGE
 }
 
 log() {
   printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >&2
+}
+
+alert() {
+  log "ALERT: $1"
+  # This is a local desktop notification, never an email, webhook or cloud message.
+  if [ "${MULEDGER_BACKUP_NOTIFY:-1}" = 1 ] && [ -x /usr/bin/osascript ]; then
+    /usr/bin/osascript -e "display notification \"$1\" with title \"MuLedger Backup\"" >/dev/null 2>&1 || log "WARN: Desktop alert unavailable"
+  fi
 }
 
 validate_env_file_permissions() {
@@ -39,7 +50,7 @@ validate_env_file_permissions() {
   else
     env_mode="$(stat -c '%a' "$env_path")"
   fi
-  [ "$env_mode" = "600" ] || {
+  [[ "$env_path" = /* ]] && [ ! -L "$env_path" ] && [ -O "$env_path" ] && [ "$env_mode" = "600" ] || {
     log "ERROR: Backup environment file must use mode 600: $env_path"
     return 1
   }
@@ -73,6 +84,7 @@ write_status() {
   BACKUP_STARTED_AT="$STARTED_AT" \
   BACKUP_COMPLETED_AT="$completed_at" \
   BACKUP_ATTEMPTS="$attempts" \
+  FIRST_FAILURE="$FIRST_FAILURE" RESUME="$RESUME" \
   BACKUP_EXIT_CODE="$exit_code" \
   PUBLISHED_SNAPSHOT="$PUBLISHED_SNAPSHOT" CLEANUP_STATUS="$CLEANUP_STATUS" CLEANUP_EXIT_CODE="$CLEANUP_EXIT_CODE" \
   BACKUP_MODE="$MODE" \
@@ -104,6 +116,8 @@ const payload = {
     ? completedAt
     : previous.lastSuccessfulAt || null,
   attempts: Number(process.env.BACKUP_ATTEMPTS || 0),
+  firstFailureAt: process.env.FIRST_FAILURE || null,
+  pendingPublication: process.env.PUBLISHED_SNAPSHOT ? null : process.env.RESUME || null,
   exitCode,
   publishedSnapshot: process.env.PUBLISHED_SNAPSHOT || null,
   cleanupStatus: process.env.CLEANUP_STATUS,
@@ -123,6 +137,10 @@ NODE
 handle_exit() {
   local exit_code="$1"
   if [ "$MODE" = "BACKUP" ] && [ "$STATUS_FINALIZED" -eq 0 ]; then
+    if [ -z "$FIRST_FAILURE" ]; then
+      FIRST_FAILURE="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+      alert "Local backup failed before completion"
+    fi
     write_status "FAILED" "$exit_code" "$ATTEMPTS_USED" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" || true
   fi
   trap - EXIT
@@ -148,6 +166,13 @@ while [ "$#" -gt 0 ]; do
       [ "$MODE" = "BACKUP" ] || { usage >&2; exit 2; }
       MODE="VERIFY"
       VERIFY_PATH="$2"
+      shift 2
+      ;;
+    --resume)
+      [ "$MODE" = "BACKUP" ] || { usage >&2; exit 2; }
+      MODE="RESUME"
+      [ "$#" -ge 2 ] && [[ "$2" =~ ^[0-9]{8}-[0-9]{6}-[0-9]+-[0-9a-f]{64}$ ]] || { usage >&2; exit 2; }
+      RESUME="$2"
       shift 2
       ;;
     -h|--help)
@@ -179,6 +204,7 @@ MULEDGER_BACKUP_MAX_ATTEMPTS="${MULEDGER_BACKUP_MAX_ATTEMPTS:-3}"
 MULEDGER_BACKUP_RETRY_SECONDS="${MULEDGER_BACKUP_RETRY_SECONDS:-300}"
 MULEDGER_BACKUP_MAX_AGE_SECONDS="${MULEDGER_BACKUP_MAX_AGE_SECONDS:-129600}"
 MULEDGER_BACKUP_TIMEZONE="${MULEDGER_BACKUP_TIMEZONE:-Asia/Shanghai}"
+MULEDGER_OFFSITE_STATE="${MULEDGER_OFFSITE_STATE:-$BACKUP_HOME/offsite/state}"
 MULEDGER_BACKUP_REQUIRED_MOUNT="${MULEDGER_BACKUP_REQUIRED_MOUNT:-}"
 MULEDGER_BACKUP_REQUIRED_FILESYSTEM="${MULEDGER_BACKUP_REQUIRED_FILESYSTEM:-smbfs}"
 LOCAL_RETENTION_DAYS="${LOCAL_RETENTION_DAYS:-30}"
@@ -231,6 +257,9 @@ command -v node >/dev/null 2>&1 || { log "ERROR: Missing required command: node"
 
 GIT_COMMIT="$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || true)"
 if [ "$MODE" = "BACKUP" ]; then
+  if [ -f "$STATUS_FILE" ] && ! MULEDGER_OFFSITE_STATE="$MULEDGER_OFFSITE_STATE" "$ROOT_DIR/scripts/backup/check-muledger-local-backup-status.sh" --status "$STATUS_FILE" >/dev/null; then
+    alert "Previous backup failed, is stale or needs attention"
+  fi
   write_status "RUNNING" "" 0 ""
 fi
 
@@ -277,35 +306,60 @@ if [ "$MODE" = "BACKUP" ]; then max_attempts="$MULEDGER_BACKUP_MAX_ATTEMPTS"; fi
 last_exit=1
 for ((attempt = 1; attempt <= max_attempts; attempt += 1)); do
   ATTEMPTS_USED="$attempt"
+  resuming="$RESUME"
+  if [ -n "$resuming" ]; then
+    # A retry after verification is publication-only: no live DB, media or network.
+    docker_args=(run --rm --read-only --network none --cap-drop=ALL --security-opt=no-new-privileges
+      --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m
+      --mount "type=bind,source=$ROOT_DIR,target=/workspace,readonly"
+      --mount "type=bind,source=$MULEDGER_LOCAL_BACKUP_ROOT,target=/data/backup"
+      -e MULEDGER_LOCAL_BACKUP_ROOT=/data/backup "$MULEDGER_BACKUP_DOCKER_IMAGE"
+      /workspace/scripts/backup/muledger-local-backup.sh --resume "$RESUME")
+  fi
   log "Starting $MODE attempt $attempt/$max_attempts through Docker"
   if output="$("$DOCKER_BIN" "${docker_args[@]}")"; then
     last_exit=0
   else
     last_exit=$?
   fi
-  if [ -n "$output" ]; then printf '%s\n' "$output"; fi
-  if [ "$MODE" = "BACKUP" ]; then
+  if [ "$MODE" = "BACKUP" ] || [ "$MODE" = "RESUME" ]; then
     while IFS= read -r line; do
+      if [[ "$line" =~ ^VERIFIED_PENDING=([0-9]{8}-[0-9]{6}-[0-9]+-[0-9a-f]{64})$ ]]; then
+        RESUME="${BASH_REMATCH[1]}"
+      fi
       if [[ "$line" =~ ^PUBLISHED_SNAPSHOT=(snapshots/[0-9]{4}/[0-9]{2}/[0-9]{2}/muledger-[0-9]{8}-[0-9]{6})$ ]]; then
         PUBLISHED_SNAPSHOT="${BASH_REMATCH[1]}"
       fi
     done <<< "$output"
     if [ -n "$PUBLISHED_SNAPSHOT" ]; then
+      printf 'PUBLISHED_SNAPSHOT=%s\n' "$PUBLISHED_SNAPSHOT"
       CLEANUP_EXIT_CODE="$last_exit"
       case "$last_exit" in
-        0) CLEANUP_STATUS="SUCCESS" ;;
+        0) CLEANUP_STATUS="SUCCESS"
+           # Inventory runs after offsite handoff. Exit 0 alone cannot confirm retention.
+           if [ -n "${MULEDGER_OFFSITE_CONFIG:-}" ]; then CLEANUP_STATUS="WORKER_OK"; fi ;;
         75) CLEANUP_STATUS="DEFERRED"; last_exit=0
             log "WARN: Snapshot is published; busy retention work is deferred. Not repeating the backup." ;;
         *) CLEANUP_STATUS="FAILED"
+           alert "Local backup published but cleanup failed"
            log "ERROR: Snapshot is published; cleanup failed (exit $last_exit). Not repeating the backup." ;;
       esac
+      if [ -n "$resuming" ] && [ "$last_exit" -eq 0 ]; then
+        CLEANUP_STATUS="NOT_RUN"
+        CLEANUP_EXIT_CODE=""
+      fi
       break
     elif [ "$last_exit" -eq 0 ]; then
       log "ERROR: Worker exited without confirming publication"
       last_exit=1
     fi
-  fi
+  elif [ -n "$output" ]; then printf '%s\n' "$output"; fi
   if [ "$last_exit" -eq 0 ]; then break; fi
+  if [ "$MODE" = "BACKUP" ] && [ "$attempt" -eq 1 ]; then
+    FIRST_FAILURE="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    write_status "FAILED" "$last_exit" 1 "$FIRST_FAILURE"
+    alert "Local backup failed on the first attempt"
+  fi
   log "ERROR: $MODE attempt $attempt/$max_attempts failed with exit code $last_exit"
   if [ "$attempt" -lt "$max_attempts" ]; then
     log "Retrying in $MULEDGER_BACKUP_RETRY_SECONDS seconds"
@@ -318,12 +372,24 @@ if [ "$MODE" = "BACKUP" ]; then
   if [ -n "$PUBLISHED_SNAPSHOT" ]; then publication_status="SUCCESS"; fi
   write_status "$publication_status" "$last_exit" "$ATTEMPTS_USED" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
   STATUS_FINALIZED=1
+fi
+if [ "$MODE" = "BACKUP" ] || [ "$MODE" = "RESUME" ]; then
   # Optional host-side handoff. Never turn a cloud failure into another database dump.
   if [ -n "$PUBLISHED_SNAPSHOT" ] && [ -n "${MULEDGER_OFFSITE_CONFIG:-}" ]; then
     if ! env -i "PATH=$PATH" "HOME=$HOME" "TMPDIR=${TMPDIR:-/tmp}" \
         "${MULEDGER_OFFSITE_PYTHON:-python3}" "$ROOT_DIR/scripts/backup/muledger_offsite.py" \
-        --config "$MULEDGER_OFFSITE_CONFIG" submit "$PUBLISHED_SNAPSHOT"; then
+        --config "$MULEDGER_OFFSITE_CONFIG" submit "$PUBLISHED_SNAPSHOT" >/dev/null; then
+      alert "Offsite backup incomplete; local copy retained"
       log "WARN: Local snapshot published; offsite handoff incomplete. Check cloud status and retry offsite only."
+    fi
+    if env -i "HOME=$HOME" "PATH=$PATH" "TZ=$MULEDGER_BACKUP_TIMEZONE" "DOCKER_BIN=$DOCKER_BIN" \
+        "MULEDGER_OFFSITE_STATE=$MULEDGER_OFFSITE_STATE" "LOCAL_RETENTION_DAYS=$LOCAL_RETENTION_DAYS" \
+        "MULEDGER_LOCAL_BACKUP_ROOT=$MULEDGER_LOCAL_BACKUP_ROOT" "MULEDGER_BACKUP_DOCKER_IMAGE=$MULEDGER_BACKUP_DOCKER_IMAGE" \
+        node "$ROOT_DIR/scripts/backup/retained-points.cjs"; then
+      if [ "$CLEANUP_STATUS" = "WORKER_OK" ]; then CLEANUP_STATUS="SUCCESS"; fi
+    else
+      if [ "$CLEANUP_STATUS" = "WORKER_OK" ]; then CLEANUP_STATUS="NOT_CONFIRMED"; fi
+      alert "Retained backup inventory needs attention"
     fi
   fi
 fi

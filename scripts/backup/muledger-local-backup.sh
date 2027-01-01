@@ -6,11 +6,10 @@ export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/us
 export COPYFILE_DISABLE=1
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-DEFAULT_ENV_FILE="$HOME/.muledger-backup/muledger-backup.env"
-ENV_FILE="${MULEDGER_BACKUP_ENV:-$DEFAULT_ENV_FILE}"
-ENV_EXPLICIT=0
+ENV_FILE="${MULEDGER_BACKUP_ENV:-}"
 DRY_RUN=0
 VERIFY_PATH=""
+RESUME=""
 LOCK_ACQUIRED=0
 LOCK_DIR=""
 STAGING_DIR=""
@@ -20,6 +19,7 @@ usage() {
 Usage:
   scripts/backup/muledger-local-backup.sh [--env ENV_PATH] [--dry-run]
   scripts/backup/muledger-local-backup.sh [--env ENV_PATH] --verify SNAPSHOT_DIRECTORY
+  scripts/backup/muledger-local-backup.sh [--env ENV_PATH] --resume TICKET
 
 Options:
   --env PATH       Load a mode-600 backup environment file.
@@ -58,7 +58,6 @@ while [ "$#" -gt 0 ]; do
     --env)
       [ "$#" -ge 2 ] || fail "--env requires a path"
       ENV_FILE="$2"
-      ENV_EXPLICIT=1
       shift 2
       ;;
     --dry-run)
@@ -68,6 +67,11 @@ while [ "$#" -gt 0 ]; do
     --verify)
       [ "$#" -ge 2 ] || fail "--verify requires a snapshot directory"
       VERIFY_PATH="$2"
+      shift 2
+      ;;
+    --resume)
+      [ "$#" -ge 2 ] && [[ "$2" =~ ^[0-9]{8}-[0-9]{6}-[0-9]+-[0-9a-f]{64}$ ]] || fail "Invalid resume ticket"
+      RESUME="$2"
       shift 2
       ;;
     -h|--help)
@@ -84,6 +88,9 @@ done
 if [ "$DRY_RUN" -eq 1 ] && [ -n "$VERIFY_PATH" ]; then
   fail "--dry-run and --verify cannot be used together"
 fi
+if [ -n "$RESUME" ] && { [ "$DRY_RUN" -eq 1 ] || [ -n "$VERIFY_PATH" ]; }; then
+  fail "Resume is exclusive"
+fi
 
 validate_env_file_permissions() {
   env_path="$1"
@@ -95,23 +102,15 @@ validate_env_file_permissions() {
   [ "$env_mode" = "600" ] || fail "Backup environment file must use mode 600: $env_path"
 }
 
-if [ "$ENV_EXPLICIT" -eq 1 ]; then
-  [ -f "$ENV_FILE" ] || fail "Backup environment file not found: $ENV_FILE"
-  validate_env_file_permissions "$ENV_FILE"
-  set -a
-  # shellcheck disable=SC1090
-  . "$ENV_FILE"
-  set +a
-elif [ -z "${DATABASE_URL:-}" ] && [ -f "$ENV_FILE" ]; then
+if [ -n "$ENV_FILE" ]; then
+  [[ "$ENV_FILE" = /* ]] && [ -f "$ENV_FILE" ] && [ ! -L "$ENV_FILE" ] && [ -O "$ENV_FILE" ] || fail "Invalid backup environment file"
   validate_env_file_permissions "$ENV_FILE"
   set -a
   # shellcheck disable=SC1090
   . "$ENV_FILE"
   set +a
 fi
-
-MULEDGER_LOCAL_BACKUP_ROOT="${MULEDGER_LOCAL_BACKUP_ROOT:-/Volumes/团队文件-DAINTY_SHIPMENT/docker/backups/muledger}"
-UPLOAD_HOST_DIR="${UPLOAD_HOST_DIR:-/Volumes/团队文件-DAINTY_SHIPMENT/docker/trading-ledger-system/upload}"
+[[ "${MULEDGER_LOCAL_BACKUP_ROOT:-}" = /* ]] && [ "$MULEDGER_LOCAL_BACKUP_ROOT" != / ] || fail "An absolute backup root is required"
 LOCAL_RETENTION_DAYS="${LOCAL_RETENTION_DAYS:-30}"
 MULEDGER_BACKUP_MIN_FREE_BYTES="${MULEDGER_BACKUP_MIN_FREE_BYTES:-5368709120}"
 MYSQLDUMP_BIN="${MYSQLDUMP_BIN:-auto}"
@@ -330,7 +329,33 @@ if [ -n "$VERIFY_PATH" ]; then
   exit 0
 fi
 
+acquire_lock() {
+  LOCK_DIR="$BACKUP_ROOT_RESOLVED/.backup.lock"
+  mkdir "$LOCK_DIR" 2>/dev/null || fail "Another MULEDGER local backup is already running: $LOCK_DIR"
+  LOCK_ACQUIRED=1
+}
+
+publish_verified() {
+  local ticket="$1" action="$2" stamp
+  stamp="${ticket:0:15}"
+  final_snapshot="$BACKUP_ROOT_RESOLVED/snapshots/${stamp:0:4}/${stamp:4:2}/${stamp:6:2}/muledger-$stamp"
+  publish_method="$(node "$ROOT_DIR/scripts/backup/publish-local-snapshot.cjs" "$BACKUP_ROOT_RESOLVED" "$ticket" "$action")"
+  printf 'PUBLISHED_SNAPSHOT=%s\n' "${final_snapshot#"$BACKUP_ROOT_RESOLVED"/}"
+  log "Snapshot published: $final_snapshot"
+}
+
+if [ -n "$RESUME" ]; then
+  BACKUP_ROOT_RESOLVED="$(resolve_directory "$MULEDGER_LOCAL_BACKUP_ROOT")"
+  stamp="${RESUME:0:15}"
+  committed="$BACKUP_ROOT_RESOLVED/snapshots/${stamp:0:4}/${stamp:4:2}/${stamp:6:2}/muledger-$stamp/manifest.json"
+  [ -d "$BACKUP_ROOT_RESOLVED/.staging/.verified-$RESUME" ] || [ -f "$committed" ] || fail "No verified ticket"
+  acquire_lock
+  publish_verified "$RESUME" resume
+  exit 0
+fi
+
 [ -n "${DATABASE_URL:-}" ] || fail "DATABASE_URL is empty"
+[[ "${UPLOAD_HOST_DIR:-}" = /* ]] || fail "An absolute upload source is required"
 [ -d "$UPLOAD_HOST_DIR" ] || fail "Upload source does not exist: $UPLOAD_HOST_DIR"
 if [ "$DRY_RUN" -eq 0 ]; then
   mkdir -p "$MULEDGER_LOCAL_BACKUP_ROOT"
@@ -354,16 +379,12 @@ if [ "$DRY_RUN" -eq 1 ]; then
   exit 0
 fi
 
-LOCK_DIR="$BACKUP_ROOT_RESOLVED/.backup.lock"
-if ! mkdir "$LOCK_DIR" 2>/dev/null; then
-  fail "Another MULEDGER local backup is already running: $LOCK_DIR"
-fi
-LOCK_ACQUIRED=1
+acquire_lock
 
 timestamp="$(date '+%Y%m%d-%H%M%S')"
-day_path="$(date '+%Y/%m/%d')"
 staging_root="$BACKUP_ROOT_RESOLVED/.staging"
 mkdir -p "$staging_root"
+[ ! -L "$staging_root" ] || fail "Unsafe staging root"
 stage="$staging_root/muledger-$timestamp-$$"
 mkdir "$stage"
 STAGING_DIR="$stage"
@@ -492,14 +513,11 @@ archive_media
 write_manifest
 verify_snapshot_payload "$STAGING_DIR"
 
-final_parent="$BACKUP_ROOT_RESOLVED/snapshots/$day_path"
-final_snapshot="$final_parent/muledger-$timestamp"
-[ ! -e "$final_snapshot" ] || fail "Snapshot already exists: $final_snapshot"
-mkdir -p "$final_parent"
-publish_method="$(node "$ROOT_DIR/scripts/backup/publish-local-snapshot.cjs" "$STAGING_DIR" "$final_snapshot" "$verified_manifest_hash")"
+# A verified point is recoverable even if the next filesystem operation fails.
 STAGING_DIR=""
-printf 'PUBLISHED_SNAPSHOT=%s\n' "${final_snapshot#"$BACKUP_ROOT_RESOLVED"/}"
-log "Snapshot published: $final_snapshot"
+ticket="$timestamp-$$-$verified_manifest_hash"
+printf 'VERIFIED_PENDING=%s\n' "$ticket"
+publish_verified "$ticket" begin
 if [ "$LOCAL_RETENTION_DAYS" -gt 0 ]; then
   node "$ROOT_DIR/scripts/backup/prune-local-snapshots.cjs" "$BACKUP_ROOT_RESOLVED/snapshots" "$final_snapshot" "$LOCAL_RETENTION_DAYS" "$publish_method"
 fi

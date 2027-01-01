@@ -82,6 +82,16 @@ function prune(root, published, days, publishMethod) {
         let target = dir;
         if (!match[1]) {
           if (stat.mtimeMs > cutoff && !isRetiredShell(dir)) continue;
+          // Never retire a verified point still split between staging and its reservation.
+          const entries = fs.readdirSync(dir);
+          if (entries.some(n => n.startsWith('.publishing-')) ||
+              (!entries.includes('manifest.json') && ['database', 'media'].some(n => entries.includes(n) &&
+                fs.lstatSync(path.join(dir, n)).isDirectory() &&
+                fs.readdirSync(path.join(dir, n)).some(file => !file.startsWith('.smbdelete'))))) {
+            pending = true;
+            console.error('WARN: Unfinished publication retained for verification');
+            continue;
+          }
           target = path.join(parent, '.retiring-' + name);
           if (fs.lstatSync(target, { throwIfNoEntry: false })) throw new Error('retirement target already exists');
           try {

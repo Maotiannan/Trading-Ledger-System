@@ -2,6 +2,9 @@
 """Ship an existing MuLedger recovery point. This program never init/prunes a repository."""
 
 import argparse
+from contextlib import contextmanager
+import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -14,10 +17,13 @@ from urllib.parse import urlsplit
 from published_input import read_source, timestamp
 from r2_capacity import (
     CapacityUnknown,
+    admit,
+    finish_upload,
     locked,
+    prepare_peer,
+    probes_enabled,
     publish_sample,
     read_private,
-    reserve_upload,
     utc,
     write_private,
 )
@@ -30,11 +36,63 @@ class Failure(Exception):
     pass
 
 
+@contextmanager
+def site_guard(state):
+    # Same flock as older runners. Restic inherits it so a killed parent cannot
+    # let the next owner clear an in-flight reservation while its child uploads.
+    fd = os.open(state / "capacity.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "r+") as stream:
+        if os.fstat(fd).st_mode & 0o777 != 0o600:
+            raise CapacityUnknown("capacity_lock_permissions")
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise CapacityUnknown("site_upload_busy") from None
+        yield fd
+
+
+def bucket_bytes(client, bucket):
+    total = 0
+    complete = False
+    for page in client.get_paginator("list_objects_v2").paginate(Bucket=bucket):
+        objects = page.get("Contents", [])
+        if (complete or page.get("Name") != bucket or not isinstance(objects, list)
+                or type(page.get("KeyCount")) is not int or page["KeyCount"] != len(objects)
+                or type(page.get("IsTruncated")) is not bool
+                or (page["IsTruncated"] and not page.get("NextContinuationToken"))):
+            raise CapacityUnknown("invalid_bucket_page")
+        for obj in objects:
+            size = obj.get("Size")
+            if type(size) is not int or size < 0:
+                raise CapacityUnknown("invalid_object_size")
+            total += size
+        complete = not page["IsTruncated"]
+    if not complete:
+        raise CapacityUnknown("incomplete_bucket_listing")
+    return total
+
+
+def account_hash(endpoint):
+    account = urlsplit(endpoint).hostname.split(".")[0]
+    return hashlib.sha256(account.encode("ascii")).hexdigest()
+
+
+def s3_client(cfg):
+    from boto3 import client
+    from botocore.config import Config
+
+    return client(
+        "s3",
+        endpoint_url=cfg["endpoint"],
+        region_name="auto",
+        aws_access_key_id=cfg["access_key_id"],
+        aws_secret_access_key=cfg["secret_access_key"],
+        config=Config(connect_timeout=8, read_timeout=30, retries={"total_max_attempts": 2}),
+    )
+
+
 class Repository:
     def __init__(self, cfg):
-        from boto3 import client
-        from botocore.config import Config
-
         u = urlsplit(cfg["endpoint"])
         valid_site = u.scheme == "https" and re.fullmatch(
             r"[0-9a-f]{32}(?:\.[a-z0-9-]+)?\.r2\.cloudflarestorage\.com",
@@ -84,28 +142,32 @@ class Repository:
                 "GOMAXPROCS": "2",
             }
         )
-        self.s3 = client(
-            "s3",
-            endpoint_url=cfg["endpoint"],
-            region_name="auto",
-            aws_access_key_id=cfg["access_key_id"],
-            aws_secret_access_key=cfg["secret_access_key"],
-            config=Config(
-                connect_timeout=8, read_timeout=30, retries={"total_max_attempts": 2}
-            ),
-        )
+        self.s3 = s3_client(cfg)
 
     def measure(self):
         try:
-            return sum(
-                o["Size"]
-                for p in self.s3.get_paginator("list_objects_v2").paginate(
-                    Bucket=self.bucket
-                )
-                for o in p.get("Contents", [])
-            )
+            return bucket_bytes(self.s3, self.bucket)
         except Exception as err:
             raise CapacityUnknown("bucket_measurement_unavailable") from err
+
+    def sample(self):
+        status = Path(self.cfg["state_dir"]).expanduser() / "sample-status.json"
+        try:
+            count = self.measure()
+        except CapacityUnknown:
+            write_private(status, {"ok": False, "checkedAt": utc().isoformat()})
+            raise
+        write_private(status, {"ok": True, "checkedAt": utc().isoformat()})
+        return count
+
+    def refresh(self, directory):
+        count = self.sample()
+        with locked(directory, timeout=5) as shared:
+            if probes_enabled(shared):
+                finish_upload(shared, "ledger", account_hash(self.cfg["endpoint"]), self.bucket, count, utc())
+            else:
+                publish_sample(shared, self.bucket, count, utc())
+        return count
 
     def call(self, cmd, *args, cwd=None, readonly=False):
         argv = [
@@ -117,6 +179,7 @@ class Repository:
         ]
         run = subprocess.run(
             argv,
+            pass_fds=getattr(self, "guard_fds", ()),
             env=self.env,
             cwd=cwd,
             stdout=subprocess.PIPE,
@@ -150,7 +213,7 @@ class Repository:
         if existing:
             if len(existing) != 1 or hash_tag not in existing[0]["tags"]:
                 raise Failure("conflicting_cloud_publication")
-            publish_sample(shared, self.bucket, self.measure(), utc())
+            self.refresh(shared)
             return {
                 "result": "ALREADY_PRESENT",
                 "snapshot": existing[0]["id"],
@@ -171,8 +234,6 @@ class Repository:
             "--tag",
             hash_tag,
         ]
-        before = self.measure()
-        publish_sample(shared, self.bucket, before, utc())
         preview = json.loads(
             self.call(
                 "backup", "--dry-run", *args, ".", cwd=directory, readonly=True
@@ -185,7 +246,10 @@ class Repository:
             basis = "conservative_all_input_bytes"
         # Indexes, locks, snapshots and pack framing are not all in the packed-data estimate.
         estimate = packed + (packed + 49) // 50 + 16 * 1024**2
-        gate = reserve_upload(shared, self.bucket, estimate, utc())
+        before = self.sample()
+        peer = prepare_peer(shared, "ledger", account_hash(self.cfg["endpoint"]), utc())
+        with locked(shared, timeout=5) as account_dir:
+            gate = admit(account_dir, "ledger", {self.bucket: before}, self.bucket, estimate, utc(), peer)
         gate.update(
             {"estimate_basis": basis, "phase": "incremental" if previous else "first"}
         )
@@ -199,8 +263,7 @@ class Repository:
         visible = self.points(point_tag)
         if len(visible) != 1 or hash_tag not in visible[0]["tags"]:
             raise Failure("cloud_publication_unconfirmed")
-        after = self.measure()
-        publish_sample(shared, self.bucket, after, utc())
+        after = self.refresh(shared)
         return {
             "result": "SUCCESS",
             "snapshot": visible[0]["id"],
@@ -248,15 +311,17 @@ def main(argv=None):
     if a.action == "submit":
         stamp = timestamp(a.point)
         write_private(queue / (stamp + ".json"), {"point": a.point})
-    with locked(state):
+    with site_guard(state) as guard:
+        shared = Path(cfg["capacity_dir"]).expanduser()
         report = read_private(status) if status.exists() else {"last_success": None}
         if a.action == "sample":
-            with locked(cfg["capacity_dir"]) as shared:
-                repo = Repository(cfg)
-                count = repo.measure()
-                publish_sample(shared, repo.bucket, count, utc())
+            repo = Repository(cfg)
+            try:
+                count = repo.refresh(shared)
                 print(json.dumps({"sampled": True, "bytes": count}))
                 return 0
+            finally:
+                repo.s3.close()
         failed = False
         # The newest publication gets a chance even if an old NAS point is no longer readable.
         for marker in sorted(queue.glob("*.json"), reverse=True):
@@ -264,9 +329,13 @@ def main(argv=None):
             try:
                 with tempfile.TemporaryDirectory(prefix="prepare-", dir=state) as temp:
                     stage, checksum = read_source(cfg, point, Path(temp))
-                    with locked(cfg["capacity_dir"]) as shared:
-                        repo = Repository(cfg)
+                    repo = Repository(cfg)
+                    repo.guard_fds = (guard,)
+                    try:
                         outcome = repo.push(shared, point, stage, checksum)
+                        outcome["source_manifest_sha256"] = checksum
+                    finally:
+                        repo.s3.close()
             except Exception as err:
                 outcome = {
                     "result": "CAPACITY_UNKNOWN"

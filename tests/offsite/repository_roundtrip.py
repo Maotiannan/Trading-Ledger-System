@@ -21,7 +21,28 @@ from drill_ledger import Database
 BASE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BASE / "scripts/backup"))
 import r2_capacity as cap
+from muledger_offsite import account_hash
 from published_input import verify_restored
+
+
+def traced_restic(src, restic):
+    """Capture the real input set at both Restic calls, never the repository credentials."""
+    executable = src / "trace-restic"
+    executable.write_text(f"""#!{sys.executable}
+import hashlib, json, os, sys
+from pathlib import Path
+if 'backup' in sys.argv:
+    root = Path.cwd()
+    assert root.parent.parent == Path(__file__).parent / 'state'
+    assert root.name == 'input' and sys.argv[-1] == '.'
+    files = {{p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in root.iterdir()}}
+    assert set(files) == {{'database.sql', 'upload.tar', 'recovery.json'}}
+    with Path(__file__).with_name('inputs').open('a') as log:
+        print(json.dumps([str(root), '--dry-run' in sys.argv, files]), file=log)
+os.execv({restic!r}, [{restic!r}, *sys.argv[1:]])
+""")
+    executable.chmod(0o700)
+    return str(executable)
 
 
 def serve(pipe):
@@ -106,7 +127,7 @@ def check(restic, root, full):
             "snapshot_root": str(nas),
             "state_dir": str(src / "state"),
             "capacity_dir": str(src / "capacity"),
-            "restic_bin": restic,
+            "restic_bin": traced_restic(src, restic),
         }
         cfgpath = src / "offsite.json"
         cap.write_private(cfgpath, cfg)
@@ -175,6 +196,7 @@ def check(restic, root, full):
         points = []
         witnesses = []
         hashes = []
+        archives = []
         ids = []
         for day in (1, 2):
             if day == 2:
@@ -261,10 +283,33 @@ def check(restic, root, full):
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )
+                # Retry the paused point with enrolled, missing peer samples.
+                account = account_hash(cloud.url)
+                peers = ["second-fixture", "third-fixture"]
+                sample = dict(version=1, account_sha256=account, buckets={
+                    hashlib.sha256(k.encode()).hexdigest(): n for k, n in zip(peers, (7300, 200))
+                })
+                probe = shared / "probe-cont"
+                probe.write_text("#!/bin/sh\necho '" + json.dumps(sample) + "'\n")
+                probe.chmod(0o700)
+                policy.update(bucket_ids=[bucket, *peers], capacity_probes_v1={
+                    "account_sha256":account,
+                    "ledger":{"buckets":[bucket], "sha256":"0"*64},
+                    "cont":{"buckets":peers, "sha256":hashlib.sha256(probe.read_bytes()).hexdigest()},
+                })
                 cap.write_private(shared / "policy.json", policy)
                 sent = job("retry")
+                assert sent["capacity"]["peer_refresh"] == "measured"
+                assert sent["capacity"]["measured_bytes"] == before + 7500
             else:
                 sent = job("submit", point)
+                assert "peer_refresh" not in sent["capacity"]
+            calls = [json.loads(line) for line in (src / "inputs").read_text().splitlines()]
+            assert [dry for _, dry, _ in calls] == ([True, False] if day == 1 else [True, False, True, True, False])
+            assert calls[-2][0] == calls[-1][0] and calls[-2][2] == calls[-1][2]
+            if day == 2:
+                assert calls[-3][2] == calls[-1][2]
+            archives.append(calls[-1][2])
             assert sent["result"] == "SUCCESS" and sent["capacity"]["phase"] == (
                 "first" if day == 1 else "incremental"
             )
@@ -306,6 +351,7 @@ def check(restic, root, full):
             )
             target = rescue / str(i)
             rest(recovery, "restore", snap["id"], "--target", str(target))
+            assert {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in target.iterdir()} == archives[i]
             assert verify_restored(target)["verified"]
             meta = json.loads((target / "recovery.json").read_bytes())
             assert meta["point"] == point and meta["media_files"] == len(hashes[i])

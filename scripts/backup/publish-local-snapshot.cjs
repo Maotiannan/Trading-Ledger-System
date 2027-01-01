@@ -4,7 +4,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { setTimeout: wait } = require('node:timers/promises');
 
-const [stage, target, verifiedHash] = process.argv.slice(2);
+const [root, ticket, action] = process.argv.slice(2);
 const exists = p => Boolean(fs.lstatSync(p, { throwIfNoEntry: false }));
 function requireSafe(ok) {
   if (!ok) throw new Error('Unsafe snapshot publication');
@@ -35,81 +35,128 @@ async function readMoved(read) {
   return read();
 }
 
-async function publish() {
-  const root = path.dirname(path.dirname(stage));
-  const stamp = /^muledger-(\d{8}-\d{6})$/.exec(path.basename(target))?.[1];
-  requireSafe(stamp && path.basename(stage).startsWith(path.basename(target) + '-') &&
-    path.dirname(stage) === path.join(root, '.staging') &&
-    target === path.join(root, 'snapshots', stamp.slice(0, 4), stamp.slice(4, 6), stamp.slice(6, 8), 'muledger-' + stamp) &&
-    fs.realpathSync(stage) === stage && fs.realpathSync(path.dirname(target)) === path.dirname(target) &&
-    !exists(target) && digest(path.join(stage, 'manifest.json')) === verifiedHash);
-  let method = 'directory';
-  try {
-    fs.renameSync(stage, target);
-  } catch (error) {
-    // SMB can deny the directory rename while the VM still has file handles.
-    if (error.code !== 'EACCES' || exists(target)) throw error;
-    await publishByFile(stamp);
-    method = 'manifest-after-eacces';
+function directory(dir) {
+  requireSafe(fs.lstatSync(dir).isDirectory() && fs.realpathSync(dir) === dir);
+}
+
+function regular(file) {
+  const stat = fs.lstatSync(file);
+  requireSafe(stat.isFile() && stat.nlink === 1 && fs.realpathSync(file) === file);
+}
+
+function mkdir(dir) {
+  if (!exists(dir)) fs.mkdirSync(dir, { mode: 0o700 });
+  directory(dir);
+}
+
+function removeEmpty(dirs) {
+  for (const dir of dirs) {
+    try { fs.rmdirSync(dir); } catch (error) {
+      if (error.code !== 'ENOENT') console.error('WARN: Publication directory still busy');
+    }
   }
-  requireSafe(await readMoved(() => digest(path.join(target, 'manifest.json'))) === verifiedHash);
+}
+
+async function publish() {
+  const match = /^(\d{8}-\d{6})-(\d+)-([0-9a-f]{64})$/.exec(ticket);
+  requireSafe(match && ['begin', 'resume'].includes(action));
+  const [, stamp, pid, hash] = match;
+  const staging = path.join(root, '.staging');
+  const stage = path.join(staging, 'muledger-' + stamp + '-' + pid);
+  // An empty directory is durable across worker exits and needs no open SMB handle.
+  const verified = path.join(staging, '.verified-' + ticket);
+  directory(root);
+  directory(staging);
+  if (action === 'begin') {
+    directory(stage);
+    requireSafe(digest(path.join(stage, 'manifest.json')) === hash);
+    fs.mkdirSync(verified, { mode: 0o700 });
+  }
+  let parent = root;
+  for (const part of ['snapshots', stamp.slice(0, 4), stamp.slice(4, 6), stamp.slice(6, 8)]) {
+    parent = path.join(parent, part);
+    mkdir(parent);
+  }
+  const target = path.join(parent, 'muledger-' + stamp);
+  const owner = path.join(target, '.publishing-' + ticket);
+  const committed = path.join(target, 'manifest.json');
+  let method = 'directory';
+  if (exists(target)) {
+    directory(target);
+    requireSafe(action === 'resume');
+    if (exists(committed)) {
+      await checkFiles(target, stamp, hash);
+      if (exists(owner)) removeEmpty([owner]);
+      removeEmpty([verified]);
+      process.stdout.write('already-published');
+      return;
+    }
+    directory(owner);
+  }
+  directory(verified);
+  directory(stage);
+  if (!exists(target)) {
+    if (action === 'resume') await checkFiles(stage, stamp, hash);
+    try {
+      fs.renameSync(stage, target);
+    } catch (error) {
+      if (error.code !== 'EACCES' || exists(target)) throw error;
+      fs.mkdirSync(target, { mode: 0o700 });
+      fs.mkdirSync(owner, { mode: 0o700 });
+      console.error('Directory rename denied; publishing by atomic manifest rename');
+    }
+  }
+  if (exists(owner)) {
+    method = 'manifest-after-eacces';
+    directory(owner);
+    // Resume only our own reservation. Each file must exist on exactly one side.
+    for (const dir of ['database', 'media']) mkdir(path.join(target, dir));
+    const marker = path.join(stage, 'manifest.json');
+    regular(marker);
+    requireSafe(digest(marker) === hash);
+    for (const file of [...payloads(stamp).flatMap(([, name]) => [name, name + '.sha256']), 'manifest.json.sha256']) {
+      const from = path.join(stage, file);
+      const to = path.join(target, file);
+      if (exists(to)) {
+        requireSafe(action === 'resume' && !exists(from));
+        regular(to);
+      } else {
+        regular(from);
+        fs.renameSync(from, to);
+      }
+    }
+    await checkFiles(target, stamp, hash, marker);
+    requireSafe(!exists(committed));
+    fs.renameSync(marker, committed);
+    removeEmpty([owner, path.join(stage, 'database'), path.join(stage, 'media'), stage]);
+    console.error('Snapshot committed by atomic manifest rename after directory rename denial');
+  }
+  await readMoved(() => {
+    directory(target);
+    regular(committed);
+    requireSafe(digest(committed) === hash);
+  });
+  removeEmpty([verified]);
   process.stdout.write(method);
 }
 
-async function publishByFile(stamp) {
-  // All supported consumers require manifest.json. Its same-filesystem rename
-  // commits the verified point; an interrupted directory is not a snapshot.
-  const marker = path.join(stage, 'manifest.json');
-  const manifest = JSON.parse(fs.readFileSync(marker, 'utf8'));
-  const moved = [];
-  const directories = [];
-  function mkdir(p) {
-    fs.mkdirSync(p, { mode: 0o700 });
-    directories.push(p);
-  }
-  function move(name) {
-    const from = path.join(stage, name);
-    const to = path.join(target, name);
-    requireSafe(fs.realpathSync(from) === from && fs.lstatSync(from).isFile() && !exists(to));
-    fs.renameSync(from, to);
-    moved.push([from, to]);
-    return to;
-  }
-  try {
-    mkdir(target);
-    const payloads = [];
-    for (const [kind, file] of [['database', 'trading_ledger-' + stamp + '.sql.gz'], ['media', 'upload-' + stamp + '.tar.gz']]) {
-      mkdir(path.join(target, kind));
-      const entry = manifest[kind];
-      requireSafe(entry.file === kind + '/' + file);
-      const data = move(entry.file);
-      const checksum = move(entry.file + '.sha256');
-      payloads.push({ entry, data, checksum, file });
-    }
-    const signature = move('manifest.json.sha256');
-    for (const { entry, data, checksum, file } of payloads) {
-      requireSafe(await readMoved(() => fs.readFileSync(checksum, 'utf8')) === entry.sha256 + '  ' + file + '\n' &&
-        await readMoved(() => fs.statSync(data).size === entry.sizeBytes && digest(data) === entry.sha256));
-    }
-    requireSafe(await readMoved(() => fs.readFileSync(signature, 'utf8')) === verifiedHash + '  manifest.json\n' &&
-      digest(marker) === verifiedHash);
-    move('manifest.json');
-  } catch (error) {
-    if (!exists(path.join(target, 'manifest.json'))) {
-      for (const [from, to] of moved.reverse()) {
-        try { if (!exists(from)) fs.renameSync(to, from); } catch { /* Leave incomplete data for inspection. */ }
-      }
-      removeEmpty(directories.reverse());
-    }
-    throw error;
-  }
-  removeEmpty([path.join(stage, 'database'), path.join(stage, 'media'), stage]);
-  console.error('Snapshot committed by atomic manifest rename after directory rename denial');
+function payloads(stamp) {
+  return [['database', 'database/trading_ledger-' + stamp + '.sql.gz'], ['media', 'media/upload-' + stamp + '.tar.gz']];
 }
 
-function removeEmpty(directories) {
-  for (const d of directories) {
-    try { fs.rmdirSync(d); } catch { console.error('WARN: Unpublished directory still busy'); }
+async function checkFiles(dir, stamp, hash, marker = path.join(dir, 'manifest.json')) {
+  const read = (file, fn) => readMoved(() => { regular(file); return fn(file); });
+  const text = file => read(file, p => fs.readFileSync(p, 'utf8'));
+  requireSafe(await read(marker, digest) === hash &&
+    await text(path.join(dir, 'manifest.json.sha256')) === hash + '  manifest.json\n');
+  const manifest = JSON.parse(await text(marker));
+  requireSafe(manifest.formatVersion === 1 && manifest.project === 'muledger' && manifest.databaseName === 'trading_ledger');
+  for (const [kind, name] of payloads(stamp)) {
+    const entry = manifest[kind];
+    const data = path.join(dir, name);
+    requireSafe(entry.file === name &&
+      await text(data + '.sha256') === entry.sha256 + '  ' + path.basename(name) + '\n' &&
+      await read(data, file => fs.statSync(file).size === entry.sizeBytes && digest(file) === entry.sha256));
   }
 }
 

@@ -129,9 +129,11 @@ export default async function run(t) {
   t.assertOk(Boolean(customerBId), 'hidden analytics customer created for sales B');
 
   const nowParts = conakryDateParts();
-  const releaseDate = new Date(Date.UTC(nowParts.year, 0, 1));
-  const shipDate = new Date(Date.UTC(nowParts.year - 1, 11, 31));
   const previousCompletedMonthDate = new Date(Date.UTC(nowParts.year, nowParts.month - 2, 15));
+  // In January, January 1 of the current year is still within the 30-day terms.
+  const releaseYear = previousCompletedMonthDate.getUTCFullYear();
+  const releaseDate = new Date(Date.UTC(releaseYear, 0, 1));
+  const shipDate = new Date(Date.UTC(releaseYear - 1, 11, 31));
 
   await t.request('POST', '/api/invoice', {
     json: {
@@ -201,15 +203,18 @@ export default async function run(t) {
     },
     expectedStatus: 200,
   });
-  t.step('customer A invoice uses a current-year release date independently of ship date');
+  t.step('customer A invoice is released on January 1 after a December 31 shipment');
 
   await t.logout();
   await t.login(userAEmail, 'UserA@2026!');
 
-  const annualUser = await t.request('GET', metricUrl('annual-amount', nowParts.year), { expectedStatus: 200 });
+  const annualUser = await t.request('GET', metricUrl('annual-amount', releaseYear), { expectedStatus: 200 });
   const annualUserRow = findCustomerRow(annualUser, customerAId);
   t.assertEqual(items(annualUser).length, 1, 'USER A annual ranking contains only its visible customer');
-  t.assertEqual(annualUserRow?.value, 100000, 'annual ranking uses the current-year release date and invoice amount');
+  t.assertEqual(annualUserRow?.value, 100000, 'annual ranking uses the selected release year and invoice amount');
+  const otherYear = releaseYear === nowParts.year ? shipDate.getUTCFullYear() : nowParts.year;
+  const outside = await t.request('GET', metricUrl('annual-amount', otherYear), { expectedStatus: 200 });
+  t.assertEqual(items(outside).length, 0, 'the invoice is not counted outside the release year');
   t.assertEqual(annualUser.data?.data?.totalVisibleCustomers, 1, 'USER A analytics scope excludes sibling customers');
 
   const capacityUser = await t.request('GET', metricUrl('payment-capacity'), { expectedStatus: 200 });
@@ -230,7 +235,7 @@ export default async function run(t) {
 
   const annualDetail = await t.request(
     'GET',
-    detailUrl('annual-amount', customerAId, nowParts.year, annualUser.data?.data?.asOf),
+    detailUrl('annual-amount', customerAId, releaseYear, annualUser.data?.data?.asOf),
     { expectedStatus: 200 },
   );
   t.assertEqual(annualDetail.data?.data?.value, annualUserRow?.value, 'annual detail value reconciles with its ranking row');
@@ -272,7 +277,7 @@ export default async function run(t) {
   );
   t.step('detail rejects a non-canonical normalized asOf timestamp');
 
-  await t.request('GET', detailUrl('annual-amount', customerBId, nowParts.year), { expectedStatus: 404 });
+  await t.request('GET', detailUrl('annual-amount', customerBId, releaseYear), { expectedStatus: 404 });
   t.step('USER A cannot open analytics detail for the sibling branch customer');
 
   await t.request('POST', '/api/settings', {
@@ -288,7 +293,7 @@ export default async function run(t) {
   await t.loginAdmin();
 
   for (const metric of ['annual-amount', 'payment-capacity', 'payment-cycle']) {
-    const ranking = await t.request('GET', metricUrl(metric, nowParts.year), { expectedStatus: 200 });
+    const ranking = await t.request('GET', metricUrl(metric, releaseYear), { expectedStatus: 200 });
     t.assertEqual(Boolean(findCustomerRow(ranking, customerAId)), true, `ADMIN ${metric} ranking includes branch A`);
     t.assertEqual(Boolean(findCustomerRow(ranking, customerBId)), true, `ADMIN ${metric} ranking includes branch B`);
     if (metric === 'payment-capacity') {

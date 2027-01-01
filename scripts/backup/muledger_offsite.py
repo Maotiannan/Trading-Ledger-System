@@ -248,8 +248,8 @@ class Repository:
         estimate = packed + (packed + 49) // 50 + 16 * 1024**2
         before = self.sample()
         peer = prepare_peer(shared, "ledger", account_hash(self.cfg["endpoint"]), utc())
-        with locked(shared, timeout=5) as directory:
-            gate = admit(directory, "ledger", {self.bucket: before}, self.bucket, estimate, utc(), peer)
+        with locked(shared, timeout=5) as account_dir:
+            gate = admit(account_dir, "ledger", {self.bucket: before}, self.bucket, estimate, utc(), peer)
         gate.update(
             {"estimate_basis": basis, "phase": "incremental" if previous else "first"}
         )

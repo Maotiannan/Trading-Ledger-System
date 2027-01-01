@@ -34,6 +34,8 @@ class LedgerAdmission(unittest.TestCase):
         self.shared = Path(work.name)
         self.state = self.shared / "site"
         self.state.mkdir(mode=0o700)
+        self.payload = self.state / "verified"
+        self.payload.mkdir(mode=0o700)
         self.config = dict(endpoint="https://" + "a"*32 + ".r2.cloudflarestorage.com",
                            bucket="books", repository_id="b"*64, state_dir=str(self.state))
         self.connection = dict(self.config, access_key_id="local-fixture", secret_access_key="local-fixture")
@@ -68,8 +70,10 @@ class LedgerAdmission(unittest.TestCase):
             if cmd=="tag":
                 self.visible = True
                 return ""
-            if cmd=="backup" and "--dry-run" in args: return '{"data_added_packed":100}'
             self.assertEqual(cmd,"backup")
+            # Both the estimate and upload must read the staged files, never the account lock directory.
+            self.assertEqual(kwargs["cwd"], self.payload)
+            if "--dry-run" in args: return '{"data_added_packed":100}'
             self.assertTrue(cap.bucket_file(self.shared,"books","reservation").exists())
             if self.interrupt: raise OSError("lost_response")
             return '{"snapshot_id":"synthetic"}'
@@ -77,7 +81,7 @@ class LedgerAdmission(unittest.TestCase):
     def send(self):
         with patch.dict(os.environ, NOT_FOR_PEER="synthetic"), ledger.site_guard(self.state):
             return self.repo.push(self.shared,"snapshots/2027/01/02/muledger-20270102-030000",
-                                  self.state,sha("content"))
+                                  self.payload,sha("content"))
 
     def test_first_upload_without_peer_backup_and_idempotent_retry(self):
         result = self.send()

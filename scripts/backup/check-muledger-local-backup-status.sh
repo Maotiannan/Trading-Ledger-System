@@ -77,6 +77,7 @@ else if (status.cleanupStatus === 'FAILED') result = 'CLEANUP_FAILED';
 console.log('LOCAL=' + result);
 console.log('FIRST_FAILURE=' + (status.firstFailureAt || 'NONE'));
 console.log('PENDING_PUBLICATION=' + Boolean(status.pendingPublication));
+console.log('SEAL_UNCONFIRMED=' + (status.sealUnconfirmed === true));
 const dir = process.env.MULEDGER_OFFSITE_STATE || path.join(path.dirname(file), 'offsite/state');
 let cleanup = status.cleanupStatus || 'NOT_REPORTED';
 if (fs.existsSync(dir) || process.env.MULEDGER_OFFSITE_CONFIG || cleanup === 'WORKER_OK') {

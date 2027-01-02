@@ -198,6 +198,50 @@ esac
     } finally { f.cleanup(); }
   });
 
+  it.each(['unsealed','recovered','exhausted','no-budget'] as const)(
+    'never recaptures or exceeds the budget after a seal error: %s', scenario => {
+      const f = fixture();
+      try {
+        writeFileSync(f.fakeDocker, `#!/bin/bash
+set -eu
+[[ "$1" = run ]] || exit 0
+echo call >> "$FAKE_DOCKER_COUNT"
+[[ "$*" == *"-e MULEDGER_SEAL_RECHECK"* ]] || exit 91
+echo VERIFIED_STAGED=1
+if [[ "$SCENARIO" = no-budget ]]; then
+  [[ "$MULEDGER_SEAL_RECHECK" = 0 ]] || exit 92
+  echo no-budget >> "$FAKE_DOCKER_LOG"
+  exit 1
+fi
+[[ "$MULEDGER_SEAL_RECHECK" = 1 ]] || exit 93
+echo SEAL_RECHECK=1
+[[ "$SCENARIO" != unsealed ]] || exit 1
+echo "VERIFIED_PENDING=$FAKE_TICKET"
+[[ "$SCENARIO" != exhausted ]] || exit 1
+echo PUBLISHED_SNAPSHOT=snapshots/2026/11/18/muledger-20261118-023010
+`);
+        const budget = scenario === 'no-budget' ? 1 : scenario === 'exhausted' ? 2 : 3;
+        const ticket = '20261118-023010-42-'+'a'.repeat(64);
+        const result = runRunner(f, {
+          SCENARIO:scenario, FAKE_TICKET:ticket, MULEDGER_BACKUP_MAX_ATTEMPTS:String(budget),
+        });
+        expect(result.status).toBe(scenario === 'recovered' ? 0 : 1);
+        expect(result.stderr).toContain('ALERT:');
+        expect(result.stderr + result.stdout).not.toContain(ticket);
+        expect(readFileSync(f.dockerCount,'utf8')).toBe('call\n');
+        const unsealed = scenario === 'unsealed' || scenario === 'no-budget';
+        expect(JSON.parse(readFileSync(f.statusFile,'utf8'))).toMatchObject({
+          status:scenario === 'recovered' ? 'SUCCESS' : 'FAILED', firstFailureAt:expect.any(String),
+          attempts:Math.min(2,budget), sealUnconfirmed:unsealed,
+          pendingPublication:scenario === 'exhausted' ? ticket : null,
+          cleanupStatus:scenario === 'recovered' ? 'SUCCESS' : 'NOT_RUN',
+        });
+        if (unsealed) expect(result.stderr).toContain('without confirmed seal');
+        if (budget === 1) expect(readFileSync(f.dockerLog,'utf8')).toBe('no-budget\n');
+      } finally { f.cleanup(); }
+    },
+  );
+
   it('records the first failure and retries a verified point without DB or media access', () => {
     const f = fixture();
     try {

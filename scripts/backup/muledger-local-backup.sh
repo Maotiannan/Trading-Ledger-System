@@ -11,6 +11,8 @@ DRY_RUN=0
 VERIFY_PATH=""
 RESUME=""
 LOCK_ACQUIRED=0
+LOCK_ID=""
+STAGE_ID=""
 LOCK_DIR=""
 STAGING_DIR=""
 
@@ -38,14 +40,22 @@ fail() {
   exit 1
 }
 
+directory_id() {
+  if [[ "$OSTYPE" == darwin* ]]; then
+    stat -f '%d:%i:%u' "$1" 2>/dev/null
+  else
+    stat -c '%d:%i:%u' "$1" 2>/dev/null
+  fi
+}
+
 cleanup() {
   exit_code=$?
   if [ -n "$STAGING_DIR" ] && [ -d "$STAGING_DIR" ]; then
     find "$STAGING_DIR" -depth -delete 2>/dev/null || true
   fi
   if [ "$LOCK_ACQUIRED" -eq 1 ] && [ -n "$LOCK_DIR" ] && [ -d "$LOCK_DIR" ]; then
-    if ! rmdir "$LOCK_DIR" 2>/dev/null; then
-      log "ERROR: Unable to remove the backup lock directory: $LOCK_DIR"
+    if [ -z "$LOCK_ID" ] || [ "$(directory_id "$LOCK_DIR")" != "$LOCK_ID" ] || ! rmdir "$LOCK_DIR" 2>/dev/null; then
+      log "ERROR: Unable to safely release the backup lock"
       if [ "$exit_code" -eq 0 ] || [ "$exit_code" -eq 75 ]; then exit_code=1; fi
     fi
   fi
@@ -333,13 +343,14 @@ acquire_lock() {
   LOCK_DIR="$BACKUP_ROOT_RESOLVED/.backup.lock"
   mkdir "$LOCK_DIR" 2>/dev/null || fail "Another MULEDGER local backup is already running: $LOCK_DIR"
   LOCK_ACQUIRED=1
+  LOCK_ID="$(directory_id "$LOCK_DIR")" || fail "Cannot identify the acquired lock"
 }
 
 publish_verified() {
   local ticket="$1" action="$2" stamp
   stamp="${ticket:0:15}"
   final_snapshot="$BACKUP_ROOT_RESOLVED/snapshots/${stamp:0:4}/${stamp:4:2}/${stamp:6:2}/muledger-$stamp"
-  publish_method="$(node "$ROOT_DIR/scripts/backup/publish-local-snapshot.cjs" "$BACKUP_ROOT_RESOLVED" "$ticket" "$action")"
+  publish_method="$(LOCK_ID="$LOCK_ID" STAGE_ID="$STAGE_ID" node "$ROOT_DIR/scripts/backup/publish-local-snapshot.cjs" "$BACKUP_ROOT_RESOLVED" "$ticket" "$action")"
   printf 'PUBLISHED_SNAPSHOT=%s\n' "${final_snapshot#"$BACKUP_ROOT_RESOLVED"/}"
   log "Snapshot published: $final_snapshot"
 }
@@ -387,6 +398,7 @@ mkdir -p "$staging_root"
 [ ! -L "$staging_root" ] || fail "Unsafe staging root"
 stage="$staging_root/muledger-$timestamp-$$"
 mkdir "$stage"
+STAGE_ID="$(directory_id "$stage")" || fail "Cannot identify the new staging directory"
 STAGING_DIR="$stage"
 mkdir "$STAGING_DIR/database" "$STAGING_DIR/media"
 
@@ -513,11 +525,12 @@ archive_media
 write_manifest
 verify_snapshot_payload "$STAGING_DIR"
 
-# A verified point is recoverable even if the next filesystem operation fails.
+# Preserve the capture immediately. Only the publisher can attest a durable seal.
 STAGING_DIR=""
 ticket="$timestamp-$$-$verified_manifest_hash"
-printf 'VERIFIED_PENDING=%s\n' "$ticket"
-publish_verified "$ticket" begin
+printf 'VERIFIED_STAGED=1\n'
+# fd 3 carries control records to the runner, separate from publish_method.
+publish_verified "$ticket" begin 3>&1
 if [ "$LOCAL_RETENTION_DAYS" -gt 0 ]; then
   node "$ROOT_DIR/scripts/backup/prune-local-snapshots.cjs" "$BACKUP_ROOT_RESOLVED/snapshots" "$final_snapshot" "$LOCAL_RETENTION_DAYS" "$publish_method"
 fi

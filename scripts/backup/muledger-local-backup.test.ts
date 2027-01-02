@@ -191,7 +191,7 @@ printf '%s\\n' 'CREATE TABLE demo(id INT);'
         writeFileSync(hook, `
           const fs = require('node:fs'), path = require('node:path');
           const rename = fs.renameSync, mode = process.env.SCENARIO;
-          const fail = code => { throw Object.assign(new Error(code), {code}); };
+          const fail = code => { throw Object.assign(new Error(code), {code, syscall:code==='EIO'?'rename':'open'}); };
           const open = fs.openSync;
           let delayed = false;
           fs.openSync = function(p,...args) {
@@ -249,7 +249,10 @@ printf '%s\\n' 'CREATE TABLE demo(id INT);'
           expect(points.every(p => !existsSync(path.join(p, 'manifest.json')))).toBe(true);
           if (scenario === 'collision')
             expect(readFileSync(path.join(points[0], 'sentinel'), 'utf8')).toBe('untouched');
-          if (scenario === 'io-error') expect(calls).toEqual(['directory']);
+          if (scenario === 'io-error') {
+            expect(calls).toEqual(['directory']);
+            expect(result.stderr).toContain('step=directory-rename syscall=rename errno=EIO');
+          }
           const ticket = result.stdout.match(/^VERIFIED_PENDING=(.+)$/m)?.[1];
           expect(ticket).toBeDefined();
           expect(readdirSync(path.join(f.backup, '.staging'))).toContain('.verified-' + ticket);
@@ -272,6 +275,101 @@ printf '%s\\n' 'CREATE TABLE demo(id INT);'
       }
     },
   );
+
+  it.each([
+    ['read', true], ['mkdir', true], ['created', true], ['persistent', false],
+    ['foreign', false], ['lock-changed', false], ['stage-changed', false], ['seal-changed', false],
+    ['corrupt-stage', false], ['collision', false], ['unknown', false], ['no-budget', false],
+  ] as const)('protects the verified-to-sealed boundary: %s', (scenario, recovers) => {
+    const f = fixture();
+    try {
+      const hook = path.join(f.root, 'seal.cjs');
+      const events = path.join(f.root, 'events');
+      writeFileSync(hook, `
+        const fs = require('node:fs');
+        if (process.argv[1]?.endsWith('/publish-local-snapshot.cjs') && process.argv[4] === 'begin') {
+          const [root, ticket] = process.argv.slice(2);
+          const mode = process.env.SCENARIO;
+          const stage = root+'/.staging/muledger-'+ticket.split('-').slice(0,3).join('-');
+          const verified = root+'/.staging/.verified-'+ticket;
+          const lock = root+'/.backup.lock';
+          const mkdir = fs.mkdirSync, open = fs.openSync;
+          const fail = syscall => {
+            const secret = 'private-canary';
+            const unknown = mode === 'unknown';
+            throw Object.assign(Error(secret), {syscall:unknown?secret:syscall, code:unknown?secret:'EIO', path:secret});
+          };
+          if (mode === 'collision') mkdir(verified);
+          let fired = false;
+          fs.openSync = (file,...args) => {
+            if (mode === 'seal-changed' && fired && file === stage+'/manifest.json') {
+              fs.renameSync(verified,verified+'.old');
+              mkdir(verified);
+              fired = false;
+            }
+            if (mode === 'read' && file === stage+'/manifest.json' && !fired) {
+              fired = true;
+              fail('open');
+            }
+            return open(file,...args);
+          };
+          fs.mkdirSync = (file,...args) => {
+            if (file !== verified) return mkdir(file,...args);
+            fs.appendFileSync(process.env.EVENTS,'mkdir\\n');
+            if (mode === 'read' || mode === 'collision' || (fired && mode !== 'persistent')) return mkdir(file,...args);
+            fired = true;
+            if (mode === 'created' || mode === 'seal-changed') mkdir(file,...args);
+            if (mode === 'foreign') { mkdir(file); fs.writeFileSync(file+'/other','keep'); }
+            if (mode === 'lock-changed') { fs.renameSync(lock,lock+'.old'); mkdir(lock); }
+            if (mode === 'stage-changed') { fs.renameSync(stage,stage+'.old'); fs.cpSync(stage+'.old',stage,{recursive:true}); }
+            if (mode === 'corrupt-stage') fs.appendFileSync(stage+'/manifest.json','x');
+            fail('mkdir');
+          };
+        }
+      `);
+      const r = runBackup(f, [], {
+        NODE_OPTIONS:'--require='+hook, SCENARIO:scenario, EVENTS:events,
+        MULEDGER_SEAL_RECHECK:scenario === 'no-budget' ? '0' : '1',
+      });
+      expect(r.stderr).not.toContain('private-canary');
+      expect(r.stderr).not.toContain('.verified-');
+      expect(r.stderr).toContain('Snapshot publication failed: step=seal-');
+      if (scenario === 'read') expect(r.stderr).toContain('syscall=open errno=EIO');
+      if (scenario === 'unknown') expect(r.stderr).toContain('syscall=other errno=other');
+      if (scenario === 'mkdir') expect(r.stderr).toContain('syscall=mkdir errno=EIO');
+      const calls = existsSync(events) ? readFileSync(events,'utf8').trim().split('\n').length : 0;
+      expect(calls).toBe(['mkdir','persistent'].includes(scenario) ? 2 : scenario === 'collision' ? 0 : 1);
+      expect(r.stdout).toContain('VERIFIED_STAGED=1');
+      if (recovers) {
+        expect(r.status).toBe(0);
+        expect(r.stdout).toContain('SEAL_RECHECK=1');
+        expect(r.stdout).toContain('VERIFIED_PENDING=');
+        expect(runBackup(f, ['--verify', findOnlySnapshot(f.backup)]).status).toBe(0);
+      } else {
+        expect(r.status).not.toBe(0);
+        expect(r.stdout).not.toContain('VERIFIED_PENDING=');
+        expect(r.stdout).not.toContain('PUBLISHED_SNAPSHOT=');
+        expect(findSnapshots(f.backup)).toEqual([]);
+        const staging = path.join(f.backup,'.staging');
+        const stage = readdirSync(staging).find(n => /^muledger-\d{8}-\d{6}-\d+$/.test(n))!;
+        expect(existsSync(path.join(staging,stage,'manifest.json'))).toBe(true);
+        if (scenario === 'lock-changed') expect(existsSync(path.join(f.backup,'.backup.lock'))).toBe(true);
+        if (scenario === 'foreign') {
+          const ticket = readdirSync(staging).find(n => n.startsWith('.verified-'))!.slice('.verified-'.length);
+          const resume = runBackup(f,['--resume',ticket],{DATABASE_URL:''});
+          expect(resume.status).toBe(1);
+          expect(resume.stderr).toContain('step=verify-seal');
+          expect(findSnapshots(f.backup)).toEqual([]);
+          expect(walkDirectories(staging).some(d => existsSync(path.join(d,'other')))).toBe(true);
+        }
+        if (scenario === 'persistent' || scenario === 'no-budget') {
+          const hash = readFileSync(path.join(staging,stage,'manifest.json.sha256'),'utf8').split(' ')[0];
+          const ticket = stage.slice('muledger-'.length)+'-'+hash;
+          expect(runBackup(f,['--resume',ticket],{DATABASE_URL:''}).stderr).toContain('No verified ticket');
+        }
+      }
+    } finally { f.cleanup(); }
+  });
 
   it.each([
     ['shared-denial', 75], ['retirement-only', 1], ['lost-parent-access', 1],

@@ -16,6 +16,7 @@ STATUS_FINALIZED=0
 ATTEMPTS_USED=0
 PUBLISHED_SNAPSHOT=""
 RESUME=""
+SEAL_UNCONFIRMED=0
 FIRST_FAILURE=""
 CLEANUP_STATUS="NOT_RUN"
 CLEANUP_EXIT_CODE=""
@@ -84,7 +85,7 @@ write_status() {
   BACKUP_STARTED_AT="$STARTED_AT" \
   BACKUP_COMPLETED_AT="$completed_at" \
   BACKUP_ATTEMPTS="$attempts" \
-  FIRST_FAILURE="$FIRST_FAILURE" RESUME="$RESUME" \
+  FIRST_FAILURE="$FIRST_FAILURE" RESUME="$RESUME" SEAL_UNCONFIRMED="$SEAL_UNCONFIRMED" \
   BACKUP_EXIT_CODE="$exit_code" \
   PUBLISHED_SNAPSHOT="$PUBLISHED_SNAPSHOT" CLEANUP_STATUS="$CLEANUP_STATUS" CLEANUP_EXIT_CODE="$CLEANUP_EXIT_CODE" \
   BACKUP_MODE="$MODE" \
@@ -118,6 +119,7 @@ const payload = {
   attempts: Number(process.env.BACKUP_ATTEMPTS || 0),
   firstFailureAt: process.env.FIRST_FAILURE || null,
   pendingPublication: process.env.PUBLISHED_SNAPSHOT ? null : process.env.RESUME || null,
+  sealUnconfirmed: process.env.SEAL_UNCONFIRMED === '1',
   exitCode,
   publishedSnapshot: process.env.PUBLISHED_SNAPSHOT || null,
   cleanupStatus: process.env.CLEANUP_STATUS,
@@ -286,6 +288,7 @@ docker_args=(
   --mount "$backup_mount"
   --workdir /workspace
   -e DATABASE_URL
+  -e MULEDGER_SEAL_RECHECK
   -e "UPLOAD_HOST_DIR=/data/upload"
   -e "MULEDGER_LOCAL_BACKUP_ROOT=/data/backup"
   -e "MULEDGER_BACKUP_UPLOAD_SOURCE_LABEL=$UPLOAD_HOST_DIR"
@@ -307,6 +310,10 @@ last_exit=1
 for ((attempt = 1; attempt <= max_attempts; attempt += 1)); do
   ATTEMPTS_USED="$attempt"
   resuming="$RESUME"
+  export MULEDGER_SEAL_RECHECK=0
+  if [ "$MODE" = BACKUP ] && [ -z "$resuming" ] && [ "$attempt" -lt "$max_attempts" ]; then
+    MULEDGER_SEAL_RECHECK=1
+  fi
   if [ -n "$resuming" ]; then
     # A retry after verification is publication-only: no live DB, media or network.
     docker_args=(run --rm --read-only --network none --cap-drop=ALL --security-opt=no-new-privileges
@@ -324,13 +331,30 @@ for ((attempt = 1; attempt <= max_attempts; attempt += 1)); do
   fi
   if [ "$MODE" = "BACKUP" ] || [ "$MODE" = "RESUME" ]; then
     while IFS= read -r line; do
+      if [ "$line" = VERIFIED_STAGED=1 ]; then SEAL_UNCONFIRMED=1; fi
+      if [ "$line" = SEAL_RECHECK=1 ]; then
+        # Charge the same-lock check to this job, not a second retry loop.
+        if [ "$attempt" -eq 1 ]; then
+          FIRST_FAILURE="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          alert "Local backup failed on the first attempt; rechecking the seal"
+        fi
+        attempt=$((attempt + 1))
+        ATTEMPTS_USED="$attempt"
+      fi
       if [[ "$line" =~ ^VERIFIED_PENDING=([0-9]{8}-[0-9]{6}-[0-9]+-[0-9a-f]{64})$ ]]; then
         RESUME="${BASH_REMATCH[1]}"
+        SEAL_UNCONFIRMED=0
       fi
       if [[ "$line" =~ ^PUBLISHED_SNAPSHOT=(snapshots/[0-9]{4}/[0-9]{2}/[0-9]{2}/muledger-[0-9]{8}-[0-9]{6})$ ]]; then
         PUBLISHED_SNAPSHOT="${BASH_REMATCH[1]}"
       fi
     done <<< "$output"
+    if [ "$SEAL_UNCONFIRMED" -eq 1 ]; then
+      if [ -z "$FIRST_FAILURE" ]; then FIRST_FAILURE="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"; fi
+      alert "Verified capture retained without confirmed seal; review required. Not retrying."
+      last_exit=1
+      break
+    fi
     if [ -n "$PUBLISHED_SNAPSHOT" ]; then
       printf 'PUBLISHED_SNAPSHOT=%s\n' "$PUBLISHED_SNAPSHOT"
       CLEANUP_EXIT_CODE="$last_exit"

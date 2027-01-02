@@ -1,13 +1,9 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Same code runs on the host and in the isolated reader. */
 const fs = require('node:fs');
 const path = require('node:path');
-const { createHash } = require('node:crypto');
-
-function regular(file, maxBytes) {
-  const st = fs.lstatSync(file);
-  if (!st.isFile() || st.size > maxBytes || fs.realpathSync(file) !== file) throw Error('unsafe file');
-  return fs.readFileSync(file);
-}
+const { regular, inspect } = require('./retained-reader.cjs');
+const { spawn } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
 
 function points(state, days) {
   if (!Number.isSafeInteger(days) || days < 0) throw Error('invalid retention');
@@ -27,20 +23,6 @@ function points(state, days) {
   return items;
 }
 
-function inspect(root, entries) {
-  return entries.map(({point,hash}) => {
-    if (!/^snapshots\/(\d{4})\/(\d{2})\/(\d{2})\/muledger-\1\2\3-\d{6}$/.test(point)) throw Error('unsafe path');
-    try {
-      const file = path.join(root, point, 'manifest.json');
-      const actual = createHash('sha256').update(regular(file, 65536)).digest('hex');
-      if (hash && hash !== actual) return 'invalid';
-      return regular(file + '.sha256', 1024).toString() === actual + '  manifest.json\n' ? 'ok' : 'invalid';
-    } catch (e) {
-      return e.code === 'ENOENT' ? 'missing' : 'unreadable';
-    }
-  });
-}
-
 function save(state, result) {
   if (!path.isAbsolute(state) || fs.realpathSync(state) !== state) throw Error('invalid state');
   const file = path.join(state, 'inventory-status.json');
@@ -50,50 +32,119 @@ function save(state, result) {
   fs.renameSync(temp,file);
 }
 
-function audit() {
+// A synchronous open on a mounted volume can block even the Node event loop.
+// Only the supervisor writes status. Never let a timed-out worker publish late.
+function bounded(bin, args, env, input, ms, parse = JSON.parse) {
+  return new Promise(resolve => {
+    const child = spawn(bin, args, { env, stdio:['pipe','pipe','ignore'] });
+    let stdout = '';
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      child.stdin.destroy();
+      child.stdout.destroy();
+      child.unref();
+      resolve({status:'TIMEOUT'});
+    }, ms);
+    child.stdin.on('error', () => {}); // The reader may exit before consuming stdin.
+    child.stdin.end(JSON.stringify(input));
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', chunk => {
+      stdout += chunk;
+      if (stdout.length > 1024 * 1024) child.kill('SIGKILL');
+    });
+    child.once('error', () => { clearTimeout(timer); resolve({status:'FAILED'}); });
+    child.once('close', code => {
+      clearTimeout(timer);
+      if (code === 0) {
+        try { return resolve({status:'OK', data:parse(stdout)}); } catch { /* incomplete response */ }
+      }
+      resolve({status:code === 124 ? 'TIMEOUT' : 'FAILED'});
+    });
+  });
+}
+
+// --rm only runs after a container exits. A stalled attach can leave it in Created.
+async function reapUnstarted(bin, env, label) {
+  const run = args => bounded(bin, args, env, null, 3000, text => text.trim());
+  const list = () => run(['ps','-a','--no-trunc','--filter','label=' + label,'--format','{{.ID}} {{.State}}']);
+  const first = await list();
+  if (first.data === '') return 'ABSENT';
+  const id = /^([0-9a-f]{64}) created$/.exec(first.data)?.[1];
+  if (!id) return 'UNCONFIRMED';
+  await run(['rm',id]); // Never force removal or remove volumes.
+  return (await list()).data === '' ? 'REMOVED' : 'UNCONFIRMED';
+}
+
+function view(result, count) {
+  if (result.status !== 'OK') return result;
+  if (!Array.isArray(result.data) || result.data.length !== count ||
+      result.data.some(s => !['ok','invalid','missing','unreadable'].includes(s))) return {status:'FAILED'};
+  return result;
+}
+
+async function audit({platform = process.platform, compareHost = false, localMs = 15000, dockerMs = 60000} = {}) {
   const env = process.env;
   const state = env.MULEDGER_OFFSITE_STATE;
   const root = env.MULEDGER_LOCAL_BACKUP_ROOT;
+  const current = env.MULEDGER_PUBLISHED_POINT;
   // Do not leave a previous successful audit in force on timeout or malformed input.
   save(state, {ok:false});
-  const items = points(state, Number(env.LOCAL_RETENTION_DAYS));
-  const host = inspect(root, items);
-  const args = ['run', '--rm', '--pull', 'never', '-i', '--read-only', '--network', 'none',
+  const receipts = await bounded(process.execPath, [__filename, '--receipts'], {
+    TZ:env.TZ, MULEDGER_OFFSITE_STATE:state, LOCAL_RETENTION_DAYS:env.LOCAL_RETENTION_DAYS,
+  }, null, localMs);
+  if (receipts.status !== 'OK') {
+    save(state, {ok:false, receipts:receipts.status, readerView:'NOT_RUN', hostView:'NOT_RUN'});
+    return 2;
+  }
+  const items = receipts.data;
+  // Also check the just-published point when a failed handoff left no receipt.
+  const bound = !current || items.some(item => item.point === current && item.hash);
+  if (current && !items.some(item => item.point === current)) items.push({point:current});
+  const label = 'muledger.retention.reader=' + randomUUID();
+  const dockerEnv = {PATH:env.PATH, HOME:env.HOME, DOCKER_HOST:env.DOCKER_HOST, DOCKER_CONTEXT:env.DOCKER_CONTEXT};
+  const args = ['run', '--rm', '--init', '--label', label, '--pull', 'never', '-i', '--read-only', '--network', 'none',
     '--memory', '64m', '--memory-swap', '64m', '--cpus', '0.25', '--cap-drop=ALL',
     '--security-opt=no-new-privileges', '--log-driver', 'none',
     '--tmpfs', '/var/lib/mysql:ro,noexec,nosuid,size=1m',
     '--mount', 'type=bind,source=' + root + ',target=/backup,readonly',
-    '--mount', 'type=bind,source=' + __filename + ',target=/audit.cjs,readonly',
-    '--entrypoint', 'node', env.MULEDGER_BACKUP_DOCKER_IMAGE, '/audit.cjs', '--reader'];
-  const child = require('node:child_process').spawnSync(env.DOCKER_BIN, args, {
-    input: JSON.stringify(items), encoding:'utf8', timeout:60000,
-    env:{ PATH:env.PATH, HOME:env.HOME, DOCKER_HOST:env.DOCKER_HOST, DOCKER_CONTEXT:env.DOCKER_CONTEXT },
-  });
-  if (child.status !== 0) throw Error('reader unavailable');
-  const reader = JSON.parse(child.stdout);
-  if (!Array.isArray(reader) || reader.length !== items.length ||
-      reader.some(x => !['ok','invalid','missing','unreadable'].includes(x))) throw Error('reader mismatch');
+    '--entrypoint', '/usr/bin/timeout', env.MULEDGER_BACKUP_DOCKER_IMAGE,
+    '--kill-after=3s', '50s', 'node', '-e', fs.readFileSync(require.resolve('./retained-reader.cjs'),'utf8'),
+    '--', '--reader'];
+  // macOS may prompt indefinitely for Network Volumes access from launchd.
+  // Use the publisher's actual view, not an unattended host open on that mount.
+  const readerOnly = platform === 'darwin' && env.MULEDGER_BACKUP_REQUIRED_MOUNT && !compareHost;
+  const [reader, host] = (await Promise.all([
+    bounded(env.DOCKER_BIN, args, dockerEnv, items, dockerMs),
+    readerOnly ? {status:'NOT_REQUESTED'} :
+      bounded(process.execPath, [__filename, '--host'], {MULEDGER_LOCAL_BACKUP_ROOT:root}, items, localMs),
+  ])).map(r => view(r,items.length));
+  const count = (v, value) => v.data?.filter(s => s === value).length ?? null;
   const result = {
-    ok:true, checked:items.length,
-    missing:reader.filter(s => s === 'missing').length,
-    invalid:reader.filter(s => s === 'invalid').length,
-    unreadable:reader.filter(s => s === 'unreadable').length,
-    hostDifferences:reader.filter((s,i) => s !== host[i]).length,
+    ok:reader.status === 'OK' && (host.status === 'OK' || host.status === 'NOT_REQUESTED'),
+    receipts:bound ? 'OK' : 'CURRENT_UNBOUND', readerView:reader.status, hostView:host.status,
+    readerCleanup:reader.status === 'TIMEOUT' ? await reapUnstarted(env.DOCKER_BIN,dockerEnv,label) : 'NOT_NEEDED',
+    currentView:reader.data?.[items.findIndex(item => item.point === current)]?.toUpperCase() ?? 'UNKNOWN',
+    checked:reader.data?.length ?? 0, missing:count(reader,'missing'),
+    invalid:count(reader,'invalid'), unreadable:count(reader,'unreadable'), hostMissing:count(host,'missing'),
+    hostDifferences:reader.data && host.data ? reader.data.filter((s,i) => s !== host.data[i]).length : null,
   };
   save(state, result);
-  if (!items.length || result.missing || result.invalid || result.unreadable || result.hostDifferences) process.exitCode=1;
+  if (!result.ok) return 2;
+  return !bound || !items.length || result.missing || result.invalid || result.unreadable || result.hostDifferences ? 1 : 0;
 }
 
-if (require.main === module) {
-  try {
-    if (process.argv[2] === '--reader') {
-      process.stdout.write(JSON.stringify(inspect('/backup', JSON.parse(fs.readFileSync(0,'utf8')))));
-    } else {
-      audit();
-    }
-  } catch {
-    console.error('Retained point audit unavailable');
-    process.exitCode = 2;
-  }
+async function main() {
+  const mode = process.argv[2];
+  if (mode === '--host') {
+    process.stdout.write(JSON.stringify(inspect(process.env.MULEDGER_LOCAL_BACKUP_ROOT, JSON.parse(fs.readFileSync(0,'utf8')))));
+  } else if (mode === '--receipts') {
+    process.stdout.write(JSON.stringify(points(process.env.MULEDGER_OFFSITE_STATE, Number(process.env.LOCAL_RETENTION_DAYS))));
+  } else if (!mode || mode === '--compare-host') {
+    process.exitCode = await audit({compareHost:mode === '--compare-host'});
+  } else throw Error('unknown mode');
 }
-module.exports = {points, inspect};
+if (require.main === module) main().catch(() => {
+  console.error('Retained point audit unavailable');
+  process.exitCode = 2;
+});
+module.exports = {points, inspect, audit};

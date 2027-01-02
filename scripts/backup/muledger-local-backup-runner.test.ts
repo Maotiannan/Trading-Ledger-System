@@ -27,6 +27,14 @@ const statusChecker = path.join(
   'check-muledger-local-backup-status.sh',
 );
 
+function manifest(stamp: string) {
+  return JSON.stringify({
+    project:'muledger', formatVersion:1, databaseName:'trading_ledger',
+    database:{file:'database/trading_ledger-' + stamp + '.sql.gz'},
+    media:{file:'media/upload-' + stamp + '.tar.gz'},
+  });
+}
+
 function fixture() {
   const root = mkdtempSync(path.join(os.tmpdir(), 'muledger-backup-runner-'));
   const envFile = path.join(root, 'backup.env');
@@ -133,7 +141,8 @@ describe('MULEDGER Docker backup runner', () => {
     try {
       const dir = path.join(f.root, 'offsite/state');
       const now = new Date().toISOString();
-      const digest = createHash('sha256').update('{}').digest('hex');
+      const bytes = manifest(now.slice(0,10).replaceAll('-', '') + '-023000');
+      const digest = createHash('sha256').update(bytes).digest('hex');
       mkdirSync(path.join(dir, 'receipts'), {recursive:true});
       mkdirSync(path.join(dir, 'pending'));
       const [current] = [0, 1, 2].map(days => {
@@ -147,7 +156,7 @@ describe('MULEDGER Docker backup runner', () => {
       });
       const fresh = path.join(f.backup, current);
       mkdirSync(fresh, {recursive:true});
-      writeFileSync(path.join(fresh, 'manifest.json'), '{}');
+      writeFileSync(path.join(fresh, 'manifest.json'), bytes);
       writeFileSync(path.join(fresh, 'manifest.json.sha256'), digest + '  manifest.json\n');
       writeFileSync(path.join(dir, 'sample-status.json'), JSON.stringify({ok:true,checkedAt:now}));
       writeFileSync(path.join(dir, 'cloud-status.json'), JSON.stringify({
@@ -176,7 +185,7 @@ esac
         status:'SUCCESS', attempts:1, exitCode:0, publishedSnapshot:current, cleanupStatus:'WORKER_OK', cleanupExitCode:0,
       });
       expect(JSON.parse(readFileSync(path.join(dir,'inventory-status.json'),'utf8'))).toMatchObject({
-        checked:3, missing:2, hostDifferences:0,
+        checked:3, missing:2, hostDifferences:0, receipts:'OK', currentView:'OK',
       });
       const check = spawnSync('bash', [statusChecker, '--status', f.statusFile], {
         encoding:'utf8', env:{NODE_ENV:'test', PATH:process.env.PATH, HOME:f.root, TMPDIR:f.root},
@@ -342,6 +351,152 @@ esac
 });
 
 describe('MULEDGER backup status checker', () => {
+  it.each(['scheduled', 'receipts', 'host', 'docker', 'running'] as const)(
+    'bounds inventory and retains independent results: %s', stage => {
+      const f = fixture();
+      try {
+        const state = path.join(f.root, 'offsite/state');
+        const receipts = path.join(state, 'receipts');
+        mkdirSync(receipts, {recursive:true});
+        mkdirSync(path.join(f.backup,'snapshots'), {recursive:true});
+        for (const stamp of ['21000101-000001','21000101-000002']) {
+          writeFileSync(path.join(receipts, stamp + '.json'), JSON.stringify({
+            point:'snapshots/2100/01/01/muledger-' + stamp, result:'SUCCESS',
+          }));
+        }
+        const inventory = path.join(state, 'inventory-status.json');
+        writeFileSync(inventory, '{"ok":true}');
+        const started = path.join(f.root, 'started');
+        const hang = path.join(f.root, 'hang.cjs');
+        writeFileSync(hang, `
+          if (process.env.DATABASE_URL) process.exit(9);
+          require('node:fs').writeFileSync(${JSON.stringify(started)}, String(process.pid));
+          process.on('SIGTERM', () => {});
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15000);
+        `);
+        writeFileSync(f.fakeDocker, `#!/bin/sh
+set -eu
+case "$1" in
+  ps)
+    test "$5" = "label=$(cat "$HOME/label")"
+    test -e "$HOME/removed" || echo "${'a'.repeat(64)} ${stage === 'running' ? 'running' : 'created'}"
+    exit 0;;
+  rm)
+    test "$*" = "rm ${'a'.repeat(64)}"
+    touch "$HOME/removed"; exit 0;;
+  run)
+    test "$4" = --label
+    echo "$5" > "$HOME/label";;
+  *) exit 1;;
+esac
+case "$*" in *"--rm"*"--network none"*"timeout"*"--kill-after"*"--reader") ;; *) exit 1;; esac
+test -z "\${DATABASE_URL:-}"
+cat >/dev/null
+${stage === 'docker' || stage === 'running' ? 'exec node "' + hang + '"' : 'echo \'["missing","missing"]\''}
+`);
+        // Substitute a wedged native read only in the target child, never in the supervisor.
+        const program = `
+          const cp = require('node:child_process'), spawn = cp.spawn;
+          cp.spawn = (bin,args,opts) => {
+            if (args[1] === '--${stage === 'scheduled' ? 'host' : stage}') {
+              return spawn(process.execPath, [${JSON.stringify(hang)}], opts);
+            }
+            return spawn(bin,args,opts);
+          };
+          require(process.argv[1]).audit({
+            platform:'darwin', localMs:700, dockerMs:900,
+          }).then(code => {process.exitCode = code});
+        `;
+        const result = spawnSync(process.execPath, ['-e', program, path.join(path.dirname(runner),'retained-points.cjs')], {
+          encoding:'utf8', timeout:5000, env:{
+            NODE_ENV:'test', HOME:f.root, PATH:process.env.PATH, DATABASE_URL:'must-not-leak',
+            MULEDGER_OFFSITE_STATE:state, MULEDGER_LOCAL_BACKUP_ROOT:f.backup, LOCAL_RETENTION_DAYS:'30',
+            MULEDGER_BACKUP_REQUIRED_MOUNT:stage === 'scheduled' ? f.root : '',
+            DOCKER_BIN:f.fakeDocker, MULEDGER_BACKUP_DOCKER_IMAGE:'synthetic',
+          },
+        });
+        expect(result.status).toBe(stage === 'scheduled' ? 1 : 2);
+        expect(result.stdout + result.stderr).not.toMatch(/21000101|must-not-leak/);
+        const saved = JSON.parse(readFileSync(inventory,'utf8'));
+        if (stage === 'scheduled') {
+          expect(existsSync(started)).toBe(false);
+          expect(saved).toMatchObject({ok:true, hostView:'NOT_REQUESTED', readerView:'OK', missing:2, hostDifferences:null});
+        } else {
+          const pid = Number(readFileSync(started,'utf8'));
+          expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({code:'ESRCH'}));
+          expect(saved.ok).toBe(false);
+          if (stage === 'receipts') expect(saved).toMatchObject({receipts:'TIMEOUT', readerView:'NOT_RUN'});
+          if (stage === 'host') expect(saved).toMatchObject({hostView:'TIMEOUT', readerView:'OK', missing:2, hostDifferences:null});
+          if (stage === 'docker' || stage === 'running') {
+            expect(saved).toMatchObject({hostView:'OK', readerView:'TIMEOUT', hostMissing:2, missing:null,
+              readerCleanup:stage === 'docker' ? 'REMOVED' : 'UNCONFIRMED'});
+            expect(existsSync(path.join(f.root,'removed'))).toBe(stage === 'docker');
+          }
+        }
+      } finally { f.cleanup(); }
+    },
+  );
+  it('scans the current publication without a receipt but does not confirm its retention', () => {
+    const f = fixture();
+    try {
+      const state = path.join(f.root, 'state');
+      const stamp = '21000101-000001';
+      const point = 'snapshots/2100/01/01/muledger-' + stamp;
+      const dir = path.join(f.backup,point);
+      mkdirSync(dir, {recursive:true});
+      mkdirSync(path.join(state, 'receipts'), {recursive:true});
+      const bytes = manifest(stamp);
+      const hash = createHash('sha256').update(bytes).digest('hex');
+      writeFileSync(path.join(dir, 'manifest.json'), bytes);
+      writeFileSync(path.join(dir, 'manifest.json.sha256'), hash + '  manifest.json\n');
+      // Run the actual inline reader, mapping only its fixed in-container root.
+      writeFileSync(f.fakeDocker, `#!/bin/sh
+set -eu
+while [ "$1" != "-e" ]; do shift; done
+program=$(printf '%s' "$2" | sed "s|'/backup'|process.env.HOME + '/backup'|g")
+shift 2
+exec node -e "$program" "$@"
+`);
+      const run = () => spawnSync(process.execPath, [path.join(path.dirname(runner),'retained-points.cjs')], {
+        encoding:'utf8', env:{NODE_ENV:'test', HOME:f.root, PATH:process.env.PATH, DOCKER_BIN:f.fakeDocker,
+          MULEDGER_OFFSITE_STATE:state, MULEDGER_LOCAL_BACKUP_ROOT:f.backup, MULEDGER_PUBLISHED_POINT:point,
+          LOCAL_RETENTION_DAYS:'30', MULEDGER_BACKUP_DOCKER_IMAGE:'synthetic'},
+      });
+      const status = () => JSON.parse(readFileSync(path.join(state,'inventory-status.json'),'utf8'));
+      expect(run().status).toBe(1);
+      expect(status()).toMatchObject({checked:1, currentView:'OK', receipts:'CURRENT_UNBOUND'});
+      writeFileSync(path.join(state,'receipts',stamp+'.json'), JSON.stringify({
+        point,result:'SUCCESS',source_manifest_sha256:hash,
+      }));
+      expect(run().status).toBe(0);
+      expect(status()).toMatchObject({checked:1, currentView:'OK', receipts:'OK', hostDifferences:0});
+    } finally { f.cleanup(); }
+  });
+
+  it('rejects a different publication even with a valid manifest checksum and does not mistake mount loss for missing points', () => {
+    const f = fixture();
+    try {
+      const inspect = jest.requireActual('./retained-points.cjs').inspect;
+      const stamp = '21000101-000001';
+      const point = 'snapshots/2100/01/01/muledger-' + stamp;
+      const dir = path.join(f.backup,point);
+      expect(() => inspect(f.backup,[{point}])).toThrow();
+      mkdirSync(dir, {recursive:true});
+      const check = (bytes:string, hash?:string) => {
+        writeFileSync(path.join(dir, 'manifest.json'), bytes);
+        const actual = createHash('sha256').update(bytes).digest('hex');
+        writeFileSync(path.join(dir, 'manifest.json.sha256'), actual + '  manifest.json\n');
+        return inspect(f.backup,[{point, hash}]);
+      };
+      expect(check(manifest(stamp))).toEqual(['ok']);
+      expect(check(manifest(stamp),'0'.repeat(64))).toEqual(['invalid']);
+      expect(check(manifest(stamp).replace('muledger','other'))).toEqual(['invalid']);
+      expect(check(manifest('21000101-000002'))).toEqual(['invalid']);
+      writeFileSync(path.join(dir, 'manifest.json'), manifest(stamp));
+      expect(inspect(f.backup,[{point}])).toEqual(['invalid']);
+    } finally { f.cleanup(); }
+  });
+
   it('compares both publication views without giving the reader a DB or writable mounts', () => {
     const f = fixture();
     try {
@@ -349,8 +504,9 @@ describe('MULEDGER backup status checker', () => {
       const state = path.join(f.root, 'state');
       const receipts = path.join(state, 'receipts');
       mkdirSync(receipts, {recursive:true});
-      const digest = createHash('sha256').update('{}').digest('hex');
       for (const [i, stamp] of fixtures.entries()) {
+        const bytes = manifest(stamp);
+        const digest = createHash('sha256').update(bytes).digest('hex');
         const point = 'snapshots/2100/01/01/muledger-' + stamp;
         writeFileSync(path.join(receipts, stamp+'.json'), JSON.stringify({
           point, result:'SUCCESS', source_manifest_sha256:i === 1 ? 'b'.repeat(64) : digest,
@@ -358,14 +514,15 @@ describe('MULEDGER backup status checker', () => {
         if (i === 2) continue;
         const dir = path.join(f.backup, point);
         mkdirSync(dir, {recursive:true});
-        writeFileSync(path.join(dir, 'manifest.json'), '{}');
+        writeFileSync(path.join(dir, 'manifest.json'), bytes);
         writeFileSync(path.join(dir, 'manifest.json.sha256'), digest + '  manifest.json\n');
       }
       writeFileSync(path.join(receipts, '20000101-000002.json'), 'expired and never opened');
       writeFileSync(f.fakeDocker, `#!/bin/sh
 set -eu
 test -z "\${DATABASE_URL:-}"
-case "$*" in *"--network none"*"target=/backup,readonly"*"target=/audit.cjs,readonly"*) ;; *) exit 1;; esac
+case "$*" in *"--network none"*"target=/backup,readonly"*"--kill-after"*"--reader") ;; *) exit 1;; esac
+case "$*" in *"--mount"*"--mount"*|*"21000101"*|*"/audit.cjs"*) exit 1;; esac
 cat >/dev/null
 echo '["ok","invalid","missing"]'
 `);
@@ -410,6 +567,11 @@ echo '["ok","invalid","missing"]'
       expect(result.stdout).not.toContain(snapshot);
       writeFileSync(f.statusFile, JSON.stringify({...local,cleanupStatus:'DEFERRED',cleanupExitCode:75}));
       expect(check().stdout).toContain('CLEANUP_STATUS=DEFERRED');
+      update('inventory', {checkedAt:now, ok:false, receipts:'OK', hostView:'TIMEOUT', readerView:'OK', missing:2});
+      const stalled = check();
+      expect(stalled.status).toBe(1);
+      for (const field of ['RETAINED=FAILED','MISSING_COUNT=2','HOST_VIEW=TIMEOUT','READER_VIEW=OK',
+        'CLEANUP_STATUS=DEFERRED','OFFSITE=HEALTHY']) expect(stalled.stdout).toContain(field);
       writeFileSync(f.statusFile, JSON.stringify({...local,cleanupStatus:'WORKER_OK'}));
       update('inventory', {checkedAt:new Date(Date.parse(now)-10000).toISOString(),checked:3,missing:0});
       expect(check().stdout).toContain('CLEANUP_STATUS=NOT_CONFIRMED');

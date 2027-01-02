@@ -94,13 +94,19 @@ if (fs.existsSync(dir) || process.env.MULEDGER_OFFSITE_CONFIG || cleanup === 'WO
     stale(sample.checkedAt, sample.maxAgeSeconds || 86400) ? 'STALE' : 'HEALTHY';
   const retention = !inv ? 'UNKNOWN' : inv.ok === false ? 'FAILED' :
     stale(inv.checkedAt) || Date.parse(inv.checkedAt) < successfulAt ? 'STALE' :
-    !inv.checked || inv.invalid || inv.unreadable || inv.missing ? 'INCOMPLETE' :
+    !inv.checked || inv.receipts === 'CURRENT_UNBOUND' || inv.invalid || inv.unreadable || inv.missing ? 'INCOMPLETE' :
     inv.hostDifferences ? 'VIEW_MISMATCH' : 'HEALTHY';
   const recovery = !restored ? 'UNVERIFIED' : restored.ok !== true ? 'FAILED' :
     !/^[a-f0-9]{64}$/.test(id) || restored.snapshotSha256 !== createHash('sha256').update(id).digest('hex') ? 'OTHER_POINT' : 'VERIFIED';
   console.log('OFFSITE=' + remote);
   console.log('CAPACITY_SAMPLE=' + capacity);
   console.log('RETAINED=' + retention);
+  console.log('RECEIPTS=' + (inv?.receipts ?? 'UNKNOWN'));
+  console.log('READER_VIEW=' + (inv?.readerView ?? 'UNKNOWN'));
+  console.log('READER_CLEANUP=' + (inv?.readerCleanup ?? 'UNKNOWN'));
+  console.log('CURRENT_VIEW=' + (inv?.currentView ?? 'UNKNOWN'));
+  console.log('HOST_VIEW=' + (inv?.hostView ?? 'UNKNOWN'));
+  console.log('HOST_MISSING_COUNT=' + (inv?.hostMissing ?? 'UNKNOWN'));
   console.log('MISSING_COUNT=' + (inv?.missing ?? 'UNKNOWN'));
   console.log('RESTORE=' + recovery);
   if (cleanup === 'WORKER_OK' || cleanup === 'SUCCESS') {
